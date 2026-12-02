@@ -318,6 +318,10 @@
     <li class="toctree-l2"><a class="reference internal" href="#what-claude-can-run">What Claude can run</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#recipes-settings-reused-across-sessions">Recipes: settings reused across sessions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -1256,6 +1260,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#analytics-cross-run-feature-catalog">Analytics (cross-run feature catalog)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#presets-validated-recipes">Presets (validated recipes)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -3327,11 +3333,40 @@ workstations and users:</p>
   at least one object per mask, as a placeholder: set yours.</li>
 <li><code>index.md</code>: one line per recipe</li>
 <li><code>recipes/&lt;id&gt;.json</code> and <code>.csv</code>: fingerprint, environment, status, notes, and the parameters</li>
-<li><code>runs/&lt;date&gt;/&lt;run_id&gt;.json</code> and <code>.csv</code>: each run and its parameters</li>
+<li><code>runs/&lt;date&gt;/&lt;run_id&gt;.json</code> and <code>.csv</code>: each run and its parameters, with <code>.files.csv</code>,
+  the file list it read</li>
 <li><code>known_bad.jsonl</code></li>
 </ul>
 <p>Files are replaced atomically and run counts are derived from the run logs, so two
 workstations logging runs at once cannot overwrite each other's counts.</p>
+<h3 id="recipes-shipped-with-bfs2">Recipes shipped with BFS2<a class="headerlink" href="#recipes-shipped-with-bfs2" title="Permanent link">&para;</a></h3>
+<p>The <a href="../workflows/training/">training guides</a> come with <strong>shipped recipes</strong> in
+<code>bfs2/recipe_library/&lt;id&gt;/</code>, one per guide, each bound to the guide's example dataset:</p>
+<ul>
+<li><code>params.csv</code>: the processing settings;</li>
+<li><code>example_params.csv</code>: the example dataset's own settings (channels, calibration, crops);</li>
+<li><code>file_list.csv</code>: its inputs, as <code>s3://</code> or <code>https://</code> URLs;</li>
+<li><code>recipe.json</code>: status, revision, the dataset, the guide, and the evidence its author
+  recorded (validation counts, the QC of the run it came from, the environment).</li>
+</ul>
+<p>A shipped recipe is found, applied and counted like your own, and is read-only: you
+cannot validate or retire it. A <em>draft</em> holds a guide's starter settings and has not been
+run to a validated result yet; treat it like a candidate. To run a guide's example:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>list
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w">     </span><span class="c1"># can this machine read its inputs?</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x
+</code></pre></div>
+<p><code>prepare</code> writes a project whose parameters and file list run the example as its author
+did, and prints the <code>bfs batch</code> command. Data that is not public yet needs AWS credentials
+in the environment; BFS2 reads <code>s3://</code> anonymously when none are set.</p>
+<p>A guide's author makes its shipped recipe on the workstation with the example data, using
+the <code>/author-recipe</code> command in <code>.claude/commands/</code>: run the example headless through the
+assistant's tools, validate the result in the Claude window, then
+<code>bfs recipes export &lt;your recipe&gt; --as-id &lt;guide&gt;</code>. Export refuses a recipe whose file list
+or settings name a path on the author's machine.</p>
+<p><code>bfs assistant_mcp --project &lt;folder&gt;</code> serves the Claude window's tools over stdio, so a
+Claude Code session can use them too:
+<code>claude mcp add bfs -- bfs assistant_mcp --project /path/to/project</code>.</p>
 <h2 id="denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default<a class="headerlink" href="#denoise-contrast-self-calibrated-by-default" title="Permanent link">&para;</a></h2>
 <p>New projects denoise with the <strong>self-calibrated</strong> recast (<code>denoise_method = selfcal</code>): each
 position's contrast stretch is computed in one pass and held constant across its

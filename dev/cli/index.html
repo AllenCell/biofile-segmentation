@@ -318,6 +318,10 @@
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#what-claude-can-run">What Claude can run</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#recipes-settings-reused-across-sessions">Recipes: settings reused across sessions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#recipes-shipped-with-bfs2">Recipes shipped with BFS2</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#denoise-contrast-self-calibrated-by-default">Denoise contrast: self-calibrated by default</a>
     </li>
@@ -1256,6 +1260,8 @@
     <li class="toctree-l2"><a class="reference internal" href="#analytics-cross-run-feature-catalog">Analytics (cross-run feature catalog)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#presets-validated-recipes">Presets (validated recipes)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -3975,6 +3981,19 @@ for your data first. The OME-Zarr outputs of the run record the recipe, the sett
 since it was applied, and a digest of the parameters, under <code>bfs.run</code> in their metadata.
 The store is <code>~/.bfs/memory</code> unless <code>BFS_MEMORY_DIR</code> names another folder; see
 <a href="../claude-assistant/#recipes-settings-reused-across-sessions">the Claude assistant</a>.</p>
+<h2 id="shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)<a class="headerlink" href="#shipped-recipes-training-guide-examples" title="Permanent link">&para;</a></h2>
+<p>Each <a href="../workflows/training/">training guide</a> has a shipped recipe bound to its
+example dataset (<code>s3://</code> inputs). <code>bfs recipes</code> lists, checks and prepares them:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>list<span class="w">                                              </span><span class="c1"># status, evidence, example data</span>
+<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>check<span class="w"> </span>40x-spinning-disk-seg-track<span class="w">                 </span><span class="c1"># read each input's metadata; exit 1 if one fails</span>
+<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x<span class="w">        </span><span class="c1"># project + file list; prints the bfs batch command</span>
+</code></pre></div>
+<p>Guide authors also use <code>bfs recipes draft &lt;guide&gt; --uris s3://...</code> (start a draft from the
+guide's starter preset) and <code>bfs recipes export &lt;recipe&gt; --as-id &lt;guide&gt;</code> (ship a recipe
+they validated, with its evidence). Both write into the <code>bfs2/recipe_library</code> of the
+checkout that is imported. <code>bfs assistant_mcp --project &lt;folder&gt;</code> serves the Claude
+window's tools over stdio for a Claude Code session. See
+<a href="../claude-assistant/#recipes-shipped-with-bfs2">the Claude assistant</a>.</p>
 <h2 id="timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)<a class="headerlink" href="#timelapse-interval-profiling-nd2-and-czi" title="Permanent link">&para;</a></h2>
 <p>The interval a file reports in its metadata (ND2 <code>TimeLoop.dPeriod</code>, shown in the
 UI as the time interval; CZI <code>Interval/Increment</code>) is the interval the
@@ -4013,11 +4032,11 @@ metadata — and reports what the run did:</p>
 </table>
 <p>The report names which record it used (<code>Measured from:</code>), and the CSV carries it
 in a <code>source</code> column.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.nd2<span class="w">                       </span><span class="c1"># scene 0</span>
-<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.czi<span class="w"> </span>--scene<span class="w"> </span>all
-<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>D:<span class="se">\T</span>imelapses<span class="w"> </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span>--output-csv<span class="w"> </span>timing.csv
-<a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>file_list.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w">        </span><span class="c1"># a BFS file list</span>
-<a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--path-column<span class="w"> </span><span class="s2">"File Path (Local VAST)"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.nd2<span class="w">                       </span><span class="c1"># scene 0</span>
+<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.czi<span class="w"> </span>--scene<span class="w"> </span>all
+<a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>D:<span class="se">\T</span>imelapses<span class="w"> </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span>--output-csv<span class="w"> </span>timing.csv
+<a id="__codelineno-43-4" name="__codelineno-43-4" href="#__codelineno-43-4"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>file_list.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w">        </span><span class="c1"># a BFS file list</span>
+<a id="__codelineno-43-5" name="__codelineno-43-5" href="#__codelineno-43-5"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--path-column<span class="w"> </span><span class="s2">"File Path (Local VAST)"</span>
 </code></pre></div>
 <p>A <code>.csv</code> input is read as a file list or FMS manifest. <strong>Each row is read from the
 fastest source it has</strong>, in this order:</p>
@@ -4034,18 +4053,18 @@ that mounts there. <code>--path-column</code> pins the run to a single column in
 <p>The <code>selected</code> column is honored if present, and repeated paths are profiled
 once, so a per-scene file list does not re-read the same file per row. The run
 reports where its paths came from:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>manifest.csv: 580 file(s) to profile (454 from 'File Path (Local VAST)', 126 from 'file_path')
+<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>manifest.csv: 580 file(s) to profile (454 from 'File Path (Local VAST)', 126 from 'file_path')
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>20260101_timelapse.nd2  [scene 0 of 4]
-<a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a>  Dimensions:       30T x 2C x 41Z
-<a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a>  Measured from:    AcqTimesCache
-<a id="__codelineno-44-4" name="__codelineno-44-4" href="#__codelineno-44-4"></a>  Nominal interval: 600.00 s  (from metadata)
-<a id="__codelineno-44-5" name="__codelineno-44-5" href="#__codelineno-44-5"></a>  Measured:         median 656.00 s | min 600.00 | max 712.00 | first 600.00 | last 712.00
-<a id="__codelineno-44-6" name="__codelineno-44-6" href="#__codelineno-44-6"></a>  Median vs nominal: +9.3% (+56.00 s per timepoint)
-<a id="__codelineno-44-7" name="__codelineno-44-7" href="#__codelineno-44-7"></a>  Interval drift:   +4.000 s per timepoint (least-squares slope)
-<a id="__codelineno-44-8" name="__codelineno-44-8" href="#__codelineno-44-8"></a>  Stack duration:   median 87.25 s | first 80.00 | last 94.50
-<a id="__codelineno-44-9" name="__codelineno-44-9" href="#__codelineno-44-9"></a>  Total elapsed:    5.28 h over 30 timepoints
-<a id="__codelineno-44-10" name="__codelineno-44-10" href="#__codelineno-44-10"></a>  vs nominal total: 4.83 h  (+9.3%)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>20260101_timelapse.nd2  [scene 0 of 4]
+<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>  Dimensions:       30T x 2C x 41Z
+<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>  Measured from:    AcqTimesCache
+<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>  Nominal interval: 600.00 s  (from metadata)
+<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a>  Measured:         median 656.00 s | min 600.00 | max 712.00 | first 600.00 | last 712.00
+<a id="__codelineno-45-6" name="__codelineno-45-6" href="#__codelineno-45-6"></a>  Median vs nominal: +9.3% (+56.00 s per timepoint)
+<a id="__codelineno-45-7" name="__codelineno-45-7" href="#__codelineno-45-7"></a>  Interval drift:   +4.000 s per timepoint (least-squares slope)
+<a id="__codelineno-45-8" name="__codelineno-45-8" href="#__codelineno-45-8"></a>  Stack duration:   median 87.25 s | first 80.00 | last 94.50
+<a id="__codelineno-45-9" name="__codelineno-45-9" href="#__codelineno-45-9"></a>  Total elapsed:    5.28 h over 30 timepoints
+<a id="__codelineno-45-10" name="__codelineno-45-10" href="#__codelineno-45-10"></a>  vs nominal total: 4.83 h  (+9.3%)
 </code></pre></div>
 <ul>
 <li><strong>Interval drift</strong> is the number to watch: positive means each timepoint waits
@@ -4069,8 +4088,8 @@ each file normalised by its own median, the distribution of drift across the
 cohort, measured median against declared interval, and a per-file table sorted by
 drift. ND2 and CZI are coloured apart, so one report answers whether a drift is a
 Zeiss trait or a timelapse trait.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html
-<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html<span class="w">    </span><span class="c1"># re-render, no re-reading</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html
+<a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html<span class="w">    </span><span class="c1"># re-render, no re-reading</span>
 </code></pre></div>
 <p>Passing a CSV that <code>--output-csv</code> wrote re-renders from the saved rows instead of
 profiling the files again — the profiling is a network round-trip per file, which
@@ -4079,10 +4098,10 @@ are told apart by their columns, never by their name.</p>
 <p>The plots are inline SVG, so the report needs neither matplotlib nor plotly and
 opens anywhere, including on an acquisition workstation.</p>
 <p>The same measurement is available in Python:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.io.timelapse_timing</span><span class="w"> </span><span class="kn">import</span> <span class="n">profile_timing</span>
-<a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>
-<a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">profile_timing</span><span class="p">(</span><span class="s2">"experiment.czi"</span><span class="p">,</span> <span class="n">scene</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>   <span class="c1"># .nd2 or .czi</span>
-<a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">drift_s_per_timepoint</span><span class="p">,</span> <span class="n">profile</span><span class="o">.</span><span class="n">intervals_s</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.io.timelapse_timing</span><span class="w"> </span><span class="kn">import</span> <span class="n">profile_timing</span>
+<a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>
+<a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">profile_timing</span><span class="p">(</span><span class="s2">"experiment.czi"</span><span class="p">,</span> <span class="n">scene</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>   <span class="c1"># .nd2 or .czi</span>
+<a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">drift_s_per_timepoint</span><span class="p">,</span> <span class="n">profile</span><span class="o">.</span><span class="n">intervals_s</span><span class="p">)</span>
 </code></pre></div>
 <p><strong>CZI caveats:</strong></p>
 <ul>
@@ -4118,9 +4137,9 @@ opens anywhere, including on an acquisition workstation.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="i-do-not-know-the-parameter-name">I do not know the parameter name<a class="headerlink" href="#i-do-not-know-the-parameter-name" title="Permanent link">&para;</a></h3>
 <p>Use the parameter lister:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
-<a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
-<a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
+<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
+<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
+<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
 </code></pre></div>
 <h3 id="direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter<a class="headerlink" href="#direct-cli-is-not-applying-a-parameter" title="Permanent link">&para;</a></h3>
 <p>Use the canonical CSV parameter key as the flag name, for example <code>--seg-roi-enable true</code> or <code>--track-search-radius auto</code>. Then use <code>--save-params-csv</code> to inspect the final effective parameter set.</p>
@@ -4132,8 +4151,8 @@ opens anywhere, including on an acquisition workstation.</p>
 <p>Prefer absolute <code>--output-dir</code> paths. CSV-backed mode defaults to <code>project_root</code> from the saved CSV when <code>--output-dir</code> is left as <code>project</code>.</p>
 <h3 id="my-file-list-is-ignored">My file list is ignored<a class="headerlink" href="#my-file-list-is-ignored" title="Permanent link">&para;</a></h3>
 <p>Check that either:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>file_list_csv=/path/to/file_list.csv
-<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>input_mode=CSV File of Paths
+<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>file_list_csv=/path/to/file_list.csv
+<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>input_mode=CSV File of Paths
 </code></pre></div>
 <p>is saved in <code>processing_parameters.csv</code>, or pass the file list positionally to <code>bfs batch</code>.</p>
 <h3 id="which-command-should-i-use">Which command should I use?<a class="headerlink" href="#which-command-should-i-use" title="Permanent link">&para;</a></h3>
