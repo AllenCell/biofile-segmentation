@@ -1749,6 +1749,32 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
         "Recommended when some classes have far fewer samples than others.",
     )
 
+    # Forest leaf size. The default of 1 is not a tuned value: larger leaves trade false positives for
+    # recall, so the choice depends on how many false positives the user can accept.
+    from bfs2.classification.classifier_trainer import LEAF_GUIDANCE, supports_min_samples_leaf
+
+    leaf_supported = supports_min_samples_leaf(sm.get("cls_model_type"))
+    col_leaf1, col_leaf2 = st.columns(2)
+    with col_leaf1:
+        sm.number_input(
+            "Min samples per leaf",
+            "cls_min_samples_leaf",
+            default=1,
+            min_value=1,
+            max_value=100,
+            disabled=not leaf_supported,
+            help=LEAF_GUIDANCE if leaf_supported else "This classifier has no leaf-size setting.",
+        )
+    with col_leaf2:
+        sm.checkbox(
+            "Compare leaf sizes after training",
+            "cls_compare_leaf_sizes",
+            default=False,
+            disabled=not leaf_supported,
+            help="Scores leaf sizes 1-20 on held-out scenes and saves leaf_comparison.csv in the report "
+            "folder. Adds roughly seven cross-validation runs to training time.",
+        )
+
     # Show feature selection curve if requested
     model_type = sm.get("cls_model_type")
     cv_folds = sm.get("cls_cv_folds")
@@ -1756,6 +1782,8 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
     use_top_features = sm.get("cls_use_top_features")
     n_top_features = sm.get("cls_n_top_features")
     use_balanced_weights = sm.get("cls_use_balanced_weights")
+    min_samples_leaf = int(sm.get("cls_min_samples_leaf") or 1)
+    compare_leaf_sizes = bool(sm.get("cls_compare_leaf_sizes"))
 
     if compute_curve_button:
         compute_and_show_feature_curve(params, project_root, model_type, cv_folds, normalize_method)
@@ -1812,6 +1840,8 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             use_top_features,
             n_top_features,
             use_balanced_weights,
+            min_samples_leaf,
+            compare_leaf_sizes,
         )
 
     # Streamlit reruns the whole script on every widget interaction, so
@@ -2248,7 +2278,14 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
 
             # Create trainer and compute feature selection curve
             trainer = ClassifierTrainer(model_type=model_type)
-            trainer.fit(X, y, class_names=class_names_filtered, feature_names=loader.feature_columns, cv_folds=cv_folds)
+            trainer.fit(
+                X,
+                y,
+                class_names=class_names_filtered,
+                feature_names=loader.feature_columns,
+                cv_folds=cv_folds,
+                groups=loader.last_training_groups,
+            )
 
             # Progress bar
             progress_bar = st.progress(0)
@@ -2259,7 +2296,11 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
                 status_text.text(message)
 
             curve_data = trainer.compute_feature_selection_curve(
-                X, y, cv_folds=cv_folds, progress_callback=progress_callback
+                X,
+                y,
+                cv_folds=cv_folds,
+                progress_callback=progress_callback,
+                groups=loader.last_training_groups,
             )
 
             progress_bar.empty()
@@ -2391,6 +2432,8 @@ def run_training(
     use_top_features=False,
     n_top_features=50,
     use_balanced_weights=False,
+    min_samples_leaf=1,
+    compare_leaf_sizes=False,
 ):
     """Execute model training (with optional feature selection) as a background job."""
     features_path = get_state("cls_features_path")
@@ -2421,6 +2464,8 @@ def run_training(
             use_top_features=use_top_features,
             n_top_features=n_top_features,
             use_balanced_weights=use_balanced_weights,
+            min_samples_leaf=min_samples_leaf,
+            compare_leaf_sizes=compare_leaf_sizes,
         )
 
     def _on_complete(job: JobState) -> None:
@@ -2464,6 +2509,8 @@ def _train_classifier(
     use_top_features: bool,
     n_top_features: int,
     use_balanced_weights: bool,
+    min_samples_leaf: int = 1,
+    compare_leaf_sizes: bool = False,
 ) -> dict:
     """Load, train, save. Runs on the job thread: no Streamlit calls in here.
 
@@ -2581,6 +2628,13 @@ def _train_classifier(
         model_params, balanced_info = inject_balanced_class_weight(model_type, None)
         notes.append(balanced_info or "Using balanced class weights to handle class imbalance")
 
+    from bfs2.classification.classifier_trainer import supports_min_samples_leaf
+
+    leaf_supported = supports_min_samples_leaf(model_type)
+    if leaf_supported and min_samples_leaf > 1:
+        model_params = {**(model_params or {}), "min_samples_leaf": int(min_samples_leaf)}
+        notes.append(f"Random-forest min_samples_leaf = {int(min_samples_leaf)}")
+
     feature_names_to_use = loader.feature_columns
     X_train = X
     # Set when feature selection runs; the preliminary trainer is the
@@ -2602,6 +2656,7 @@ def _train_classifier(
             class_names=class_names_filtered,
             feature_names=loader.feature_columns,
             cv_folds=cv_folds,
+            groups=loader.last_training_groups,
         )
 
         # Get top features
@@ -2634,6 +2689,7 @@ def _train_classifier(
         class_names=class_names_filtered,
         feature_names=feature_names_to_use,
         cv_folds=cv_folds,
+        groups=loader.last_training_groups,
     )
     result.annotations_file = str(annotations_path)
     result.features_file = str(features_path)
@@ -2688,6 +2744,23 @@ def _train_classifier(
             row["AUC"] = f"{auc_val:.3f}" if auc_val else "N/A"
         per_class.append(row)
 
+    leaf_table = None
+    if compare_leaf_sizes and leaf_supported:
+        job.update(current="Comparing leaf sizes on held-out scenes...")
+        try:
+            from bfs2.classification.classifier_trainer import compare_min_samples_leaf
+
+            leaf_table = compare_min_samples_leaf(
+                X_train,
+                y,
+                model_type=model_type,
+                model_params={k: v for k, v in (model_params or {}).items() if k != "min_samples_leaf"},
+                cv_folds=cv_folds,
+                groups=loader.last_training_groups,
+            )
+        except Exception as e:  # noqa: BLE001 - the comparison is advisory; the trained model stands
+            warnings.append(f"Leaf-size comparison failed: {e}")
+
     # Save model
     job.update(completed=3, current="Saving model...")
     trainer.save(model_path)
@@ -2718,7 +2791,7 @@ def _train_classifier(
         reports_dir.mkdir(parents=True, exist_ok=True)
         try:
             generator = ReportGenerator()
-            report = generator.generate(result)
+            report = generator.generate(result, leaf_comparison=leaf_table)
             saved_files = report.save(reports_dir, prefix="report")
             report_dir = str(reports_dir)
             report_files = [f.name for f in saved_files]
@@ -2735,6 +2808,8 @@ def _train_classifier(
         "per_class": per_class,
         "top_features": top_features_table,
         "n_top_features": n_top_features,
+        "leaf_table": None if leaf_table is None else leaf_table.to_dict("records"),
+        "chosen_leaf": int(min_samples_leaf) if leaf_supported else None,
         "model_path": str(model_path),
         "importance_csv": importance_csv_written,
         "report_dir": report_dir,
@@ -2778,6 +2853,12 @@ def _render_training_summary(job: JobState) -> None:
     if r.get("per_class"):
         subsection("Per-Class Metrics")
         st.dataframe(pd.DataFrame(r["per_class"]), hide_index=True)
+    if r.get("leaf_table"):
+        from bfs2.classification.classifier_trainer import LEAF_GUIDANCE
+
+        subsection("Minimum samples per leaf (held-out scenes)")
+        st.caption(f"{LEAF_GUIDANCE} This run used {r.get('chosen_leaf')}.")
+        st.dataframe(pd.DataFrame(r["leaf_table"]), hide_index=True)
     if r.get("top_features"):
         with st.expander("Top Features Selected"):
             st.dataframe(pd.DataFrame(r["top_features"]), hide_index=True)

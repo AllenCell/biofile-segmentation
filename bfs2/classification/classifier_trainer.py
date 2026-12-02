@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import pickle
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -59,6 +59,7 @@ try:
     )
     from sklearn.model_selection import (
         GridSearchCV,
+        StratifiedGroupKFold,
         StratifiedKFold,
         cross_val_predict,
         cross_val_score,
@@ -294,7 +295,7 @@ if HAS_SKLEARN:
                 "n_estimators": [50, 100, 200],
                 "max_depth": [None, 10, 20, 30],
                 "min_samples_split": [2, 5, 10],
-                "min_samples_leaf": [1, 2, 4],
+                "min_samples_leaf": [1, 2, 3, 5],
             },
             "description": "Random Forest - Ensemble of decision trees, robust and interpretable",
         },
@@ -523,6 +524,96 @@ def _predict_is_argmax_of_proba(model) -> bool:
 def check_sklearn_available() -> bool:
     """Check if sklearn is available for CPU classification."""
     return HAS_SKLEARN
+
+
+def make_cv_splitter(cv_folds: int, random_state: int, groups: np.ndarray | None = None):
+    """Stratified k-fold, grouped by scene when ``groups`` is given.
+
+    Objects from one scene share imaging conditions, so an object-level split puts
+    near-neighbours in both train and test folds and every score is optimistic. With
+    groups, a whole scene is held out together. Falls back (with a warning) to the
+    object-level split when there is a single scene, since no grouped split exists.
+    """
+    if groups is None:
+        return StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=random_state)
+    n_groups = len(np.unique(groups))
+    if n_groups < 2:
+        logger.warning("Only %d scene in the training data; CV falls back to an object-level split", n_groups)
+        return StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=random_state)
+    if n_groups < cv_folds:
+        logger.warning("Only %d scenes for %d CV folds; using %d folds", n_groups, cv_folds, n_groups)
+        cv_folds = n_groups
+    return StratifiedGroupKFold(n_splits=cv_folds, shuffle=True, random_state=random_state)
+
+
+LEAF_GRID = (1, 2, 3, 5, 8, 12, 20)
+
+LEAF_GUIDANCE = (
+    "Larger leaves smooth the forest's probabilities, so more objects cross the decision threshold: "
+    "recall rises, but so do false positives, and ranking quality (AUROC) is flat or falls. Pick the "
+    "smallest leaf whose false-positive rate you can accept; do not pick the leaf with the best "
+    "recall or balanced accuracy alone. Leaf 1 is the scikit-learn default."
+)
+
+
+def supports_min_samples_leaf(model_type: str) -> bool:
+    """True when the model type's estimator takes ``min_samples_leaf`` (tree ensembles)."""
+    import inspect
+
+    cls = AVAILABLE_CLASSIFIERS.get(model_type, {}).get("class")
+    return cls is not None and "min_samples_leaf" in inspect.signature(cls).parameters
+
+
+def compare_min_samples_leaf(
+    X: np.ndarray,
+    y: np.ndarray,
+    model_type: str = "random_forest",
+    model_params: dict | None = None,
+    leaves: Sequence[int] = LEAF_GRID,
+    cv_folds: int = 5,
+    groups: np.ndarray | None = None,
+    random_state: int = 42,
+) -> pd.DataFrame:
+    """Held-out score of each ``min_samples_leaf`` so the leaf size is a choice, not a default.
+
+    Out-of-fold predictions (whole scenes held out when ``groups`` is given) give, per leaf size,
+    accuracy, balanced accuracy (mean recall), the macro-averaged one-vs-rest false-positive rate
+    and the macro one-vs-rest AUROC. A larger leaf typically raises recall and the false-positive
+    rate together while AUROC stays flat; see ``LEAF_GUIDANCE``.
+    """
+    classes = np.unique(y)
+    cv = make_cv_splitter(cv_folds, random_state, groups)
+    rows = []
+    for leaf in leaves:
+        trainer = ClassifierTrainer(
+            model_type=model_type,
+            model_params={**(model_params or {}), "min_samples_leaf": int(leaf)},
+            random_state=random_state,
+        )
+        proba = cross_val_predict(trainer._create_model(), X, y, cv=cv, groups=groups, method="predict_proba")
+        pred = classes[proba.argmax(1)]
+        cm = confusion_matrix(y, pred, labels=classes)
+        tp = np.diag(cm).astype(float)
+        fp = cm.sum(0) - tp
+        fn = cm.sum(1) - tp
+        tn = cm.sum() - tp - fp - fn
+        try:
+            if len(classes) == 2:
+                auroc = float(roc_auc_score(y == classes[1], proba[:, 1]))
+            else:
+                auroc = float(roc_auc_score(y, proba, multi_class="ovr", average="macro", labels=classes))
+        except ValueError:
+            auroc = float("nan")
+        rows.append(
+            {
+                "min_samples_leaf": int(leaf),
+                "accuracy": float((pred == y).mean()),
+                "balanced_accuracy": float(np.mean(tp / np.maximum(tp + fn, 1))),
+                "macro_false_positive_rate": float(np.mean(fp / np.maximum(fp + tn, 1))),
+                "macro_auroc": auroc,
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def validate_class_distribution(
@@ -813,6 +904,7 @@ class ClassifierTrainer:
         feature_names: list[str] | None = None,
         cv_folds: int = 5,
         compute_cv: bool = True,
+        groups: np.ndarray | None = None,
     ) -> ClassifierTrainingResult:
         """
         Train the classifier.
@@ -831,6 +923,10 @@ class ClassifierTrainer:
             Number of cross-validation folds
         compute_cv : bool
             Whether to compute cross-validation metrics
+        groups : np.ndarray, optional
+            Scene id of each row (``FeatureLoader.last_training_groups``). Cross-validation
+            then holds out whole scenes, so the reported accuracy, confusion matrix and ROC
+            describe unseen scenes rather than neighbours of training objects.
 
         Returns
         -------
@@ -915,18 +1011,27 @@ class ClassifierTrainer:
 
         if compute_cv and len(X) >= cv_folds * 2:
             try:
-                cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=self.random_state)
-                cv_scores = cross_val_score(self._create_model(), X, y, cv=cv, scoring="accuracy")
-                cv_predictions = cross_val_predict(self._create_model(), X, y, cv=cv)
+                cv = make_cv_splitter(cv_folds, self.random_state, groups)
+                cv_scores = cross_val_score(self._create_model(), X, y, cv=cv, groups=groups, scoring="accuracy")
+                cv_predictions = cross_val_predict(self._create_model(), X, y, cv=cv, groups=groups)
                 # Get cross-validated probabilities for ROC curves
                 try:
-                    cv_probabilities = cross_val_predict(self._create_model(), X, y, cv=cv, method="predict_proba")
+                    cv_probabilities = cross_val_predict(
+                        self._create_model(), X, y, cv=cv, groups=groups, method="predict_proba"
+                    )
                 except Exception:
                     # Some models don't support predict_proba
                     cv_probabilities = None
 
                 logger.info(f"CV accuracy: {cv_scores.mean():.3f} (+/- {cv_scores.std() * 2:.3f})")
             except Exception as e:
+                if groups is not None:
+                    raise ValueError(
+                        f"Scene-grouped cross-validation failed: {e}. With few scenes a training fold can "
+                        f"hold only one class (a scene missing a class the others have). Annotate every "
+                        f"class in more scenes, or train without scene groups; metrics are not reported "
+                        f"from training-set predictions because they would not be an evaluation estimate."
+                    ) from e
                 logger.warning(f"Cross-validation failed: {e}")
 
         # Create and train FINAL model on ALL data
@@ -1120,6 +1225,7 @@ class ClassifierTrainer:
         cv_folds: int = 5,
         scoring: str = "accuracy",
         n_jobs: int = -1,
+        groups: np.ndarray | None = None,
     ) -> dict[str, Any]:
         """
         Tune hyperparameters using grid search.
@@ -1138,6 +1244,9 @@ class ClassifierTrainer:
             Scoring metric
         n_jobs : int
             Number of parallel jobs
+        groups : np.ndarray, optional
+            Scene id of each row. When given, whole scenes are held out together, so the
+            chosen parameters are not tuned on leakage between neighbouring objects.
 
         Returns
         -------
@@ -1153,7 +1262,7 @@ class ClassifierTrainer:
 
         logger.info(f"Starting hyperparameter search with {cv_folds}-fold CV")
 
-        cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=self.random_state)
+        cv = make_cv_splitter(cv_folds, self.random_state, groups)
 
         grid_search = GridSearchCV(
             self._create_model(),
@@ -1165,7 +1274,7 @@ class ClassifierTrainer:
             verbose=1,
         )
 
-        grid_search.fit(X, y)
+        grid_search.fit(X, y, groups=groups)
 
         # Update model with best parameters
         self.model_params.update(grid_search.best_params_)
@@ -1422,6 +1531,7 @@ class ClassifierTrainer:
         feature_counts: list[int] | None = None,
         cv_folds: int = 5,
         progress_callback: Callable[..., None] | None = None,
+        groups: np.ndarray | None = None,
     ) -> dict[str, list]:
         """
         Compute CV accuracy for different numbers of top features.
@@ -1440,6 +1550,8 @@ class ClassifierTrainer:
             Number of CV folds
         progress_callback : callable, optional
             Function(current, total, message) for progress updates
+        groups : np.ndarray, optional
+            Scene id of each row; whole scenes are held out together in every fold.
 
         Returns
         -------
@@ -1494,7 +1606,7 @@ class ClassifierTrainer:
             "balanced_accuracy": [],
         }
 
-        cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=self.random_state)
+        cv = make_cv_splitter(cv_folds, self.random_state, groups)
 
         for i, n_features in enumerate(feature_counts):
             if progress_callback:
@@ -1511,8 +1623,8 @@ class ClassifierTrainer:
 
             try:
                 # Compute CV scores
-                cv_scores = cross_val_score(self._create_model(), X_subset, y, cv=cv, scoring="accuracy")
-                cv_predictions = cross_val_predict(self._create_model(), X_subset, y, cv=cv)
+                cv_scores = cross_val_score(self._create_model(), X_subset, y, cv=cv, groups=groups, scoring="accuracy")
+                cv_predictions = cross_val_predict(self._create_model(), X_subset, y, cv=cv, groups=groups)
                 balanced_acc = balanced_accuracy_score(y, cv_predictions)
 
                 results["n_features"].append(n_features)

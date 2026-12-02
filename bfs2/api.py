@@ -3186,6 +3186,7 @@ def run_classification(
                         class_names=class_names,
                         feature_names=loader.feature_columns,
                         cv_folds=request.cross_validation_folds,
+                        groups=loader.last_training_groups,
                     )
 
                     classifier = BatchClassifier(trainer=trainer, feature_loader=loader)

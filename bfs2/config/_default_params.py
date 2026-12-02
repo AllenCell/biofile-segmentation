@@ -4370,6 +4370,18 @@ DEFAULT_PARAMS = [
         "Description": "Use class-balanced sample weights during training",
     },
     {
+        "Parameter": "cls_min_samples_leaf",
+        "Value": "1",
+        "Stage": "classification",
+        "Description": "Random-forest minimum samples per leaf (1 = scikit-learn default). Larger values raise recall and false positives together",
+    },
+    {
+        "Parameter": "cls_compare_leaf_sizes",
+        "Value": "False",
+        "Stage": "classification",
+        "Description": "After training, score leaf sizes 1-20 on held-out scenes and save the comparison table",
+    },
+    {
         "Parameter": "cls_ann_file_mode",
         "Value": "New annotation file",
         "Stage": "classification",
