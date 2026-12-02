@@ -185,7 +185,7 @@ elementpath==5.1.4
     # via xmlschema
 executing==2.3.0
     # via stack-data
-fastapi==0.162.0
+fastapi==0.162.2
     # via bfs2 (pyproject.toml)
 fastremap==1.21.0
     # via
@@ -821,7 +821,7 @@ rich==15.0.0
     # via
     #   npe2
     #   typer
-roifile==2026.9.22
+roifile==2026.11.6
     # via cellpose
 rpds-py==2026.9.1
     # via
@@ -872,7 +872,7 @@ six==1.17.0
     # via python-dateutil
 sortedcontainers==2.4.0
     # via distributed
-sse-starlette==3.6.0
+sse-starlette==3.7.0
     # via mcp
 stack-data==0.6.3
     # via ipython

@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.39.0
+# Third-party software notices — BFS2 2.40.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-11-06  
+Generated: 2026-11-07  
 Third-party packages: **260**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=b942dc97624d35a8a70d52c3e6cde75ee440e29f3e978fd17d0b8fdc45d4a608 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=260 sha256=ea8a716eec5d7a7a697a227e6d4b2d2b671ac1eff297bebe7a4ed3773ab48f7a options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -203,9 +203,9 @@ release, it will be provided on request.
 - python-dotenv 1.2.4 — <https://github.com/theskumar/python-dotenv>
 - pyzmq 27.3.0 — <https://pyzmq.readthedocs.org>
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
-- roifile 2026.9.22 — <https://github.com/cgohlke/roifile/issues>
+- roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
-- sse-starlette 3.6.0 — <https://github.com/sysid/sse-starlette>
+- sse-starlette 3.7.0 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
@@ -293,7 +293,7 @@ release, it will be provided on request.
 - duckdb 2.0.0 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
-- fastapi 0.162.0 — <https://github.com/fastapi/fastapi>
+- fastapi 0.162.2 — <https://github.com/fastapi/fastapi>
 - filelock 4.2.9 — <https://github.com/tox-dev/filelock>
 - fonttools 4.68.0 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
@@ -4175,7 +4175,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.162.0 — licenses/LICENSE
+### fastapi 0.162.2 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -30457,7 +30457,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### roifile 2026.9.22 — licenses/LICENSE
+### roifile 2026.11.6 — licenses/LICENSE
 
 ```text
 BSD-3-Clause license
@@ -32104,7 +32104,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### sse-starlette 3.6.0 — licenses/AUTHORS
+### sse-starlette 3.7.0 — licenses/AUTHORS
 
 ```text
 sysid <sysid@gmx.de>
@@ -32119,7 +32119,7 @@ issmirnov <smirnov_i@tass.ru>
 Cyprien <courtot.c@gmail.com>
 ```
 
-### sse-starlette 3.6.0 — licenses/LICENSE
+### sse-starlette 3.7.0 — licenses/LICENSE
 
 ```text
 Copyright © 2020, [sysid](https://sysid.github.io/).
