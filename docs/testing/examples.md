@@ -18,133 +18,138 @@ Comprehensive examples of tests in BFS2, serving as templates for writing new te
 
 ### Example 1: Simple Function Test
 
+Adapted from `tests/test_preprocessing/test_crop.py`.
+
 ```python
+from unittest.mock import patch
+
 import pytest
-import numpy as np
-from bfs2.preprocessing.crop import calculate_crop_coords
+
 
 @pytest.mark.unit
-def test_calculate_crop_coords_basic():
+def test_calculate_test_crop_coords_basic(synthetic_3d_volume):
     """
     Test basic crop coordinate calculation.
 
     Tests that:
-    - Function returns dictionary
-    - Dictionary contains expected keys
-    - Coordinates are within volume bounds
+    - Function returns (crop_coords, orig_dims, crop_dims)
+    - crop_coords is a 6-tuple (z_min, z_max, y_min, y_max, x_min, x_max)
+    - The crop is smaller than the input in Y and X
     """
-    # Arrange
-    volume_shape = (10, 512, 512)  # Z, Y, X
-    mode = "xy_only"
+    from bfs2.preprocessing.crop import calculate_test_crop_coords
+
+    # Arrange: ROI detection needs real signal, so mock it with a known ROI
+    z, y, x = synthetic_3d_volume.shape
+    mock_roi = (int(z * 0.1), int(z * 0.9), int(y * 0.1), int(y * 0.9), int(x * 0.1), int(x * 0.9))
 
     # Act
-    coords = calculate_crop_coords(volume_shape, mode=mode)
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
+            volume=synthetic_3d_volume, crop_percentage=50, crop_xy_only=True
+        )
 
     # Assert structure
-    assert isinstance(coords, dict)
-    assert "X" in coords
-    assert "Y" in coords
-    assert "Z" not in coords  # xy_only mode doesn't crop Z
+    assert len(crop_coords) == 6  # (z_min, z_max, y_min, y_max, x_min, x_max)
+    assert orig_dims == synthetic_3d_volume.shape
 
-    # Assert values are valid
-    x_start, x_end = coords["X"]
-    y_start, y_end = coords["Y"]
-
-    assert 0 <= x_start < x_end <= 512
-    assert 0 <= y_start < y_end <= 512
-
-    # Assert crop actually reduces size
-    assert (x_end - x_start) < 512
-    assert (y_end - y_start) < 512
+    # Assert the crop actually reduces size
+    assert crop_dims[1] < orig_dims[1], "Cropped Y should be smaller"
+    assert crop_dims[2] < orig_dims[2], "Cropped X should be smaller"
 ```
+
+!!! tip "`synthetic_3d_volume` is a shared fixture"
+    It comes from `tests/conftest.py`. See [Test Fixtures](test-fixtures.md) for
+    the full list.
 
 ---
 
 ### Example 2: Edge Case Testing
 
+`parse_timepoint_range(tp_str)` takes one argument and returns a **1-based,
+inclusive `(start, end)` tuple** — or `None` for an empty selection. It does not
+take a `max_t`, does not return a list, and does not accept `"all"` or a
+non-contiguous comma list. Adapted from `tests/test_preprocessing/test_denoise.py`.
+
 ```python
 import pytest
+
 from bfs2.preprocessing.denoise import parse_timepoint_range
+
 
 @pytest.mark.unit
 class TestTimepointParsing:
     """Comprehensive tests for timepoint parsing."""
 
     def test_single_timepoint(self):
-        """Test parsing single timepoint."""
-        result = parse_timepoint_range("5", max_t=100)
-        assert result == [5]
+        """A bare number becomes a one-element inclusive range."""
+        assert parse_timepoint_range("5") == (5, 5)
 
-    def test_range_ascending(self):
-        """Test parsing ascending range."""
-        result = parse_timepoint_range("0-4", max_t=100)
-        assert result == [0, 1, 2, 3, 4]
+    def test_range(self):
+        """A dashed range becomes (start, end), 1-based inclusive."""
+        assert parse_timepoint_range("1-10") == (1, 10)
+        assert parse_timepoint_range("5-20") == (5, 20)
 
-    def test_comma_separated(self):
-        """Test parsing comma-separated list."""
-        result = parse_timepoint_range("1,3,5", max_t=100)
-        assert result == [1, 3, 5]
+    def test_contiguous_list_inputs(self):
+        """Contiguous list/tuple/bracketed-string forms collapse to a range."""
+        assert parse_timepoint_range([1, 2]) == (1, 2)
+        assert parse_timepoint_range((3, 4, 5)) == (3, 5)
+        assert parse_timepoint_range("[6, 7]") == (6, 7)
 
-    def test_mixed_format(self):
-        """Test parsing mixed format."""
-        result = parse_timepoint_range("0-2,5,8-9", max_t=100)
-        assert result == [0, 1, 2, 5, 8, 9]
+    def test_empty_selection_returns_none(self):
+        """Empty/None input means 'no selection', not an error."""
+        assert parse_timepoint_range("") is None
+        assert parse_timepoint_range(None) is None
+        assert parse_timepoint_range("   ") is None
 
-    def test_all_keyword(self):
-        """Test 'all' keyword."""
-        result = parse_timepoint_range("all", max_t=5)
-        assert result == [0, 1, 2, 3, 4]
+    @pytest.mark.parametrize("bad", ["abc", "1-", "-5", "a-b"])
+    def test_invalid_strings_raise(self, bad):
+        """Unparseable strings raise ValueError."""
+        with pytest.raises(ValueError):
+            parse_timepoint_range(bad)
 
-    def test_empty_string_raises_error(self):
-        """Test empty string raises ValueError."""
-        with pytest.raises(ValueError, match="Empty timepoint"):
-            parse_timepoint_range("", max_t=100)
+    def test_zero_based_range_raises(self):
+        """Timepoints are 1-based; 0 is rejected with an actionable message."""
+        with pytest.raises(ValueError, match="1-based"):
+            parse_timepoint_range("0-4")
 
-    def test_negative_timepoint_raises_error(self):
-        """Test negative timepoint raises ValueError."""
-        with pytest.raises(ValueError, match="Negative timepoint"):
-            parse_timepoint_range("-1", max_t=100)
-
-    def test_out_of_range_raises_error(self):
-        """Test out-of-range timepoint raises ValueError."""
-        with pytest.raises(ValueError, match="exceeds maximum"):
-            parse_timepoint_range("150", max_t=100)
-
-    def test_invalid_format_raises_error(self):
-        """Test invalid format raises ValueError."""
-        with pytest.raises(ValueError, match="Invalid timepoint"):
-            parse_timepoint_range("abc", max_t=100)
+    def test_non_contiguous_list_raises(self):
+        """A gap in a list selection is rejected rather than silently filled."""
+        with pytest.raises(ValueError, match="Non-contiguous"):
+            parse_timepoint_range([1, 3])
 ```
 
 ---
 
 ### Example 3: NumPy Array Testing
 
+`apply_crop_to_volume` takes the same 6-tuple
+`(z_min, z_max, y_min, y_max, x_min, x_max)` that `calculate_test_crop_coords`
+returns.
+
 ```python
-import pytest
 import numpy as np
-from bfs2.preprocessing.crop import crop_volume
+import pytest
+
+from bfs2.preprocessing.crop import apply_crop_to_volume
+
 
 @pytest.mark.unit
-def test_crop_volume_shape_and_values():
+def test_apply_crop_to_volume_shape_and_values():
     """
     Test volume cropping produces correct output.
 
     Tests:
     - Output shape is smaller than input
-    - Output is valid numpy array
+    - Output is a valid numpy array
     - Output dtype matches input
-    - Output values are subset of input
+    - Output values are a subset of the input
     """
     # Arrange
     input_volume = np.random.randint(0, 255, size=(10, 512, 512), dtype=np.uint8)
-    crop_coords = {
-        "X": (100, 412),
-        "Y": (100, 412),
-    }
+    crop_coords = (0, 10, 100, 412, 100, 412)
 
     # Act
-    output_volume = crop_volume(input_volume, crop_coords)
+    output_volume = apply_crop_to_volume(input_volume, crop_coords)
 
     # Assert type and shape
     assert isinstance(output_volume, np.ndarray)
@@ -157,9 +162,14 @@ def test_crop_volume_shape_and_values():
     # Assert values are from input (spot check)
     np.testing.assert_array_equal(
         output_volume[0, 0, :],
-        input_volume[0, 100, 100:412]
+        input_volume[0, 100, 100:412],
     )
 ```
+
+!!! warning "4-D inputs need `axis_order`"
+    For a 4-D volume whose second axis is shorter than 10, `(Z, C, Y, X)` and
+    `(T, Z, Y, X)` are indistinguishable, so `apply_crop_to_volume` raises rather
+    than guessing. Pass `axis_order="TZYX"` or `axis_order="ZCYX"` explicitly.
 
 ---
 
@@ -167,192 +177,188 @@ def test_crop_volume_shape_and_values():
 
 ### Example 4: File I/O Integration Test
 
+Read input → process → write output. Adapted from
+`tests/test_integration/test_pipeline_e2e.py`.
+
 ```python
-import pytest
+from unittest.mock import patch
 import numpy as np
-from pathlib import Path
+import pytest
 import tifffile
-from bfs2.preprocessing.crop import run_crop
-from bfs2.utils.io import load_parameters
+
 
 @pytest.mark.integration
-def test_crop_workflow_with_file_io(tmp_path):
+def test_preprocessing_workflow_with_file_io(tmp_path):
     """
-    Test complete crop workflow: read input → process → write output.
+    Test a preprocessing workflow that round-trips through disk.
 
     Tests:
-    - Input file is read correctly
+    - Intermediate file is written and read back
     - Processing executes without error
     - Output file is created
-    - Output file contains valid data
-    - Output dimensions are correct
+    - Output dimensions and dtype are correct
     """
-    # Arrange: Create input file
-    input_file = tmp_path / "input.tif"
-    input_data = np.random.randint(0, 255, size=(5, 10, 512, 512), dtype=np.uint8)
-    tifffile.imwrite(input_file, input_data)
+    from bfs2.preprocessing.black_reference import subtract_black_reference
+    from bfs2.preprocessing.crop import apply_crop_to_volume, calculate_test_crop_coords
 
-    # Create output directory
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
+    # Arrange: raw stack with a bright central region so ROI detection has signal
+    raw_stack = np.zeros((15, 150, 150), dtype=np.uint16)
+    raw_stack[:, 30:120, 30:120] = 2000
+    br_image = np.full((150, 150), 100, dtype=np.uint16)
 
-    # Create parameters
-    params = {
-        "raw_path": str(input_file),
-        "project_path": str(output_dir),
-        "crop_enabled": "True",
-        "crop_xy_only": "True",
-        "crop_test_mode": "True",  # Use test coordinates
-    }
+    # Act 1: black reference subtraction, then persist the intermediate
+    br_subtracted = subtract_black_reference(raw_stack, br_image)
+    intermediate = tmp_path / "intermediate" / "br_subtracted.tif"
+    intermediate.parent.mkdir(parents=True)
+    tifffile.imwrite(str(intermediate), br_subtracted)
 
-    # Act: Run crop workflow
-    run_crop(params)
+    # Act 2: read it back and crop
+    loaded = tifffile.imread(str(intermediate))
+    z, y, x = loaded.shape[-3:]
+    mock_roi = (int(z * 0.1), int(z * 0.9), int(y * 0.1), int(y * 0.9), int(x * 0.1), int(x * 0.9))
+    # Pin ROI detection, exactly as tests/test_preprocessing/test_crop.py does.
+    # Do NOT wrap this in try/except: a detector failure is a real failure.
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        result = calculate_test_crop_coords(volume=loaded, crop_percentage=30, crop_xy_only=True)
 
-    # Assert: Output exists
-    cropped_dir = output_dir / "Cropped"
-    assert cropped_dir.exists()
+    crop_coords, _orig_dims, _crop_dims = result
+    cropped = apply_crop_to_volume(loaded, crop_coords)
 
-    output_files = list(cropped_dir.glob("*.tif"))
-    assert len(output_files) == 1
+    # Act 3: write the final output
+    output_file = tmp_path / "output" / "final.tif"
+    output_file.parent.mkdir(parents=True)
+    tifffile.imwrite(str(output_file), cropped)
 
-    # Assert: Output is valid
-    output_file = output_files[0]
-    output_data = tifffile.imread(output_file)
-
-    assert output_data.shape[0] == input_data.shape[0]  # T preserved
-    assert output_data.shape[1] == input_data.shape[1]  # Z preserved
-    assert output_data.shape[2] < input_data.shape[2]   # Y cropped
-    assert output_data.shape[3] < input_data.shape[3]   # X cropped
-    assert output_data.dtype == input_data.dtype
+    # Assert
+    assert output_file.exists()
+    assert cropped.dtype == np.uint16
+    assert cropped.shape[1] < raw_stack.shape[1]
+    assert cropped.shape[2] < raw_stack.shape[2]
 ```
+
+!!! note "Real pipelines take typed requests, not parameter dicts"
+    There is no `run_crop(params)` entrypoint. Whole-stage runs go through
+    `bfs2.api` with a dataclass request (`PreprocessRequest`, `SegmentationRequest`,
+    …); the module-level functions above are what those requests eventually call,
+    and they are what an integration test should exercise directly.
 
 ---
 
 ### Example 5: Multi-Step Pipeline Test
 
+A chain of real preprocessing steps. Adapted from
+`tests/test_integration/test_pipeline_e2e.py`.
+
 ```python
-import pytest
+from unittest.mock import patch
 import numpy as np
-import tifffile
-from bfs2.workflows.run_pipeline import run_pipeline
+import pytest
+
 
 @pytest.mark.integration
-@pytest.mark.slow
-def test_pipeline_crop_to_segmentation(tmp_path):
+def test_pipeline_preprocessing_chain_basic():
     """
-    Test pipeline from crop through segmentation.
+    Test crop coordinates → crop, run in sequence.
 
     Tests:
-    - Multiple pipeline steps execute in sequence
-    - Each step produces expected outputs
+    - Multiple steps execute in order
     - Data flows correctly between steps
     - No errors occur during processing
     """
-    # Arrange: Create synthetic 4D volume
-    input_file = tmp_path / "input.tif"
-    volume = np.random.randint(0, 255, size=(3, 10, 256, 256), dtype=np.uint8)
-    tifffile.imwrite(input_file, volume)
+    from bfs2.preprocessing.crop import apply_crop_to_volume, calculate_test_crop_coords
 
-    # Create complete parameters
-    params = {
-        "raw_path": str(input_file),
-        "project_path": str(tmp_path),
+    # Arrange: synthetic volume with a bright region for ROI detection
+    volume = np.zeros((20, 200, 200), dtype=np.uint16)
+    volume[5:15, 50:150, 50:150] = 1000
 
-        # Crop step
-        "crop_enabled": "True",
-        "crop_xy_only": "True",
-        "crop_test_mode": "True",
+    # Step 1: calculate crop
+    z, y, x = volume.shape[-3:]
+    mock_roi = (int(z * 0.1), int(z * 0.9), int(y * 0.1), int(y * 0.9), int(x * 0.1), int(x * 0.9))
+    # Pin ROI detection, exactly as tests/test_preprocessing/test_crop.py does.
+    # Do NOT wrap this in try/except: a detector failure is a real failure.
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        result = calculate_test_crop_coords(volume=volume, crop_percentage=25, crop_xy_only=True)
 
-        # Segmentation step
-        "seg_enabled": "True",
-        "seg_method": "2d",
-        "seg_channels": "0",
-        "seg_diameter": 20.0,
-    }
 
-    # Act: Run pipeline
-    run_pipeline(params)
+    crop_coords, _orig_dims, _crop_dims = result
+    assert len(crop_coords) == 6
 
-    # Assert: Crop output exists
-    crop_dir = tmp_path / "Cropped"
-    assert crop_dir.exists()
-    crop_files = list(crop_dir.glob("*.tif"))
-    assert len(crop_files) > 0
+    # Step 2: apply crop
+    cropped = apply_crop_to_volume(volume, crop_coords)
 
-    # Assert: Segmentation output exists
-    seg_dir = tmp_path / "SEG"
-    assert seg_dir.exists()
-    seg_files = list(seg_dir.glob("*.tif"))
-    assert len(seg_files) > 0
-
-    # Assert: Segmentation output is valid mask
-    seg_data = tifffile.imread(seg_files[0])
-    assert seg_data.ndim in (3, 4)  # 3D or 4D
-    assert seg_data.dtype in (np.uint8, np.uint16, np.uint32)
-    assert seg_data.min() == 0  # Background
-    # Note: May not find cells in random data, so don't assert max > 0
+    # Assert dimensions reduced, dtype preserved
+    assert cropped.shape[0] <= volume.shape[0]  # Z may be same or smaller
+    assert cropped.shape[1] < volume.shape[1]
+    assert cropped.shape[2] < volume.shape[2]
+    assert cropped.dtype == volume.dtype
 ```
 
 ---
 
 ### Example 6: Parameter Roundtrip Test
 
-```python
-import pytest
-import pandas as pd
-from pathlib import Path
-from bfs2.utils.io import save_parameters, load_parameters
+BFS2 persists configuration as a `Parameter, Value, Stage, Description` CSV via
+`ParameterManager`. Adapted from `tests/test_config/test_parameter_manager.py`.
 
-@pytest.mark.integration
+```python
+import csv
+
+import pytest
+
+from bfs2.config.parameter_manager import ParameterManager
+from bfs2.config.parameter_schema import BFS2Configuration
+
+
+@pytest.mark.unit
 def test_parameter_save_load_roundtrip(tmp_path):
     """
-    Test saving and loading parameters preserves types and values.
+    Test saving and loading a configuration preserves values.
 
     Tests:
-    - Parameters can be saved to CSV
-    - Parameters can be loaded from CSV
-    - Types are preserved (str, int, float, bool)
-    - Values are identical after roundtrip
+    - save_csv writes a file
+    - load_csv returns a BFS2Configuration
+    - Values survive the roundtrip
     """
-    # Arrange: Create parameters dictionary
-    original_params = {
-        # String booleans
-        "crop_enabled": "True",
-        "seg_enabled": "False",
+    # Arrange
+    config = BFS2Configuration.from_defaults("standard")
+    config.input.input_path = "/path/to/input.nd2"
+    config.input.voxel_size_xy_um = 0.163
+    config.segmentation.diameter = 35.0
 
-        # String numbers
-        "seg_diameter": "30.5",
-        "seg_workers": "8",
+    csv_path = tmp_path / "processing_parameters.csv"
 
-        # String paths
-        "raw_path": "/path/to/data.nd2",
-        "project_path": "/path/to/output",
+    # Act
+    ParameterManager(config).save_csv(str(csv_path))
+    loaded = ParameterManager.load_csv(str(csv_path))
 
-        # String lists
-        "denoise_channels": "0,1,2",
-    }
+    # Assert
+    assert csv_path.exists()
+    assert isinstance(loaded, BFS2Configuration)
+    assert loaded.input.input_path == "/path/to/input.nd2"
+    assert loaded.input.voxel_size_xy_um == 0.163
+    assert loaded.segmentation.diameter == 35.0
 
-    params_file = tmp_path / "parameters.csv"
 
-    # Act: Save and load
-    save_parameters(original_params, params_file)
-    loaded_params = load_parameters(params_file)
+@pytest.mark.unit
+def test_load_csv_parses_types_from_a_hand_written_file(tmp_path):
+    """Values are converted to the dataclass field's type, not left as strings."""
+    csv_path = tmp_path / "test_params.csv"
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Parameter", "Value", "Stage", "Description"])
+        writer.writerow(["input_path", "/path/to/input.nd2", "input", ""])
+        writer.writerow(["voxel_size_xy_um", "0.163", "input", ""])
 
-    # Assert: File was created
-    assert params_file.exists()
+    loaded = ParameterManager.load_csv(str(csv_path))
+    assert loaded.input.input_path == "/path/to/input.nd2"
+    assert loaded.input.voxel_size_xy_um == 0.163
 
-    # Assert: All keys present
-    assert set(loaded_params.keys()) == set(original_params.keys())
 
-    # Assert: Values match exactly
-    for key in original_params:
-        assert loaded_params[key] == original_params[key], \
-            f"Parameter '{key}' mismatch: {loaded_params[key]} != {original_params[key]}"
-
-    # Assert: Types are preserved as strings
-    assert isinstance(loaded_params["crop_enabled"], str)
-    assert isinstance(loaded_params["seg_diameter"], str)
-    assert isinstance(loaded_params["seg_workers"], str)
+@pytest.mark.unit
+def test_load_csv_missing_file_raises():
+    """A missing parameters file raises rather than returning defaults."""
+    with pytest.raises(FileNotFoundError):
+        ParameterManager.load_csv("/nonexistent/path/params.csv")
 ```
 
 ---
@@ -361,117 +367,75 @@ def test_parameter_save_load_roundtrip(tmp_path):
 
 ### Example 7: Streamlit AppTest
 
+Streamlit's `AppTest` runs a page headlessly. The suite drives one page renderer
+at a time with `AppTest.from_string` and seeds `session_state` before the first
+`run()` — adapted from `tests/test_ui/test_home_examples.py`.
+
 ```python
 import pytest
+
+pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest
 
-@pytest.mark.gui
-def test_streamlit_parameter_form():
+
+@pytest.mark.integration
+def test_examples_page_filters_without_changing_the_project(tmp_path):
     """
-    Test Streamlit parameter form with AppTest.
+    Test the Examples page selectbox with AppTest.
 
     Tests:
-    - App loads without errors
-    - Widgets can be interacted with
-    - Session state updates correctly
-    - Form submission works
+    - Page renders without raising
+    - A widget can be interacted with
+    - Session state the page must not touch is left alone
     """
-    # Arrange: Load app
-    at = AppTest.from_file("BFS.py")
+    from bfs2.ui.streamlit_app.examples import WORKFLOW_GUIDES
+
+    # Arrange: two-line driver that renders exactly the page under test
+    at = AppTest.from_string(
+        "from bfs2.ui.streamlit_app.examples import render_examples_page\n"
+        "render_examples_page()"
+    )
+    params = {"voxel_xy_um": "0.1625", "seg_model_nuc": "custom-checkpoint"}
+    at.session_state["params"] = params.copy()
+    at.session_state["project_root"] = str(tmp_path)
     at.run()
 
-    # Assert: App loaded successfully
-    assert not at.exception, f"App raised exception: {at.exception}"
+    # Act: select an audience; .run() re-executes the script after the change
+    at.selectbox(key="examples_audience").select("Run pretrained models").run()
 
-    # Act: Fill form fields
-    at.text_input("raw_path").set_value("/test/path/data.nd2")
-    at.number_input("seg_diameter").set_value(30.0)
-    at.selectbox("seg_method").select("2d_stitched")
-    at.checkbox("seg_enabled").check()
-
-    # Act: Submit form
-    at.button("Save Parameters").click()
-    at.run()
-
-    # Assert: Session state updated
-    assert at.session_state.raw_path == "/test/path/data.nd2"
-    assert at.session_state.seg_diameter == 30.0
-    assert at.session_state.seg_method == "2d_stitched"
-    assert at.session_state.seg_enabled is True
-
-    # Assert: No errors
-    assert len(at.error) == 0
+    # Assert: no exception, and the filter did what it says
     assert not at.exception
+    expected = [g.title for g in WORKFLOW_GUIDES if g.audience == "Run pretrained models"]
+    assert [heading.value for heading in at.subheader] == expected
+
+    # Assert: the page did not mutate the project
+    assert at.session_state["params"] == params
+    assert at.session_state["project_root"] == str(tmp_path)
 ```
 
----
+!!! tip "Guard the import"
+    `streamlit` is not installed in every environment CI builds, so start any
+    AppTest module with `pytest.importorskip("streamlit")` before importing
+    `streamlit.testing.v1`.
 
-### Example 8: Selenium Browser Test
-
-```python
-import pytest
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-
-@pytest.mark.gui
-@pytest.mark.slow
-def test_browser_parameter_workflow(streamlit_server, browser):
-    """
-    Test complete parameter workflow in real browser.
-
-    Tests:
-    - Page loads in browser
-    - Form can be filled
-    - Button can be clicked
-    - Success message appears
-    """
-    # Arrange: Navigate to app
-    browser.get(streamlit_server)
-
-    # Wait for page to load
-    WebDriverWait(browser, 10).until(
-        EC.presence_of_element_located((By.TAG_NAME, "input"))
-    )
-
-    # Act: Fill text input
-    raw_path_input = browser.find_element(
-        By.CSS_SELECTOR,
-        "input[aria-label='raw_path']"
-    )
-    raw_path_input.clear()
-    raw_path_input.send_keys("/test/path/data.nd2")
-
-    # Act: Fill number input
-    diameter_input = browser.find_element(
-        By.CSS_SELECTOR,
-        "input[aria-label='seg_diameter']"
-    )
-    diameter_input.clear()
-    diameter_input.send_keys("30")
-
-    # Act: Click save button
-    save_button = browser.find_element(
-        By.XPATH,
-        "//button[contains(text(), 'Save Parameters')]"
-    )
-    save_button.click()
-
-    # Assert: Success message appears
-    WebDriverWait(browser, 10).until(
-        EC.presence_of_element_located((By.CLASS_NAME, "success"))
-    )
-
-    success_msg = browser.find_element(By.CLASS_NAME, "success")
-    assert "saved" in success_msg.text.lower()
-```
+!!! note "There are no browser-driver tests"
+    BFS2 has no Selenium/Playwright suite and no `streamlit_server` or `browser`
+    fixture — `selenium` is not a dependency. GUI coverage is `AppTest` for
+    Streamlit plus offscreen Qt (`QT_QPA_PLATFORM=offscreen`) for the napari
+    widgets. See [GUI Testing](gui-testing.md).
 
 ---
 
 ## GPU Test Examples
 
-### Example 9: GPU Availability Test
+!!! note "`segment_volume` below is a placeholder"
+    The examples in this section and in [Mocking File I/O](#example-16-mocking-file-io)
+    / [Monkeypatching](#example-17-monkeypatching) use stand-in names
+    (`segment_volume`, `load_config`, `bfs2.module.expensive_function`) to keep the
+    pattern in focus. They are not BFS2 APIs — substitute the function you are
+    actually testing.
+
+### Example 8: GPU Availability Test
 
 ```python
 import pytest
@@ -505,7 +469,7 @@ def test_gpu_available():
 
 ---
 
-### Example 10: GPU vs CPU Comparison
+### Example 9: GPU vs CPU Comparison
 
 ```python
 import pytest
@@ -559,117 +523,172 @@ def test_gpu_cpu_performance_comparison():
 
 ## Parametrized Test Examples
 
-### Example 11: Multiple Input Formats
+### Example 10: Multiple Input Formats
 
 ```python
 import pytest
 
+from bfs2.preprocessing.denoise import parse_timepoint_range
+
+
 @pytest.mark.unit
-@pytest.mark.parametrize("input_str,expected", [
-    ("5", [5]),
-    ("0-4", [0, 1, 2, 3, 4]),
-    ("2,5,8", [2, 5, 8]),
-    ("0-2,5", [0, 1, 2, 5]),
-    ("all", list(range(10))),
-])
-def test_parse_timepoint_range_formats(input_str, expected):
-    """Test various timepoint range formats."""
-    result = parse_timepoint_range(input_str, max_t=10)
-    assert result == expected
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("5", (5, 5)),
+        ("1-10", (1, 10)),
+        ([1, 2], (1, 2)),
+        ((3, 4, 5), (3, 5)),
+        ("[6, 7]", (6, 7)),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_parse_timepoint_range_formats(value, expected):
+    """Test the accepted timepoint selection forms."""
+    assert parse_timepoint_range(value) == expected
 ```
 
 ---
 
-### Example 12: Multiple Crop Modes
+### Example 11: Multiple Crop Modes
+
+Crop mode is the boolean `crop_xy_only`, not a mode string: `True` keeps the full
+Z range, `False` narrows Z to the detected ROI.
 
 ```python
+from unittest.mock import patch
+
 import pytest
-import numpy as np
+
 
 @pytest.mark.unit
-@pytest.mark.parametrize("mode,expected_dims", [
-    ("xy_only", ["X", "Y"]),
-    ("all_dimensions", ["X", "Y", "Z"]),
-])
-def test_calculate_crop_coords_modes(mode, expected_dims):
-    """Test different crop modes produce correct dimensions."""
-    volume_shape = (10, 512, 512)
-    coords = calculate_crop_coords(volume_shape, mode=mode)
+@pytest.mark.parametrize("crop_xy_only", [True, False])
+def test_calculate_test_crop_coords_modes(synthetic_3d_volume, crop_xy_only):
+    """XY-only keeps the full Z range; all-dimensions narrows Z to the ROI."""
+    from bfs2.preprocessing.crop import calculate_test_crop_coords
 
-    # Assert expected dimensions present
-    for dim in expected_dims:
-        assert dim in coords
+    z, y, x = synthetic_3d_volume.shape
+    mock_roi = (int(z * 0.1), int(z * 0.9), int(y * 0.1), int(y * 0.9), int(x * 0.1), int(x * 0.9))
 
-    # Assert unexpected dimensions absent
-    all_dims = {"X", "Y", "Z"}
-    unexpected_dims = all_dims - set(expected_dims)
-    for dim in unexpected_dims:
-        assert dim not in coords
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        crop_coords, orig_dims, _crop_dims = calculate_test_crop_coords(
+            volume=synthetic_3d_volume, crop_percentage=30, crop_xy_only=crop_xy_only
+        )
+
+    z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
+
+    # XY is always cropped
+    assert (y_max - y_min) < orig_dims[1]
+    assert (x_max - x_min) < orig_dims[2]
+
+    if crop_xy_only:
+        # Full volume Z range is kept
+        assert (z_min, z_max) == (0, orig_dims[0])
+    else:
+        # Z is narrowed to the signal-bearing slices
+        assert (z_max - z_min) < orig_dims[0]
 ```
+
+!!! warning "Mocking `detect_roi_gpu` is not enough to pin Z exactly"
+    A second feature — the object-count Z-extent override — computes its own
+    bounds from the volume and bypasses the mocked ROI, so `z_min`/`z_max` will
+    not equal the mock's. `tests/test_preprocessing/test_crop.py` disables it with
+    an autouse fixture when it needs to assert exact Z values:
+
+    ```python
+    @pytest.fixture(autouse=True)
+    def _disable_object_count_zbounds(monkeypatch):
+        monkeypatch.setattr(
+            "bfs2.segmentation.roi_detection._object_count_z_bounds",
+            lambda *a, **k: None,
+            raising=False,
+        )
+    ```
 
 ---
 
-### Example 13: Error Cases
+### Example 12: Error Cases
 
 ```python
 import pytest
 
+from bfs2.preprocessing.denoise import parse_timepoint_range
+
+
 @pytest.mark.unit
-@pytest.mark.parametrize("invalid_input,error_match", [
-    ("", "Empty timepoint"),
-    ("-1", "Negative timepoint"),
-    ("abc", "Invalid timepoint"),
-    ("999", "exceeds maximum"),
-])
+@pytest.mark.parametrize(
+    "invalid_input,error_match",
+    [
+        ("0-4", "1-based"),
+        ("0", "1-based"),
+        ("5-2", "must be >= start"),
+        ([1, 3], "Non-contiguous"),
+    ],
+)
 def test_parse_timepoint_range_errors(invalid_input, error_match):
-    """Test invalid inputs raise appropriate errors."""
+    """Test invalid inputs raise ValueError with an actionable message."""
     with pytest.raises(ValueError, match=error_match):
-        parse_timepoint_range(invalid_input, max_t=100)
+        parse_timepoint_range(invalid_input)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("invalid_input", ["abc", "1-", "-5", "a-b"])
+def test_parse_timepoint_range_unparseable(invalid_input):
+    """Unparseable strings raise ValueError (message comes from int())."""
+    with pytest.raises(ValueError):
+        parse_timepoint_range(invalid_input)
 ```
 
 ---
 
 ## Fixture Usage Examples
 
-### Example 14: Using Multiple Fixtures
+### Example 13: Using Multiple Fixtures
+
+The shared parameter fixtures in `tests/conftest.py` are **`sample_parameters`**
+and **`minimal_parameters`** (there is no `default_parameters`).
 
 ```python
 import pytest
 import tifffile
 
+
 @pytest.mark.integration
-def test_with_multiple_fixtures(
-    tmp_path,
-    synthetic_4d_volume,
-    default_parameters
-):
+def test_with_multiple_fixtures(tmp_path, synthetic_4d_volume, sample_parameters):
     """
     Test using multiple fixtures together.
 
     Fixtures:
-    - tmp_path: Temporary directory
-    - synthetic_4d_volume: Test data
-    - default_parameters: Parameter dictionary
+    - tmp_path: Temporary directory (pytest builtin)
+    - synthetic_4d_volume: Test data (tests/conftest.py)
+    - sample_parameters: Parameter dictionary (tests/conftest.py)
     """
-    # Arrange: Save synthetic volume
+    from bfs2.preprocessing.crop import apply_crop_to_volume
+
+    # Arrange: save the synthetic volume, then copy the fixture dict before
+    # mutating it - fixtures are shared within a test, not across tests
     input_file = tmp_path / "input.tif"
-    tifffile.imwrite(input_file, synthetic_4d_volume)
+    tifffile.imwrite(str(input_file), synthetic_4d_volume)
 
-    # Update parameters with paths
-    params = default_parameters.copy()
-    params["raw_path"] = str(input_file)
-    params["project_path"] = str(tmp_path)
+    params = dict(sample_parameters)
+    params["project_root"] = str(tmp_path)
 
-    # Act: Run processing
-    run_pipeline(params)
+    # Act: synthetic_4d_volume is (Z, C, Y, X), so say so explicitly
+    loaded = tifffile.imread(str(input_file))
+    z, c, y, x = loaded.shape
+    cropped = apply_crop_to_volume(loaded, (0, z, 10, y - 10, 10, x - 10), axis_order="ZCYX")
 
-    # Assert: Output exists
-    assert (tmp_path / "SEG").exists()
+    # Assert
+    assert params["crop_xy_only"] is True
+    assert cropped.shape[:2] == (z, c)  # Z and channel axes untouched
+    assert cropped.shape[2] == y - 20
+    assert cropped.shape[3] == x - 20
 ```
 
 ---
 
-### Example 15: Custom Fixture
+### Example 14: Custom Fixture
 
 ```python
 import pytest
@@ -707,52 +726,74 @@ def test_cell_detection(volume_with_cells):
 
 ## Mock and Patch Examples
 
-### Example 16: Mocking Subprocess
+### Example 15: Mocking Subprocess
+
+Denoising runs Cellpose 3 in a separate conda environment via a subprocess. The
+entrypoint is **`run_denoise_subprocess(cmd, output_callback=None)`**, which
+returns `(exit_code, output_lines)` — there is no `run_denoise`. Adapted from
+`tests/test_preprocessing/test_denoise.py`.
 
 ```python
+from unittest.mock import MagicMock, patch
+
 import pytest
-from unittest.mock import patch, Mock
-from bfs2.preprocessing.denoise import run_denoise
+
+from bfs2.preprocessing.denoise import run_denoise_subprocess
+
 
 @pytest.mark.unit
-@patch('bfs2.preprocessing.denoise.subprocess.run')
-def test_denoise_command_construction(mock_subprocess):
+def test_run_denoise_subprocess_streams_output():
     """
-    Test denoise constructs correct command without actually running it.
+    Test subprocess execution without actually launching Cellpose 3.
 
     Tests:
-    - Command is built correctly
-    - Subprocess is called once
-    - Arguments are in correct order
+    - Exit code is propagated
+    - stdout lines are collected and stripped
     """
-    # Arrange: Configure mock
-    mock_subprocess.return_value = Mock(returncode=0)
+    with patch("subprocess.Popen") as mock_popen:
+        mock_process = MagicMock()
+        mock_process.stdout = ["Line 1\n", "Line 2\n", "Line 3\n"]
+        mock_process.wait.return_value = 0
+        mock_popen.return_value = mock_process
 
-    params = {
-        "raw_path": "/test/input.tif",
-        "project_path": "/test/output",
-        "denoise_method": "Dynamic",
-        "denoise_channels": "0,1",
-    }
+        exit_code, output_lines = run_denoise_subprocess(["python", "script.py"])
 
-    # Act: Run denoise
-    run_denoise(params)
+    assert exit_code == 0
+    assert output_lines == ["Line 1", "Line 2", "Line 3"]
 
-    # Assert: Subprocess was called
-    mock_subprocess.assert_called_once()
 
-    # Assert: Command arguments correct
-    args = mock_subprocess.call_args[0][0]
-    assert "python" in args
-    assert "-m" in args
-    assert "cellpose" in args
-    assert "--denoise" in args
-    assert "--dir" in args
+@pytest.mark.unit
+def test_run_denoise_subprocess_invokes_callback_per_line():
+    """Each stdout line is handed to output_callback as it arrives."""
+    callback_lines = []
+
+    with patch("subprocess.Popen") as mock_popen:
+        mock_process = MagicMock()
+        mock_process.stdout = ["Output line 1\n", "Output line 2\n"]
+        mock_process.wait.return_value = 0
+        mock_popen.return_value = mock_process
+
+        exit_code, _ = run_denoise_subprocess(
+            ["python", "test.py"], output_callback=callback_lines.append
+        )
+
+    assert exit_code == 0
+    assert callback_lines == ["Output line 1", "Output line 2"]
+
+
+@pytest.mark.unit
+def test_run_denoise_subprocess_reports_launch_failure():
+    """A failure to launch becomes exit code 1 plus an explanatory line."""
+    with patch("subprocess.Popen", side_effect=Exception("Subprocess failed")):
+        exit_code, output_lines = run_denoise_subprocess(["invalid", "command"])
+
+    assert exit_code == 1
+    assert "Subprocess error" in output_lines[0]
 ```
 
 ---
 
-### Example 17: Mocking File I/O
+### Example 16: Mocking File I/O
 
 ```python
 import pytest
@@ -782,7 +823,7 @@ def test_load_config_from_file(mock_file):
 
 ---
 
-### Example 18: Monkeypatching
+### Example 17: Monkeypatching
 
 ```python
 import pytest
@@ -817,26 +858,51 @@ def test_with_monkeypatch(monkeypatch):
 
 ## Complete Test Module Example
 
-### Example 19: Full Test Module
+### Example 18: Full Test Module
+
+Put together, a module looks like this. Compare with the real
+`tests/test_preprocessing/test_crop.py`.
 
 ```python
 """
 Tests for crop functionality.
 
 This module contains unit and integration tests for the crop module,
-including coordinate calculation and volume cropping operations.
+including coordinate calculation and applying coordinates to a volume.
 """
 
-import pytest
+from unittest.mock import patch
+
 import numpy as np
-from pathlib import Path
+import pytest
 import tifffile
 
 from bfs2.preprocessing.crop import (
-    calculate_crop_coords,
-    crop_volume,
-    run_crop
+    apply_crop_to_volume,
+    calculate_test_crop_coords,
+    get_crop_suffix,
 )
+
+
+@pytest.fixture(autouse=True)
+def _disable_object_count_zbounds(monkeypatch):
+    """Pin Z to the mocked ROI by disabling the object-count Z-extent override."""
+    monkeypatch.setattr(
+        "bfs2.segmentation.roi_detection._object_count_z_bounds",
+        lambda *a, **k: None,
+        raising=False,
+    )
+
+
+def _mock_roi_for_volume(volume):
+    """Return a mock ROI covering the central 80% of the volume."""
+    z, y, x = volume.shape
+    return (
+        int(z * 0.1), int(z * 0.9),
+        int(y * 0.1), int(y * 0.9),
+        int(x * 0.1), int(x * 0.9),
+    )
+
 
 # Unit Tests
 
@@ -844,113 +910,108 @@ from bfs2.preprocessing.crop import (
 class TestCropCoordinates:
     """Unit tests for crop coordinate calculation."""
 
-    def test_xy_only_mode(self):
-        """Test XY-only cropping mode."""
-        coords = calculate_crop_coords((10, 512, 512), mode="xy_only")
-        assert "X" in coords
-        assert "Y" in coords
-        assert "Z" not in coords
+    def test_xy_only_keeps_full_z(self, synthetic_3d_volume):
+        """XY-only cropping leaves the Z range untouched."""
+        with patch(
+            "bfs2.segmentation.roi_detection.detect_roi_gpu",
+            return_value=_mock_roi_for_volume(synthetic_3d_volume),
+        ):
+            crop_coords, orig_dims, _ = calculate_test_crop_coords(
+                volume=synthetic_3d_volume, crop_percentage=20, crop_xy_only=True
+            )
 
-    def test_all_dimensions_mode(self):
-        """Test all-dimensions cropping mode."""
-        coords = calculate_crop_coords((10, 512, 512), mode="all_dimensions")
-        assert "X" in coords
-        assert "Y" in coords
-        assert "Z" in coords
+        z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
+        assert (z_min, z_max) == (0, orig_dims[0])
+        assert (y_max - y_min) < orig_dims[1]
+        assert (x_max - x_min) < orig_dims[2]
 
-    def test_coordinates_within_bounds(self):
-        """Test coordinates are within volume bounds."""
-        shape = (10, 512, 512)
-        coords = calculate_crop_coords(shape, mode="xy_only")
+    def test_all_dimensions_uses_full_roi_z(self, synthetic_3d_volume):
+        """All-dimensions cropping takes Z from the detected ROI."""
+        mock_roi = _mock_roi_for_volume(synthetic_3d_volume)
+        with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+            crop_coords, orig_dims, _ = calculate_test_crop_coords(
+                volume=synthetic_3d_volume, crop_percentage=30, crop_xy_only=False
+            )
 
-        x_start, x_end = coords["X"]
-        y_start, y_end = coords["Y"]
-
-        assert 0 <= x_start < x_end <= shape[2]
-        assert 0 <= y_start < y_end <= shape[1]
-
-    def test_invalid_mode_raises_error(self):
-        """Test invalid mode raises ValueError."""
-        with pytest.raises(ValueError, match="Invalid crop mode"):
-            calculate_crop_coords((10, 512, 512), mode="invalid")
+        z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
+        assert (z_max - z_min) == (mock_roi[1] - mock_roi[0])
+        assert (y_max - y_min) < orig_dims[1]
+        assert (x_max - x_min) < orig_dims[2]
 
 
 @pytest.mark.unit
-class TestCropVolume:
-    """Unit tests for volume cropping."""
+class TestApplyCrop:
+    """Unit tests for applying crop coordinates."""
 
     def test_crop_reduces_size(self, synthetic_3d_volume):
-        """Test cropping reduces volume size."""
-        original_shape = synthetic_3d_volume.shape
-        coords = {"X": (50, 100), "Y": (50, 100)}
+        """Cropping reduces the Y/X extent and leaves Z alone."""
+        z = synthetic_3d_volume.shape[0]
+        cropped = apply_crop_to_volume(synthetic_3d_volume, (0, z, 50, 100, 50, 100))
 
-        cropped = crop_volume(synthetic_3d_volume, coords)
-
-        assert cropped.shape[0] == original_shape[0]  # Z unchanged
-        assert cropped.shape[1] == 50  # Y cropped
-        assert cropped.shape[2] == 50  # X cropped
+        assert cropped.shape == (z, 50, 50)
 
     def test_crop_preserves_dtype(self, synthetic_3d_volume):
-        """Test cropping preserves data type."""
-        coords = {"X": (50, 100), "Y": (50, 100)}
-        cropped = crop_volume(synthetic_3d_volume, coords)
+        """Cropping preserves the data type."""
+        z = synthetic_3d_volume.shape[0]
+        cropped = apply_crop_to_volume(synthetic_3d_volume, (0, z, 50, 100, 50, 100))
+
         assert cropped.dtype == synthetic_3d_volume.dtype
 
 
-# Integration Tests
+# Integration Test
 
 @pytest.mark.integration
-def test_crop_workflow_end_to_end(tmp_path, synthetic_4d_volume):
+def test_crop_workflow_end_to_end(tmp_path, synthetic_3d_volume):
     """
-    Test complete crop workflow.
+    Test the crop workflow through disk.
 
     Tests:
     - Input file is read
-    - Crop parameters are applied
-    - Output file is written
-    - Output is valid
+    - Crop coordinates are applied
+    - Output file is written and is valid
     """
     # Arrange
     input_file = tmp_path / "input.tif"
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-
-    tifffile.imwrite(input_file, synthetic_4d_volume)
-
-    params = {
-        "raw_path": str(input_file),
-        "project_path": str(output_dir),
-        "crop_enabled": "True",
-        "crop_xy_only": "True",
-        "crop_test_mode": "True",
-    }
+    tifffile.imwrite(str(input_file), synthetic_3d_volume)
 
     # Act
-    run_crop(params)
+    loaded = tifffile.imread(str(input_file))
+    with patch(
+        "bfs2.segmentation.roi_detection.detect_roi_gpu",
+        return_value=_mock_roi_for_volume(loaded),
+    ):
+        crop_coords, _, _ = calculate_test_crop_coords(
+            volume=loaded, crop_percentage=30, crop_xy_only=True
+        )
+    cropped = apply_crop_to_volume(loaded, crop_coords)
+
+    output_file = tmp_path / f"cropped{get_crop_suffix({'crop_enabled': 'True'})}.tif"
+    tifffile.imwrite(str(output_file), cropped)
 
     # Assert
-    cropped_dir = output_dir / "Cropped"
-    assert cropped_dir.exists()
-
-    output_files = list(cropped_dir.glob("*.tif"))
-    assert len(output_files) == 1
-
-    output_data = tifffile.imread(output_files[0])
-    assert output_data.shape[0] == synthetic_4d_volume.shape[0]  # T preserved
-    assert output_data.shape[2] < synthetic_4d_volume.shape[2]   # Y cropped
+    assert output_file.name == "cropped_Crop.tif"
+    assert output_file.exists()
+    written = tifffile.imread(str(output_file))
+    np.testing.assert_array_equal(written, cropped)
+    assert written.shape[1] < synthetic_3d_volume.shape[1]
+    assert written.shape[2] < synthetic_3d_volume.shape[2]
 
 
-# Parametrized Tests
+# Parametrized Test
 
 @pytest.mark.unit
-@pytest.mark.parametrize("input_shape,mode,expected_keys", [
-    ((10, 512, 512), "xy_only", {"X", "Y"}),
-    ((10, 512, 512), "all_dimensions", {"X", "Y", "Z"}),
-])
-def test_crop_modes_produce_correct_keys(input_shape, mode, expected_keys):
-    """Test different modes produce expected coordinate keys."""
-    coords = calculate_crop_coords(input_shape, mode=mode)
-    assert set(coords.keys()) == expected_keys
+@pytest.mark.parametrize(
+    "params,expected",
+    [
+        ({"crop_enabled": "True"}, "_Crop"),
+        ({"crop_enabled": "true"}, "_Crop"),
+        ({"crop_enabled": "False"}, ""),
+        ({}, ""),
+    ],
+)
+def test_get_crop_suffix(params, expected):
+    """The output folder suffix reflects the crop_enabled flag."""
+    assert get_crop_suffix(params) == expected
 ```
 
 ---

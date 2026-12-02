@@ -108,20 +108,30 @@ pytest /full/path/to/BFS/tests/test_preprocessing/test_crop.py
 
 **Symptom:**
 ```python
-ImportError: cannot import name 'run_crop' from 'BFS.preprocessing.crop'
+ImportError: cannot import name 'apply_crop_to_volume' from 'bfs2.preprocessing.crop'
 ```
 
 **Solution 1: Install package in editable mode**
 ```bash
-# Ensure you're in project root
-cd BFS
+# Ensure you're in the repo root (the directory holding pyproject.toml)
+cd /path/to/BFS
 
 # Install in editable mode
 uv pip install --system -e .
 
-# Verify installation
-python -c "from BFS.preprocessing import crop; print('OK')"
+# Verify installation - and verify WHICH checkout it resolved to
+python -c "import bfs2; print(bfs2.__file__)"
 ```
+
+!!! warning "The editable install may point at a different clone"
+    `bfs2` is installed editable, and its `.pth` points at whichever clone was
+    last `pip install -e`'d. Running from anywhere outside this repo can import
+    a *different* checkout, so a test appears to pass against code you never
+    changed. Always run `pytest` / `python -c` from the repo root (cwd wins on
+    `sys.path`) and check `bfs2.__file__` before trusting a result.
+
+    Note there is no importable `BFS` package — `BFS.py` at the repo root is the
+    Streamlit entrypoint script, and `import BFS` executes it.
 
 **Solution 2: Check PYTHONPATH**
 ```bash
@@ -139,7 +149,7 @@ which python
 conda info --envs
 
 # Activate correct environment
-conda activate BFS
+conda activate bfs2     # main env; bfs2-cp3 is the Cellpose 3 denoise env
 ```
 
 ---
@@ -422,19 +432,19 @@ pytest --markers | grep gpu
 
 **Symptom:**
 ```python
-ModuleNotFoundError: No module named 'BFS'
+ModuleNotFoundError: No module named 'bfs2'
 ```
 
 **Solution:**
 ```bash
-# Install in editable mode
+# Install in editable mode (from the repo root)
 uv pip install --system -e .
 
-# Or add to PYTHONPATH
+# Or add the repo root to PYTHONPATH
 export PYTHONPATH="$(pwd):$PYTHONPATH"
 
-# Verify
-python -c "import BFS; print('OK')"
+# Verify - and confirm it resolved to THIS checkout
+python -c "import bfs2; print(bfs2.__file__)"
 ```
 
 ---
@@ -532,38 +542,47 @@ def test_2():
 
 ## Coverage Issues
 
-### Coverage Report Shows 0%
+### Coverage Report Shows 0% (or no report at all)
 
 **Symptom:**
-```bash
-$ pytest --cov=BFS
----------- coverage: platform linux -----------
-Name                    Stmts   Miss  Cover
--------------------------------------------
-BFS/__init__.py            0      0   100%
--------------------------------------------
-TOTAL                       0      0   100%
+```
+CoverageWarning: Module BFS was never imported. (module-not-imported)
+CoverageWarning: No data was collected. (no-data-collected)
+CovReportWarning: Failed to generate report: No data to report.
 ```
 
-**Solutions:**
+**Cause:** the `--cov` argument names something that is never imported. The most
+common mistake is `--cov=BFS`: there is no importable `BFS` package. The package
+is **`bfs2`**; `BFS.py` at the repo root is the Streamlit entrypoint script.
 
-**1. Check source parameter**
+**Solution:**
 ```bash
-# Specify source explicitly
-pytest --cov=BFS --cov-source=BFS
+pytest --cov=bfs2 --cov-report=term-missing
 ```
 
-**2. Check working directory**
+**Other causes:**
+
+**1. Wrong working directory** — run from the repo root so `bfs2` resolves to this
+checkout:
 ```bash
-# Must be in project root
-cd BFS
-pytest --cov=BFS
+cd /path/to/BFS
+python -c "import bfs2; print(bfs2.__file__)"   # must print this repo's path
+pytest --cov=bfs2
 ```
 
-**3. Check BFS is installed**
+**2. Package not installed**
 ```bash
 uv pip install --system -e .
 ```
+
+**3. Stale `.coverage` data** — `rm -rf .coverage htmlcov/` and re-run. See
+[Missing Coverage Data](coverage-reports.md#missing-coverage-data).
+
+!!! danger "`--cov-source` is not a pytest-cov option"
+    `pytest --cov=bfs2 --cov-source=bfs2` exits immediately with
+    `error: unrecognized arguments: --cov-source=bfs2`. The source is the value of
+    `--cov` itself; `[tool.coverage.run] source` in `pyproject.toml` sets the
+    default.
 
 ---
 
@@ -589,12 +608,12 @@ pytest -s test_file.py::test_function
 
 **2. Check coverage with -v to see which tests run**
 ```bash
-pytest --cov=BFS --cov-report=term-missing -v
+pytest --cov=bfs2 --cov-report=term-missing -v
 ```
 
 **3. Check HTML report for details**
 ```bash
-pytest --cov=BFS --cov-report=html
+pytest --cov=bfs2 --cov-report=html
 open htmlcov/index.html
 ```
 
@@ -612,57 +631,35 @@ AttributeError: 'AppTest' object has no attribute 'text_input'
 **Solutions:**
 
 **1. Check Streamlit version**
+
+`pyproject.toml` requires `streamlit>=1.62`. Quote the specifier — unquoted, `>=`
+is a shell redirect that creates a file named `=1.62` and installs plain
+`streamlit`:
+
 ```bash
-pip install --upgrade streamlit>=1.28.0
+uv pip install --system -U "streamlit>=1.62"
+python -c "import streamlit; print(streamlit.__version__)"
 ```
 
 **2. Call at.run() after widget interaction**
 ```python
-at = AppTest.from_file("BFS.py")
+at = AppTest.from_string(
+    "from bfs2.ui.streamlit_app.examples import render_examples_page\n"
+    "render_examples_page()"
+)
 at.run()  # Must run first
 
-at.text_input("field").set_value("value")
-at.run()  # Must run after changes
+at.selectbox(key="examples_audience").select("Run pretrained models").run()
 ```
+
+`AppTest.from_string` with a two-line driver that calls one page renderer is the
+pattern the suite uses (`tests/test_ui/test_home_examples.py`) — it keeps each
+test to the page under test and lets you seed `at.session_state` first.
 
 **3. Check widget key/label**
 ```python
-# Widget must exist in app
-at.text_input("raw_path")  # Check exact key/label in app
-```
-
----
-
-### Selenium Issues
-
-**Symptom:**
-```python
-selenium.common.exceptions.WebDriverException: 'chromedriver' executable needs to be in PATH
-```
-
-**Solution:**
-```bash
-# Install webdriver-manager
-pip install webdriver-manager
-
-# Use in test
-from webdriver_manager.chrome import ChromeDriverManager
-from selenium import webdriver
-
-driver = webdriver.Chrome(ChromeDriverManager().install())
-```
-
-**Symptom:**
-```python
-selenium.common.exceptions.TimeoutException: Message:
-```
-
-**Solution: Increase timeout**
-```python
-from selenium.webdriver.support.ui import WebDriverWait
-
-# Increase timeout
-wait = WebDriverWait(driver, 30)  # 30 seconds instead of 10
+# Widget must exist in the page being rendered; prefer key= over label
+at.selectbox(key="examples_audience")
 ```
 
 ---

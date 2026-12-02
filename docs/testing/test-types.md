@@ -13,15 +13,10 @@ graph TD
     A --> D[GUI Tests]
     A --> E[GPU Tests]
 
-    B --> B1[Fast<br/>~400ms avg]
-    C --> C1[Medium<br/>~2s avg]
-    D --> D1[Slow<br/>~8s avg]
-    E --> E1[Requires GPU<br/>~5s avg]
-
-    B --> B2[83 tests<br/>55%]
-    C --> C2[43 tests<br/>28%]
-    D --> D2[20 tests<br/>13%]
-    E --> E2[5 tests<br/>3%]
+    B --> B2[11,048 tests]
+    C --> C2[104 tests]
+    D --> D2[75 tests]
+    E --> E2[50 tests]
 
     style B fill:#90EE90
     style C fill:#FFD700
@@ -35,15 +30,18 @@ graph TD
 
 ### Available Markers
 
-| Marker | Count | Purpose | Avg Time | Skip Condition |
-|--------|-------|---------|----------|----------------|
-| `@pytest.mark.unit` | 83 | Isolated function tests | 400ms | Never |
-| `@pytest.mark.integration` | 43 | Multi-component tests | 2s | Never |
-| `@pytest.mark.gui` | 20 | GUI/Streamlit tests | 8s | CI without browser |
-| `@pytest.mark.gpu` | 5 | GPU-required tests | 5s | No GPU/CuPy |
-| `@pytest.mark.slow` | 15 | Tests > 5 seconds | 15s+ | Fast iteration |
-| `@pytest.mark.requires_cellpose` | 8 | Needs CP models | varies | No models |
-| `@pytest.mark.requires_data` | 3 | Needs external data | varies | No data files |
+Counts measured 2026-09-25 with `pytest --co -q -m <marker>`.
+
+| Marker | Count | Purpose | Skip Condition |
+|--------|-------|---------|----------------|
+| `@pytest.mark.unit` | 11,048 | Isolated function tests | Never |
+| `@pytest.mark.integration` | 104 | Multi-component tests | Never |
+| `@pytest.mark.gui` | 75 | Streamlit / napari GUI components | Excluded by CI's marker filter |
+| `@pytest.mark.gpu` | 50 | GPU-required tests | The `skip_if_no_gpu` fixture, when CuPy is unavailable |
+| `@pytest.mark.personal_repo_only` | 16 | Reads a NEVER_SYNC path | Auto-skipped on the AllenCell mirror |
+| `@pytest.mark.slow` | 3 | Tests > 5 seconds | Never automatically; excluded by CI's filter and by `-m "not slow"` |
+| `@pytest.mark.requires_cellpose` | 0 | Registered, currently unused | - |
+| `@pytest.mark.requires_data` | 0 | Registered, currently unused | - |
 
 ### Usage
 
@@ -90,62 +88,76 @@ def test_gpu_segmentation():
 
 ### Example: Parameter Parsing
 
+Adapted from `tests/test_preprocessing/test_denoise.py`.
+`parse_timepoint_range` takes a single argument and returns a **1-based,
+inclusive `(start, end)` tuple** — or `None` for an empty selection.
+
 ```python
 import pytest
-from bfs2.preprocessing.denoise import parse_timepoint_range
 
 @pytest.mark.unit
 def test_parse_timepoint_range_single():
     """Test parsing single timepoint."""
-    result = parse_timepoint_range("5", max_t=100)
-    assert result == [5]
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    assert parse_timepoint_range("5") == (5, 5)
 
 @pytest.mark.unit
-def test_parse_timepoint_range_invalid():
-    """Test invalid input raises error."""
-    with pytest.raises(ValueError, match="Invalid timepoint"):
-        parse_timepoint_range("invalid", max_t=100)
+def test_parse_timepoint_range_empty():
+    """Test empty selections return None."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    assert parse_timepoint_range("") is None
+    assert parse_timepoint_range(None) is None
 
 @pytest.mark.unit
-@pytest.mark.parametrize("input_str,expected", [
-    ("0-4", [0, 1, 2, 3, 4]),
-    ("2,5,8", [2, 5, 8]),
-    ("0-2,5", [0, 1, 2, 5]),
+@pytest.mark.parametrize(("tp_str", "expected"), [
+    ("1-10", (1, 10)),
+    ("5-20", (5, 20)),
+    ([1, 2], (1, 2)),
+    ("[6, 7]", (6, 7)),
 ])
-def test_parse_timepoint_range_parametrized(input_str, expected):
-    """Test various input formats."""
-    result = parse_timepoint_range(input_str, max_t=100)
-    assert result == expected
+def test_parse_timepoint_range_parametrized(tp_str, expected):
+    """Test the accepted input forms."""
+    from bfs2.preprocessing.denoise import parse_timepoint_range
+
+    assert parse_timepoint_range(tp_str) == expected
 ```
 
 ### Example: Coordinate Calculation
 
+Adapted from `tests/test_preprocessing/test_crop.py`. The function is
+`calculate_test_crop_coords`; it takes the volume itself (not a shape), calls
+GPU ROI detection, and returns
+`(crop_coords, original_dims, cropped_dims)` where `crop_coords` is the
+six-tuple `(z_min, z_max, y_min, y_max, x_min, x_max)`.
+
 ```python
+from unittest.mock import patch
+
 import pytest
-import numpy as np
-from bfs2.preprocessing.crop import calculate_crop_coords
 
 @pytest.mark.unit
-def test_calculate_crop_coords_basic():
+def test_calculate_test_crop_coords_basic(synthetic_3d_volume):
     """Test basic crop coordinate calculation."""
-    volume_shape = (10, 512, 512)  # Z, Y, X
-    coords = calculate_crop_coords(volume_shape, mode="xy_only")
+    from bfs2.preprocessing.crop import calculate_test_crop_coords
 
-    # Check structure
-    assert "X" in coords
-    assert "Y" in coords
-    assert "Z" not in coords  # xy_only mode
+    z, y, x = synthetic_3d_volume.shape
+    mock_roi = (int(z * 0.1), int(z * 0.9), int(y * 0.1), int(y * 0.9), int(x * 0.1), int(x * 0.9))
 
-    # Check values are within bounds
-    x_start, x_end = coords["X"]
-    assert 0 <= x_start < x_end <= 512
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
+            volume=synthetic_3d_volume, crop_percentage=50, crop_xy_only=True
+        )
 
-@pytest.mark.unit
-def test_calculate_crop_coords_invalid_mode():
-    """Test invalid mode raises error."""
-    with pytest.raises(ValueError, match="Invalid crop mode"):
-        calculate_crop_coords((10, 512, 512), mode="invalid")
+    assert len(crop_coords) == 6
+    assert orig_dims == synthetic_3d_volume.shape
+    assert crop_dims[1] < orig_dims[1]  # Y cropped
+    assert crop_dims[2] < orig_dims[2]  # X cropped
 ```
+
+`synthetic_3d_volume` is a shared fixture from `tests/conftest.py` — see
+[test-fixtures.md](test-fixtures.md).
 
 ### Best Practices for Unit Tests
 
@@ -183,113 +195,79 @@ def test_calculate_crop_coords_invalid_mode():
 - Pipeline integration
 - Command-line interfaces
 
-### Example: End-to-End Crop
+### Example: Chained Preprocessing Steps
+
+From `tests/test_integration/test_pipeline_e2e.py`. Integration tests here chain
+real module functions together rather than invoking a monolithic entry point.
 
 ```python
+from unittest.mock import patch
+import numpy as np
 import pytest
-from pathlib import Path
-from bfs2.preprocessing.crop import run_crop
-from bfs2.utils.io import load_parameters
 
 @pytest.mark.integration
-def test_crop_workflow_complete(tmp_path, synthetic_4d_volume):
-    """Test complete crop workflow from parameters to output."""
-    # Setup
-    input_path = tmp_path / "input.tif"
-    output_path = tmp_path / "output"
-    output_path.mkdir()
+def test_pipeline_preprocessing_chain_basic(temp_output_dir):
+    """Test basic preprocessing chain: crop -> output."""
+    from bfs2.preprocessing.crop import apply_crop_to_volume, calculate_test_crop_coords
 
-    # Save synthetic volume
-    tifffile.imwrite(input_path, synthetic_4d_volume)
+    volume = np.zeros((20, 200, 200), dtype=np.uint16)
+    volume[5:15, 50:150, 50:150] = 1000  # bright region for ROI detection
 
-    # Create parameters
-    params = {
-        "raw_path": str(input_path),
-        "project_path": str(output_path),
-        "crop_enabled": "True",
-        "crop_xy_only": "True",
-    }
+    z, y, x = volume.shape[-3:]
+    mock_roi = (int(z * 0.1), int(z * 0.9), int(y * 0.1), int(y * 0.9), int(x * 0.1), int(x * 0.9))
+    # Pin ROI detection, exactly as tests/test_preprocessing/test_crop.py does.
+    # Do NOT wrap this in try/except: a detector failure is a real failure.
+    with patch("bfs2.segmentation.roi_detection.detect_roi_gpu", return_value=mock_roi):
+        result = calculate_test_crop_coords(volume=volume, crop_percentage=25, crop_xy_only=True)
 
-    # Run crop
-    run_crop(params)
+    crop_coords, _orig_dims, _crop_dims = result
+    cropped_volume = apply_crop_to_volume(volume, crop_coords)
 
-    # Verify output exists
-    cropped_files = list(output_path.glob("Cropped/*.tif"))
-    assert len(cropped_files) == 1
-
-    # Verify output shape
-    cropped = tifffile.imread(cropped_files[0])
-    assert cropped.shape[2:] < synthetic_4d_volume.shape[2:]  # XY cropped
+    assert cropped_volume.shape[1] < volume.shape[1]
+    assert cropped_volume.shape[2] < volume.shape[2]
+    assert cropped_volume.dtype == volume.dtype
 ```
 
-### Example: Parameter Roundtrip
+### Example: Write and Read Back
 
 ```python
+import numpy as np
 import pytest
-import pandas as pd
-from bfs2.utils.io import save_parameters, load_parameters
+import tifffile
 
 @pytest.mark.integration
-def test_parameter_roundtrip(tmp_path):
-    """Test saving and loading parameters preserves types."""
-    params_file = tmp_path / "params.csv"
+def test_pipeline_black_ref_roundtrip(temp_output_dir):
+    """Black reference subtraction, then a TIFF round-trip."""
+    from bfs2.preprocessing.black_reference import subtract_black_reference
 
-    # Original parameters
-    original = {
-        "crop_enabled": "True",  # String bool
-        "seg_diameter": "30.5",  # String float
-        "seg_workers": "8",      # String int
-        "raw_path": "/path/to/data.nd2",  # String
-    }
+    raw_stack = np.full((10, 100, 100), 1000, dtype=np.uint16)
+    br_image = np.full((100, 100), 100, dtype=np.uint16)
 
-    # Save
-    save_parameters(original, params_file)
+    br_subtracted = subtract_black_reference(raw_stack, br_image)
+    assert np.all(br_subtracted == 900)
 
-    # Load
-    loaded = load_parameters(params_file)
-
-    # Verify preservation
-    assert loaded["crop_enabled"] == "True"
-    assert loaded["seg_diameter"] == "30.5"
-    assert loaded["seg_workers"] == "8"
-    assert loaded["raw_path"] == "/path/to/data.nd2"
+    output_file = temp_output_dir / "br_subtracted.tif"
+    tifffile.imwrite(str(output_file), br_subtracted)
+    np.testing.assert_array_equal(tifffile.imread(str(output_file)), br_subtracted)
 ```
 
-### Example: Multi-Step Pipeline
+### Example: The Pipeline Entry Point
+
+There is no `bfs2.workflows` package and no function that takes a bare params
+dict. The full pipeline is `bfs2.api.run_pipeline`, which takes a
+`PipelineRequest` and returns a `PipelineResult` — the typed request/result
+contract used everywhere in BFS2:
 
 ```python
-import pytest
-from bfs2.workflows.run_pipeline import run_pipeline
+from bfs2.api import run_pipeline
+from bfs2.types.requests import PipelineRequest
 
-@pytest.mark.integration
-@pytest.mark.slow
-def test_pipeline_crop_to_segment(tmp_path, synthetic_4d_volume):
-    """Test pipeline from crop through segmentation."""
-    # Setup input
-    input_path = tmp_path / "input.tif"
-    tifffile.imwrite(input_path, synthetic_4d_volume)
-
-    # Parameters for crop + segment
-    params = {
-        "raw_path": str(input_path),
-        "project_path": str(tmp_path),
-        "crop_enabled": "True",
-        "seg_enabled": "True",
-        "seg_method": "2d",
-        "seg_channels": "0",
-    }
-
-    # Run pipeline
-    run_pipeline(params)
-
-    # Verify crop output
-    assert (tmp_path / "Cropped").exists()
-
-    # Verify segmentation output
-    assert (tmp_path / "SEG").exists()
-    seg_files = list((tmp_path / "SEG").glob("*.tif"))
-    assert len(seg_files) > 0
+result = run_pipeline(PipelineRequest(...))
 ```
+
+Parameters themselves are CSV-backed and go through
+`bfs2/config/parameter_manager.py`; the registered keys and their defaults live
+in `bfs2/config/_default_params.py`.
 
 ### Best Practices for Integration Tests
 
@@ -313,11 +291,12 @@ def test_pipeline_crop_to_segment(tmp_path, synthetic_4d_volume):
 
 ### Characteristics
 
--  **Slow:** 5-30 seconds each
 -  **UI-Focused:** Test interface behavior
--  **Two Tools:** AppTest (fast) + Selenium (comprehensive)
--  **User-Centric:** Test user workflows
--  **May Capture Screenshots:** For visual regression
+-  **Headless:** Streamlit via `streamlit.testing.v1.AppTest`; napari/Qt widgets
+   under `QT_QPA_PLATFORM=offscreen`
+-  **No browser automation:** no test imports Selenium. It is an unused optional
+   `[gui]` extra in `pyproject.toml`
+-  **Excluded from the CPU CI job** by the `not gui` marker filter
 
 ### When to Use
 
@@ -327,65 +306,45 @@ def test_pipeline_crop_to_segment(tmp_path, synthetic_4d_volume):
 - Parameter updates
 - User workflows
 
-### Example: AppTest (Fast)
+### Example: Streamlit AppTest
+
+From `tests/test_ui/test_home_examples.py`, the one file in the suite that uses
+`AppTest`. It runs a small driver script with `AppTest.from_string` against a
+page render function, rather than booting `BFS.py`:
 
 ```python
 import pytest
+
+pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest
 
-@pytest.mark.gui
-def test_parameter_form_apptest():
-    """Test parameter form with AppTest (fast)."""
-    at = AppTest.from_file("BFS.py")
-    at.run()
+HOME_APP = """
+from unittest.mock import patch
+import streamlit as st
+from bfs2.ui.streamlit_app.app import render_home_page
+with patch("bfs2.ui.streamlit_app.app.get_params", return_value=st.session_state["params"]):
+    render_home_page()
+"""
 
-    # Fill form
-    at.text_input("raw_path").set_value("/path/to/data.nd2")
-    at.number_input("seg_diameter").set_value(30.0)
-    at.selectbox("seg_method").select("2d_stitched")
+@pytest.fixture
+def home(tmp_path):
+    at = AppTest.from_string(HOME_APP)
+    at.session_state["project_root"] = str(tmp_path)
+    at.session_state["params"] = {"raw": "sample.nd2", "voxel_xy_um": "0.1625"}
+    at.session_state["stages_completed"] = ["load_data", "preprocessing"]
+    return at.run()
 
-    # Submit
-    at.button("Save Parameters").click()
-    at.run()
+def test_home_actions_only_navigate(home):
+    params = home.session_state["params"].copy()
+    home.button(key="home_pipeline").click().run()
 
-    # Verify session state
-    assert at.session_state.raw_path == "/path/to/data.nd2"
-    assert at.session_state.seg_diameter == 30.0
-    assert at.session_state.seg_method == "2d_stitched"
+    assert not home.exception
+    assert home.session_state["current_page"] == "pipeline"
+    assert home.session_state["params"] == params  # navigation must not touch settings
 ```
 
-### Example: Selenium (Comprehensive)
-
-```python
-import pytest
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-
-@pytest.mark.gui
-@pytest.mark.slow
-def test_file_upload_selenium(streamlit_server, browser, tmp_path):
-    """Test file upload with Selenium (comprehensive)."""
-    browser.get(streamlit_server)
-
-    # Create test file
-    test_file = tmp_path / "test.nd2"
-    test_file.write_bytes(b"test data")
-
-    # Upload file
-    file_input = browser.find_element(By.CSS_SELECTOR, "input[type='file']")
-    file_input.send_keys(str(test_file.absolute()))
-
-    # Wait for upload confirmation
-    WebDriverWait(browser, 10).until(
-        EC.presence_of_element_located((By.CLASS_NAME, "success"))
-    )
-
-    # Verify filename displayed
-    filename_elem = browser.find_element(By.CLASS_NAME, "uploaded-filename")
-    assert "test.nd2" in filename_elem.text
-```
+`pytest.importorskip("streamlit")` matters: CI installs the lightweight
+`install/requirements/requirements-ci.txt`, so optional dependencies are absent.
 
 See [gui-testing.md](gui-testing.md) for complete GUI testing guide.
 
@@ -395,11 +354,11 @@ See [gui-testing.md](gui-testing.md) for complete GUI testing guide.
 
 ### Characteristics
 
--  **Requires GPU:** Skip if no CUDA/CuPy
--  **Fast (with GPU):** ~5 seconds
--  **Would be slow (CPU):** 30+ seconds
+-  **Requires GPU:** request the `skip_if_no_gpu` fixture so the test skips
+   when CuPy cannot allocate
 -  **Hardware-Specific:** Test GPU acceleration
--  **Auto-Skipped:** When GPU unavailable
+-  **Not run by the CPU CI job:** excluded by `-m "not gpu"`; they run in
+   `.github/workflows/gpu-tests.yml`
 
 ### When to Use
 
@@ -409,86 +368,69 @@ See [gui-testing.md](gui-testing.md) for complete GUI testing guide.
 - Cellpose GPU mode
 - Performance comparisons
 
-### Example: GPU Detection
+### Example: CuPy Operations
+
+Adapted from `tests/test_features/test_gpu_transfer_stream_ordering.py`. The
+marker selects the test; the `skip_if_no_gpu` fixture is what actually skips it.
 
 ```python
+import numpy as np
 import pytest
-import torch
+
+cp = pytest.importorskip("cupy")
+
+from bfs2.features.cp_measure_gpu import backend
 
 @pytest.mark.gpu
-def test_gpu_available():
-    """Test GPU is detected."""
-    assert torch.cuda.is_available(), "GPU not detected"
-    assert torch.cuda.device_count() > 0
-    print(f"GPU: {torch.cuda.get_device_name(0)}")
+def test_ensure_numpy_waits_for_the_compute_stream(skip_if_no_gpu):
+    """A transfer must not overtake the compute that fills the array."""
+    size = 1 << 20
+    source = cp.zeros(size, dtype=cp.float64)
+    for _ in range(30):
+        source += cp.arange(size, dtype=cp.float64) * 1e-6
 
-@pytest.mark.gpu
-def test_cupy_array_on_gpu():
-    """Test CuPy array operations on GPU."""
-    import cupy as cp
+    out = backend.ensure_numpy({"value": source})["value"]
 
-    # Create array on GPU
-    x = cp.array([1, 2, 3, 4, 5])
-
-    # Verify on GPU
-    assert x.device.id >= 0
-
-    # Perform GPU operation
-    y = cp.sum(x ** 2)
-    assert y.get() == 55  # Transfer to CPU and verify
+    assert isinstance(out, np.ndarray)
+    np.testing.assert_allclose(out, np.arange(size, dtype=np.float64) * 1e-6 * 30, rtol=1e-9)
 ```
 
-### Example: Cellpose GPU Mode
+### Cellpose 4 models
+
+`models.Cellpose` and the `model_type=` keyword were removed in Cellpose 4, and
+`cyto3` is a Cellpose 3 model name. The current constructor is:
 
 ```python
-import pytest
-from cellpose import core, models
+from cellpose import models
 
-@pytest.mark.gpu
-@pytest.mark.slow
-def test_cellpose_gpu_segmentation(synthetic_3d_volume):
-    """Test Cellpose GPU segmentation."""
-    # Verify GPU is used
-    assert core.use_gpu(), "Cellpose not using GPU"
-
-    # Create model
-    model = models.Cellpose(model_type='cyto3', gpu=True)
-
-    # Run segmentation
-    masks, flows, _ = model.eval(
-        synthetic_3d_volume,
-        diameter=30.0,
-        channels=[0, 0]
-    )
-
-    # Verify output
-    assert masks.shape == synthetic_3d_volume.shape[:3]
-    assert masks.max() > 0  # At least one cell detected
+model = models.CellposeModel(pretrained_model="cpsam", gpu=True)
 ```
 
-### Auto-Skip Configuration
+Built-in names and custom weights paths both go through `pretrained_model=`.
+Cellpose silently substitutes its default for a name it does not recognise, so
+`bfs2/segmentation/orchestrator.py` re-checks `model.pretrained_model` after
+construction (`_assert_loaded_model_matches`).
+
+### Skip Configuration
+
+There is no GPU auto-skip hook. The only `pytest_collection_modifyitems` in the
+suite is `tests/conftest.py`, and it skips `personal_repo_only` tests on the
+AllenCell mirror:
 
 ```python
-# conftest.py
-import pytest
-import torch
-
-def pytest_configure(config):
-    """Add GPU skip marker."""
-    config.addinivalue_line(
-        "markers",
-        "gpu: tests requiring GPU (skipped if no GPU available)"
-    )
-
+# tests/conftest.py
 def pytest_collection_modifyitems(config, items):
-    """Auto-skip GPU tests if no GPU."""
-    skip_gpu = pytest.mark.skip(reason="GPU not available")
-
+    """Skip personal_repo_only tests when running on the AllenCell mirror."""
+    if not IS_ALLENCELL_MIRROR:
+        return
+    skip = pytest.mark.skip(reason="asserts on a NEVER_SYNC path that is stripped from the AllenCell mirror")
     for item in items:
-        if "gpu" in item.keywords:
-            if not torch.cuda.is_available():
-                item.add_marker(skip_gpu)
+        if "personal_repo_only" in item.keywords:
+            item.add_marker(skip)
 ```
+
+GPU gating is two separate mechanisms: the `gpu_available` / `skip_if_no_gpu`
+fixtures at runtime, and the `-m "not gpu"` filter in CI.
 
 ---
 
@@ -510,41 +452,46 @@ def pytest_collection_modifyitems(config, items):
 - Real-world scenarios
 - Pre-release validation
 
-### Example: Full Pipeline
+### Example: Many-File Stress Test
+
+From `tests/test_integration/test_pipeline_e2e.py` — one of the three
+`slow`-marked tests in the suite.
 
 ```python
+import numpy as np
 import pytest
-from bfs2.workflows.run_pipeline import run_pipeline
+import tifffile
 
 @pytest.mark.integration
 @pytest.mark.slow
-def test_full_pipeline_4d_volume(tmp_path, synthetic_4d_volume):
-    """Test complete pipeline on 4D volume (slow)."""
-    # This test takes ~30 seconds
+def test_pipeline_stress_many_files(temp_output_dir):
+    """Stress test with many files (20+)."""
+    from bfs2.preprocessing.black_reference import process_single_file
 
-    # Setup
-    input_path = tmp_path / "input.tif"
-    tifffile.imwrite(input_path, synthetic_4d_volume)
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = temp_output_dir / "output"
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Full pipeline parameters
-    params = {
-        "raw_path": str(input_path),
-        "project_path": str(tmp_path),
-        "crop_enabled": "True",
-        "seg_enabled": "True",
-        "seg_method": "2d_stitched",
-        "track_enabled": "True",
-        "features_enabled": "True",
-    }
+    num_files = 20
+    for i in range(num_files):
+        tifffile.imwrite(
+            str(input_dir / f"test_C0_T{i:04d}.tif"),
+            np.full((10, 100, 100), 1000, dtype=np.uint16),
+        )
 
-    # Run complete pipeline
-    run_pipeline(params)
+    br_channel_map = {"C0": np.full((100, 100), 100, dtype=np.uint16)}
+    for i in range(num_files):
+        status, _ = process_single_file(
+            raw_file=input_dir / f"test_C0_T{i:04d}.tif",
+            output_dir=output_dir,
+            in_path=input_dir,
+            br_channel_map=br_channel_map,
+            skip_if_exists=False,
+        )
+        assert status == "success"
 
-    # Verify all outputs
-    assert (tmp_path / "Cropped").exists()
-    assert (tmp_path / "SEG").exists()
-    assert (tmp_path / "TRACK").exists()
-    assert (tmp_path / "FEATURES").exists()
+    assert len(list(output_dir.glob("*.tif"))) == num_files
 ```
 
 ### Skipping Slow Tests
@@ -561,35 +508,18 @@ pytest -m slow
 
 ## Special Markers
 
-### requires_cellpose
+### personal_repo_only
 
-Tests that need Cellpose models downloaded.
+Marks a test that reads a path the AllenCell mirror sync strips out. The hook in
+`tests/conftest.py` skips these automatically when the marker file
+`.github/workflows/sync-pr-to-allencell.yml` is absent, i.e. on the mirror.
 
-```python
-@pytest.mark.requires_cellpose
-def test_cellpose_model_loading():
-    """Test requires Cellpose models."""
-    from cellpose import models
-    model = models.Cellpose(model_type='cyto3')
-    assert model is not None
-```
+### requires_cellpose and requires_data
 
-### requires_data
-
-Tests that need external data files not in repository.
-
-```python
-@pytest.mark.requires_data
-def test_with_real_data():
-    """Test requires external data file."""
-    data_path = Path("/external/data/real_experiment.nd2")
-    if not data_path.exists():
-        pytest.skip("External data not available")
-
-    # Test with real data
-    img = BioImage(data_path)
-    assert img.shape[0] > 0
-```
+Both are registered in `pytest.ini` and excluded by CI's marker filters, but no
+test currently carries either marker. Tests that need an optional dependency use
+`pytest.importorskip(...)` instead, and tests that need external data skip
+themselves on a missing path.
 
 ---
 
@@ -638,14 +568,11 @@ pytest -m "not slow and not gpu"
 ### CI/CD Workflow
 
 ```bash
-# CPU CI: skip GPU tests
-pytest -m "not gpu"
+# CPU job (.github/workflows/test.yml)
+pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui"
 
-# GPU CI: include GPU tests
-pytest -m "not requires_data"
-
-# Nightly: all tests
-pytest
+# GPU job (.github/workflows/gpu-tests.yml) — a separate workflow
+pytest tests/ -m "(gpu or requires_cellpose) and not gui"
 ```
 
 ### Debugging
@@ -665,13 +592,13 @@ pytest -k "crop and coordinate"
 
 ## Summary
 
-| Type | Speed | Use Case | Run Frequency |
-|------|-------|----------|---------------|
-| Unit | Fast (< 1s) | Function logic | Every save |
-| Integration | Medium (1-5s) | Workflows | Pre-commit |
-| GUI | Slow (5-30s) | UI testing | Pre-PR |
-| GPU | Fast (5s) | GPU features | CI with GPU |
-| Slow | Very slow (> 5s) | E2E scenarios | Pre-release |
+| Type | Use Case | Where it runs |
+|------|----------|---------------|
+| Unit | Function logic | Every save; CPU CI job |
+| Integration | Multi-module workflows | Pre-commit; CPU CI job |
+| GUI | Streamlit pages, napari widgets | Locally; excluded from the CPU CI job |
+| GPU | CuPy / CUDA code paths | `gpu-tests.yml` on a GPU runner |
+| Slow | > 5 seconds | Locally on demand; excluded from the CPU CI job |
 
 ---
 

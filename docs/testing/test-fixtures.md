@@ -1,6 +1,6 @@
 # Test Fixtures Reference
 
-Complete reference for all shared test fixtures available in BFS2.
+Reference for the shared test fixtures defined in `tests/conftest.py`.
 
 ## What are Fixtures?
 
@@ -16,136 +16,132 @@ Pytest fixtures are reusable test components that provide:
 - Simplify test maintenance
 - Improve readability
 
+The authoritative list is `tests/conftest.py` — this page mirrors it. Run
+`pytest --fixtures` to see it alongside pytest's own built-ins.
+
 ---
 
 ## Available Fixtures
 
-### Data Fixtures
+Every fixture below is function-scoped unless stated otherwise.
+
+### Synthetic Data Fixtures
 
 #### synthetic_3d_volume
-
-Creates a synthetic 3D volume for testing.
 
 ```python
 @pytest.fixture
 def synthetic_3d_volume() -> np.ndarray:
-    """
-    Create synthetic 3D volume (Z, Y, X).
+    """3D volume (Z, Y, X) of shape (20, 100, 100), dtype uint16.
 
-    Returns
-    -------
-    np.ndarray
-        Shape: (10, 128, 128), dtype: uint8
-        Random intensities: 0-255
+    Background is uniform noise in [50, 150). A bright blob (~5000-6000)
+    centred at (z=10, y=50, x=50) makes ROI detection meaningful.
+    Seeded with np.random.seed(42), so it is deterministic.
     """
 ```
 
 **Usage:**
 ```python
 @pytest.mark.unit
-def test_volume_processing(synthetic_3d_volume):
-    """Test processing 3D volume."""
-    assert synthetic_3d_volume.shape == (10, 128, 128)
-    result = process_volume(synthetic_3d_volume)
-    assert result.shape == synthetic_3d_volume.shape
+def test_volume_properties(synthetic_3d_volume):
+    """Test the fixture's shape and dtype."""
+    assert synthetic_3d_volume.shape == (20, 100, 100)
+    assert synthetic_3d_volume.dtype == np.uint16
+    assert synthetic_3d_volume.max() > 1000  # the blob
 ```
 
 ---
 
 #### synthetic_4d_volume
 
-Creates a synthetic 4D time-lapse volume.
-
 ```python
 @pytest.fixture
 def synthetic_4d_volume() -> np.ndarray:
-    """
-    Create synthetic 4D volume (T, Z, Y, X).
+    """4D volume in (Z, C, Y, X) order, shape (20, 2, 100, 100), uint16.
 
-    Returns
-    -------
-    np.ndarray
-        Shape: (5, 10, 128, 128), dtype: uint8
-        5 timepoints × 10 Z-slices × 128x128 pixels
-    """
-```
-
-**Usage:**
-```python
-@pytest.mark.integration
-def test_timelapse_processing(synthetic_4d_volume):
-    """Test processing time-lapse data."""
-    assert synthetic_4d_volume.shape == (5, 10, 128, 128)
-
-    for t in range(synthetic_4d_volume.shape[0]):
-        timepoint = synthetic_4d_volume[t]
-        result = process_timepoint(timepoint)
-        assert result is not None
-```
-
----
-
-#### synthetic_multichannel_volume
-
-Creates a synthetic multi-channel 3D volume.
-
-```python
-@pytest.fixture
-def synthetic_multichannel_volume() -> np.ndarray:
-    """
-    Create synthetic multi-channel 3D volume (C, Z, Y, X).
-
-    Returns
-    -------
-    np.ndarray
-        Shape: (3, 10, 128, 128), dtype: uint8
-        3 channels with different intensity distributions
+    NOT a time series -- the second axis is CHANNEL. Both channels carry the
+    same bright central blob. Use synthetic_time_series for (T, Z, Y, X).
     """
 ```
 
 **Usage:**
 ```python
 @pytest.mark.unit
-def test_channel_processing(synthetic_multichannel_volume):
-    """Test processing multi-channel data."""
-    assert synthetic_multichannel_volume.shape[0] == 3  # 3 channels
-
-    # Process each channel
-    for c in range(3):
-        channel_data = synthetic_multichannel_volume[c]
-        result = process_channel(channel_data)
-        assert result.shape == channel_data.shape
+def test_channel_split(synthetic_4d_volume):
+    """Test per-channel extraction from a (Z, C, Y, X) stack."""
+    assert synthetic_4d_volume.shape == (20, 2, 100, 100)
+    nuclei = synthetic_4d_volume[:, 0]
+    assert nuclei.shape == (20, 100, 100)
 ```
 
 ---
 
-#### synthetic_segmentation_mask
-
-Creates a synthetic segmentation mask with labeled cells.
+#### synthetic_nuclei_mask
 
 ```python
 @pytest.fixture
-def synthetic_segmentation_mask() -> np.ndarray:
-    """
-    Create synthetic segmentation mask with labeled cells.
+def synthetic_nuclei_mask() -> np.ndarray:
+    """Labeled mask (Z, Y, X) of shape (10, 100, 100), uint16.
 
-    Returns
-    -------
-    np.ndarray
-        Shape: (10, 128, 128), dtype: uint16
-        Contains ~50 labeled cells (1-50)
-        Background is 0
+    Exactly two cuboidal labels: 1 at z 3:7, y 25:45, x 25:45 and
+    2 at z 3:7, y 55:75, x 55:75. Everything else is 0.
     """
 ```
 
 **Usage:**
 ```python
 @pytest.mark.unit
-def test_cell_counting(synthetic_segmentation_mask):
-    """Test counting cells in segmentation mask."""
-    n_cells = count_cells(synthetic_segmentation_mask)
-    assert n_cells > 0
-    assert n_cells < 100
+def test_label_count(synthetic_nuclei_mask):
+    """Test the mask carries exactly two objects."""
+    assert set(np.unique(synthetic_nuclei_mask)) == {0, 1, 2}
+```
+
+---
+
+#### synthetic_time_series
+
+```python
+@pytest.fixture
+def synthetic_time_series() -> np.ndarray:
+    """Intensity time series (T, Z, Y, X) of shape (5, 10, 100, 100), uint16.
+
+    Noise only -- no objects. Each timepoint's intensity range is shifted by
+    20 counts, so the timepoints are distinguishable. Seeded.
+    """
+```
+
+**Usage:**
+```python
+@pytest.mark.unit
+def test_per_timepoint_iteration(synthetic_time_series):
+    """Test iterating a (T, Z, Y, X) stack."""
+    assert synthetic_time_series.shape == (5, 10, 100, 100)
+    for frame in synthetic_time_series:
+        assert frame.shape == (10, 100, 100)
+```
+
+---
+
+#### synthetic_nuclei_series
+
+```python
+@pytest.fixture
+def synthetic_nuclei_series() -> tuple[np.ndarray, np.ndarray]:
+    """(images, masks), both (T, Z, Y, X) of shape (3, 10, 100, 100), uint16.
+
+    Two labeled nuclei across 3 timepoints: label 1 moves +10 px in x per
+    timepoint, label 2 stays put. The matching image has +500 counts wherever
+    a nucleus is. This is the tracking fixture.
+    """
+```
+
+**Usage:**
+```python
+@pytest.mark.unit
+def test_tracking_input(synthetic_nuclei_series):
+    """Test the series unpacks into matching image and mask stacks."""
+    images, masks = synthetic_nuclei_series
+    assert images.shape == masks.shape == (3, 10, 100, 100)
 ```
 
 ---
@@ -154,18 +150,8 @@ def test_cell_counting(synthetic_segmentation_mask):
 
 #### tmp_path
 
-Built-in pytest fixture providing temporary directory.
-
-```python
-# Provided by pytest automatically
-@pytest.fixture
-def tmp_path() -> Path:
-    """
-    Provide temporary directory path.
-
-    Automatically cleaned up after test.
-    """
-```
+Built-in pytest fixture providing a per-test temporary directory (a `Path`,
+cleaned up automatically). Prefer it for anything you lay out yourself.
 
 **Usage:**
 ```python
@@ -173,175 +159,224 @@ def tmp_path() -> Path:
 def test_file_output(tmp_path):
     """Test file output to temporary directory."""
     output_file = tmp_path / "output.tif"
-
-    # Write file
-    save_data(data, output_file)
-
-    # Verify
+    tifffile.imwrite(output_file, data)
     assert output_file.exists()
-    assert output_file.stat().st_size > 0
 ```
 
 ---
 
 #### temp_output_dir
 
-Creates structured temporary output directory matching BFS2 layout.
-
 ```python
 @pytest.fixture
-def temp_output_dir(tmp_path) -> Path:
-    """
-    Create temporary output directory with BFS2 structure.
+def temp_output_dir():
+    """Yield a Path to an EMPTY tempfile.TemporaryDirectory.
 
-    Returns
-    -------
-    Path
-        Directory containing:
-        - Cropped/
-        - Denoised/
-        - SEG/
-        - TRACK/
-        - FEATURES/
-        - QC/
+    Takes no arguments and creates no subdirectories -- it does not mirror the
+    BFS2 project layout. Create whatever the test needs.
     """
 ```
 
 **Usage:**
 ```python
 @pytest.mark.integration
-def test_pipeline_output_structure(temp_output_dir):
-    """Test pipeline creates correct output structure."""
-    run_pipeline(project_path=temp_output_dir)
-
-    # Verify directories exist
-    assert (temp_output_dir / "Cropped").exists()
-    assert (temp_output_dir / "SEG").exists()
-    assert (temp_output_dir / "TRACK").exists()
+def test_writes_into_the_temp_dir(temp_output_dir):
+    """Test the stage creates its own output folder."""
+    out = temp_output_dir / "preprocessed"
+    out.mkdir()
+    assert out.exists()
 ```
 
 ---
 
-#### sample_nd2_file
-
-Creates a temporary ND2-format file for testing.
+#### temp_tiff_file
 
 ```python
 @pytest.fixture
-def sample_nd2_file(tmp_path, synthetic_3d_volume) -> Path:
-    """
-    Create temporary ND2 file.
+def temp_tiff_file(temp_output_dir, synthetic_3d_volume) -> Path:
+    """Write synthetic_3d_volume to <temp_output_dir>/test_volume.tif.
 
-    Returns
-    -------
-    Path
-        Path to temporary ND2 file containing synthetic_3d_volume
+    Returns the Path to that file.
     """
 ```
 
 **Usage:**
 ```python
 @pytest.mark.integration
-def test_nd2_reading(sample_nd2_file):
-    """Test reading ND2 file."""
-    from bioio import BioImage
-
-    img = BioImage(sample_nd2_file)
-    assert img.shape[0] > 0
-    assert img.dims.order == "ZYX"
+def test_reads_a_tiff(temp_tiff_file):
+    """Test reading the fixture TIFF back."""
+    data = tifffile.imread(temp_tiff_file)
+    assert data.shape == (20, 100, 100)
 ```
+
+---
+
+#### temp_tiff_series
+
+```python
+@pytest.fixture
+def temp_tiff_series(temp_output_dir, synthetic_time_series) -> list[Path]:
+    """Write each timepoint of synthetic_time_series to its own TIFF.
+
+    Files are named test_T000.tif .. test_T004.tif in temp_output_dir.
+    Returns the list of 5 Paths, in timepoint order.
+    """
+```
+
+**Usage:**
+```python
+@pytest.mark.integration
+def test_discovers_every_timepoint(temp_tiff_series):
+    """Test a folder scan finds all five timepoints."""
+    assert len(temp_tiff_series) == 5
+    assert temp_tiff_series[0].name == "test_T000.tif"
+```
+
+---
+
+#### test_data_dir
+
+```python
+@pytest.fixture(scope="session")
+def test_data_dir() -> Path:
+    """Return Path(tests/data)."""
+```
+
+**That directory does not exist in the repository.** The fixture returns the
+path unconditionally without creating or checking it, so a test that uses it
+must create the directory itself or skip when it is missing. New tests should
+generate their inputs from the synthetic fixtures instead.
 
 ---
 
 ### Parameter Fixtures
 
-#### default_parameters
-
-Provides default BFS2 parameters dictionary.
+#### sample_parameters
 
 ```python
 @pytest.fixture
-def default_parameters() -> dict:
-    """
-    Provide default BFS2 parameters.
+def sample_parameters() -> dict[str, Any]:
+    """Representative BFS2 parameters, with NATIVE Python types.
 
-    Returns
-    -------
-    dict
-        Complete parameter dictionary with default values
+    Not the full default set and not CSV-shaped (the CSV stores strings).
+    Keys cover tracking (track_max_distance, track_z_scale, track_gap_frames,
+    track_min_track_length), segmentation (seg_flow_threshold,
+    seg_cellprob_threshold, seg_min_size, anisotropy_ratio), cropping
+    (crop_percentage, crop_xy_only), the preprocessing enable flags
+    (denoise_enabled, blackref_enabled, zatt_enabled) and paths
+    (project_root, nuclei_channel_index, cyto_channel_index).
     """
 ```
 
 **Usage:**
 ```python
 @pytest.mark.unit
-def test_parameter_validation(default_parameters):
-    """Test parameter validation with defaults."""
-    # Modify specific parameters
-    params = default_parameters.copy()
-    params["seg_diameter"] = 30.0
-
-    # Validate
-    assert validate_parameters(params) is True
+def test_parameter_override(sample_parameters):
+    """Test overriding one parameter leaves the rest intact."""
+    params = dict(sample_parameters)
+    params["seg_min_size"] = 400
+    assert params["track_max_distance"] == 50.0
 ```
 
 ---
 
 #### minimal_parameters
 
-Provides minimal required parameters.
-
 ```python
 @pytest.fixture
-def minimal_parameters(tmp_path) -> dict:
-    """
-    Provide minimal required parameters.
+def minimal_parameters() -> dict[str, str]:
+    """Three string entries, for tests that only need *a* params dict.
 
-    Returns
-    -------
-    dict
-        Minimal parameters needed to run pipeline
+    Exactly: {"Parameter": "Value", "project_root": "test_project",
+              "crop_enabled": "False"}
+
+    The literal "Parameter": "Value" entry is the CSV header row. This is NOT
+    enough to run a pipeline stage; it takes no arguments and knows nothing
+    about tmp_path.
     """
 ```
 
 **Usage:**
 ```python
-@pytest.mark.integration
-def test_pipeline_with_minimal_params(minimal_parameters):
-    """Test pipeline runs with minimal parameters."""
-    result = run_pipeline(minimal_parameters)
-    assert result is not None
+@pytest.mark.unit
+def test_reader_tolerates_a_sparse_params_dict(minimal_parameters):
+    """Test a missing key falls back to its default."""
+    assert minimal_parameters.get("seg_min_size", "200") == "200"
 ```
 
 ---
 
-#### parameters_csv_file
+### Mock Fixtures
 
-Creates a temporary parameters CSV file.
+#### mock_streamlit_session
 
 ```python
 @pytest.fixture
-def parameters_csv_file(tmp_path, default_parameters) -> Path:
-    """
-    Create temporary parameters CSV file.
+def mock_streamlit_session() -> dict:
+    """A plain dict standing in for st.session_state.
 
-    Returns
-    -------
-    Path
-        Path to CSV file containing default parameters
+    Exactly: {"parameters": {}, "selected_file": None,
+              "processing_stage": "load_data"}
+
+    It is a dict, not a Streamlit object -- attribute access does not work.
     """
 ```
 
 **Usage:**
 ```python
-@pytest.mark.integration
-def test_load_parameters_from_csv(parameters_csv_file):
-    """Test loading parameters from CSV."""
-    params = load_parameters(parameters_csv_file)
-
-    assert "crop_enabled" in params
-    assert params["crop_enabled"] in ("True", "False")
+@pytest.mark.unit
+def test_stage_advances(mock_streamlit_session):
+    """Test a helper updates the session dict."""
+    mock_streamlit_session["processing_stage"] = "preprocessing"
+    assert mock_streamlit_session["processing_stage"] == "preprocessing"
 ```
+
+---
+
+### Assertion-Helper Fixtures
+
+These return *functions*, so a test calls the fixture value.
+
+#### assert_volume
+
+```python
+@pytest.fixture
+def assert_volume():
+    """Return assert_volume_properties(volume, expected_shape, expected_dtype)."""
+```
+
+**Usage:**
+```python
+@pytest.mark.unit
+def test_shape_and_dtype(assert_volume, synthetic_3d_volume):
+    """Test the helper validates shape and dtype together."""
+    assert_volume(synthetic_3d_volume, (20, 100, 100), np.uint16)
+```
+
+---
+
+#### assert_labels
+
+```python
+@pytest.fixture
+def assert_labels():
+    """Return assert_labels_valid(mask).
+
+    Checks the mask has no negative labels, that every value survives a cast
+    to uint16, and that the smallest non-zero label is > 0.
+    """
+```
+
+**Usage:**
+```python
+@pytest.mark.unit
+def test_mask_is_valid(assert_labels, synthetic_nuclei_mask):
+    """Test the fixture mask passes label validation."""
+    assert_labels(synthetic_nuclei_mask)
+```
+
+`tests/conftest.py` also defines a module-level `assert_files_exist(file_paths)`
+helper, which is imported directly rather than requested as a fixture.
 
 ---
 
@@ -349,45 +384,32 @@ def test_load_parameters_from_csv(parameters_csv_file):
 
 #### gpu_available
 
-Checks if GPU is available and provides device info.
-
 ```python
 @pytest.fixture
 def gpu_available() -> bool:
-    """
-    Check if GPU is available.
+    """True if CuPy imports AND a small device allocation succeeds.
 
-    Returns
-    -------
-    bool
-        True if CUDA-capable GPU is detected
+    Probes CuPy, not torch. Any exception is swallowed and reported as False.
     """
 ```
 
 **Usage:**
 ```python
 @pytest.mark.gpu
-def test_gpu_acceleration(gpu_available):
-    """Test GPU-accelerated processing."""
+def test_branches_on_gpu(gpu_available):
+    """Test the CPU fallback when no GPU is present."""
     if not gpu_available:
         pytest.skip("GPU not available")
-
-    result = process_with_gpu(data)
-    assert result is not None
 ```
 
 ---
 
 #### skip_if_no_gpu
 
-Automatically skips test if no GPU available.
-
 ```python
 @pytest.fixture
-def skip_if_no_gpu():
-    """Skip test if GPU not available."""
-    if not torch.cuda.is_available():
-        pytest.skip("GPU not available")
+def skip_if_no_gpu(gpu_available):
+    """Skip the test when gpu_available is False."""
 ```
 
 **Usage:**
@@ -395,172 +417,18 @@ def skip_if_no_gpu():
 @pytest.mark.gpu
 def test_requires_gpu(skip_if_no_gpu):
     """Test that requires GPU (auto-skipped if unavailable)."""
-    # Test will be skipped if no GPU
-    result = cuda_operation()
-    assert result is not None
+    import cupy as cp
+    assert cp.zeros((10, 10)).sum() == 0
 ```
 
 ---
 
-### Mock Fixtures
+### Collection Behaviour
 
-#### mock_cellpose_model
-
-Provides a mocked Cellpose model for testing without actual model inference.
-
-```python
-@pytest.fixture
-def mock_cellpose_model(monkeypatch):
-    """
-    Mock Cellpose model to avoid actual inference.
-
-    Returns mocked model that produces fake segmentation.
-    """
-```
-
-**Usage:**
-```python
-@pytest.mark.unit
-def test_segmentation_logic(mock_cellpose_model, synthetic_3d_volume):
-    """Test segmentation logic without actual Cellpose."""
-    # Uses mocked model automatically
-    result = run_segmentation(synthetic_3d_volume)
-
-    # Verify logic works (not actual segmentation quality)
-    assert result.shape == synthetic_3d_volume.shape
-    assert result.max() > 0
-```
-
----
-
-#### mock_subprocess
-
-Mocks subprocess calls for testing command execution.
-
-```python
-@pytest.fixture
-def mock_subprocess(monkeypatch):
-    """
-    Mock subprocess.run to avoid actual command execution.
-
-    Returns mock that captures called commands.
-    """
-```
-
-**Usage:**
-```python
-@pytest.mark.unit
-def test_denoise_command(mock_subprocess):
-    """Test denoise builds correct command."""
-    run_denoise(params)
-
-    # Verify command was built correctly
-    assert mock_subprocess.call_count == 1
-    args = mock_subprocess.call_args[0][0]
-    assert "cellpose" in args
-```
-
----
-
-### GUI Fixtures
-
-#### bfs_app
-
-Provides Streamlit AppTest instance for BFS.py.
-
-```python
-@pytest.fixture
-def bfs_app():
-    """
-    Provide Streamlit AppTest instance for BFS.py.
-
-    Returns
-    -------
-    AppTest
-        Streamlit app test instance
-    """
-```
-
-**Usage:**
-```python
-@pytest.mark.gui
-def test_app_loads(bfs_app):
-    """Test Streamlit app loads without errors."""
-    bfs_app.run()
-    assert not bfs_app.exception
-```
-
----
-
-#### streamlit_server
-
-Starts Streamlit server for Selenium tests.
-
-```python
-@pytest.fixture(scope="module")
-def streamlit_server():
-    """
-    Start Streamlit server for browser tests.
-
-    Yields
-    ------
-    str
-        URL of running Streamlit server (http://localhost:8501)
-
-    Note
-    ----
-    Server is stopped after all tests in module complete.
-    """
-```
-
-**Usage:**
-```python
-@pytest.mark.gui
-@pytest.mark.slow
-def test_browser_interaction(streamlit_server, browser):
-    """Test interaction with Streamlit in browser."""
-    browser.get(streamlit_server)
-    # Interact with page
-```
-
----
-
-#### browser
-
-Provides Selenium WebDriver instance.
-
-```python
-@pytest.fixture
-def browser():
-    """
-    Provide Selenium WebDriver instance.
-
-    Yields
-    ------
-    webdriver.Chrome
-        Chrome WebDriver in headless mode
-
-    Note
-    ----
-    Browser is closed after test completes.
-    """
-```
-
-**Usage:**
-```python
-@pytest.mark.gui
-@pytest.mark.slow
-def test_with_browser(browser, streamlit_server):
-    """Test with real browser."""
-    browser.get(streamlit_server)
-
-    # Find element
-    button = browser.find_element(By.ID, "submit")
-    button.click()
-
-    # Verify
-    assert "Success" in browser.page_source
-```
+`tests/conftest.py` also installs a `pytest_collection_modifyitems` hook that
+skips every test marked `personal_repo_only` when the checkout looks like the
+AllenCell mirror (detected by the absence of a never-synced workflow file).
+That is not a fixture, but it explains skips that only appear on the mirror.
 
 ---
 
@@ -623,15 +491,16 @@ def crop_parameters():
     }
 
 @pytest.mark.unit
-def test_crop_with_custom_fixture(crop_parameters):
+def test_crop_suffix_from_custom_fixture(crop_parameters):
     """Test using custom fixture."""
-    result = validate_crop_params(crop_parameters)
-    assert result is True
+    from bfs2.preprocessing.crop import get_crop_suffix
+
+    assert isinstance(get_crop_suffix(crop_parameters), str)
 ```
 
 ### In conftest.py
 
-Share fixtures across multiple test files:
+A `conftest.py` inside a test package is shared by every test in it.
 
 ```python
 # tests/test_preprocessing/conftest.py
@@ -639,10 +508,8 @@ Share fixtures across multiple test files:
 @pytest.fixture
 def preprocessing_output_dir(tmp_path):
     """Create output directory for preprocessing tests."""
-    output = tmp_path / "preprocessing"
+    output = tmp_path / "preprocessed"
     output.mkdir()
-    (output / "Cropped").mkdir()
-    (output / "Denoised").mkdir()
     return output
 ```
 
@@ -653,10 +520,15 @@ Now available to all tests in `test_preprocessing/`:
 
 @pytest.mark.integration
 def test_crop_output(preprocessing_output_dir):
-    """Test crop writes to correct directory."""
-    run_crop(project_path=preprocessing_output_dir)
-    assert (preprocessing_output_dir / "Cropped").exists()
+    """Test the directory fixture is usable as an output root."""
+    assert preprocessing_output_dir.is_dir()
 ```
+
+The real `tests/test_preprocessing/conftest.py` does something different and
+worth knowing about: it installs minimal `cv2` and `_pylibCZIrw` stand-ins when
+the genuine modules are unavailable, because several preprocessing modules
+import them at module load time and CI has no wheels for them. Package
+`conftest.py` files are the right place for that kind of environment shim.
 
 ---
 
@@ -664,25 +536,24 @@ def test_crop_output(preprocessing_output_dir):
 
 Fixtures can use other fixtures:
 
-```python
-@pytest.fixture
-def synthetic_3d_volume():
-    """Create 3D volume."""
-    return np.random.rand(10, 128, 128)
+`temp_tiff_file` in `tests/conftest.py` is built exactly this way — it composes
+`temp_output_dir` and `synthetic_3d_volume`:
 
+```python
+# This is temp_tiff_file from tests/conftest.py, verbatim.
 @pytest.fixture
-def saved_volume_file(tmp_path, synthetic_3d_volume):
-    """Save volume to temporary file."""
-    file_path = tmp_path / "volume.tif"
-    tifffile.imwrite(file_path, synthetic_3d_volume)
-    return file_path
+def temp_tiff_file(temp_output_dir, synthetic_3d_volume):
+    """Create temporary TIFF file with synthetic data."""
+    tiff_path = temp_output_dir / "test_volume.tif"
+    tifffile.imwrite(tiff_path, synthetic_3d_volume)
+    return tiff_path
 
 @pytest.mark.integration
-def test_load_volume(saved_volume_file):
+def test_load_volume(temp_tiff_file):
     """Test loading volume from file."""
     # Uses both tmp_path and synthetic_3d_volume indirectly
-    data = load_image(saved_volume_file)
-    assert data.shape == (10, 128, 128)
+    data = tifffile.imread(temp_tiff_file)
+    assert data.shape == (20, 100, 100)
 ```
 
 ---
@@ -692,16 +563,20 @@ def test_load_volume(saved_volume_file):
 Create fixtures with multiple parameter sets:
 
 ```python
-@pytest.fixture(params=["xy_only", "all_dimensions"])
-def crop_mode(request):
-    """Provide different crop modes."""
+@pytest.fixture(params=[True, False])
+def crop_xy_only(request):
+    """Provide both crop modes. `crop_xy_only` is a bool, not a mode string."""
     return request.param
 
 @pytest.mark.unit
-def test_crop_all_modes(crop_mode):
+def test_crop_all_modes(synthetic_3d_volume, crop_xy_only):
     """Test runs twice: once for each crop mode."""
-    result = calculate_crop_coords(shape=(10, 512, 512), mode=crop_mode)
-    assert result is not None
+    coords, orig_dims, crop_dims = calculate_test_crop_coords(
+        volume=synthetic_3d_volume,
+        crop_percentage=115,
+        crop_xy_only=crop_xy_only,
+    )
+    assert len(coords) == 6
 ```
 
 ---
@@ -761,21 +636,21 @@ def synthetic_4d_timelapse_volume():  # Clear
  **Document fixture purpose and returns**
 ```python
 @pytest.fixture
-def default_parameters() -> dict:
+def tracking_parameters() -> dict:
     """
-    Provide default BFS2 parameters.
+    Provide tracking parameters for these tests.
 
     Returns
     -------
     dict
-        Complete parameter dictionary with sensible defaults
+        Parameter dictionary with sensible defaults
     """
 ```
 
  **Keep fixtures focused**
 ```python
 @pytest.fixture
-def temp_output_dir(tmp_path):
+def segmentation_output_dir(tmp_path):
     """Single responsibility: create output directory."""
     output = tmp_path / "output"
     output.mkdir()
@@ -854,22 +729,18 @@ pytest --fixtures | grep "synthetic"
 ### Complete Example: Testing File Processing
 
 ```python
-import pytest
 import numpy as np
-from pathlib import Path
+import pytest
+import tifffile
 
-# Fixture: Create test data
-@pytest.fixture
-def test_volume():
-    """Create synthetic volume for testing."""
-    return np.random.rand(10, 128, 128).astype(np.float32)
+from bfs2.preprocessing.black_reference import subtract_black_reference
 
-# Fixture: Create temporary input file
+# Fixture: Create temporary input file from the shared synthetic volume
 @pytest.fixture
-def input_file(tmp_path, test_volume):
-    """Save volume to temporary input file."""
+def input_file(tmp_path, synthetic_3d_volume):
+    """Save the shared synthetic volume to a temporary input file."""
     file_path = tmp_path / "input.tif"
-    tifffile.imwrite(file_path, test_volume)
+    tifffile.imwrite(file_path, synthetic_3d_volume)
     return file_path
 
 # Fixture: Create output directory
@@ -880,20 +751,20 @@ def output_dir(tmp_path):
     out_dir.mkdir()
     return out_dir
 
-# Test using all fixtures
+# Test using all three fixtures
 @pytest.mark.integration
-def test_process_file(input_file, output_dir, test_volume):
-    """Test processing file from input to output."""
-    # Run processing
+def test_process_file(input_file, output_dir, synthetic_3d_volume):
+    """Test processing a file from input to output."""
+    raw = tifffile.imread(input_file)
+    br_image = np.full(raw.shape[1:], 50, dtype=raw.dtype)
+
     output_file = output_dir / "processed.tif"
-    process_image_file(input_file, output_file)
+    tifffile.imwrite(output_file, subtract_black_reference(raw, br_image))
 
-    # Verify output
     assert output_file.exists()
-
-    # Load and verify data
     result = tifffile.imread(output_file)
-    assert result.shape == test_volume.shape
+    assert result.shape == synthetic_3d_volume.shape
+    assert result.dtype == synthetic_3d_volume.dtype
 ```
 
 ---

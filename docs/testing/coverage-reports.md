@@ -9,16 +9,42 @@ Understanding and interpreting test coverage metrics for BFS2.
 -  Partially tested code
 -  Untested code
 
-## Coverage Targets
+## Coverage Gates
 
-| Level | Target | Current | Status |
-|-------|--------|---------|--------|
-| **Overall Project** | 80% | 92% |  Exceeds |
-| **New Code (PRs)** | 70% | - |  Enforced |
-| **Preprocessing** | 90% | 94% |  Exceeds |
-| **Segmentation** | 80% | 76% |  In Progress |
-| **Tracking** | 80% | 72% |  In Progress |
-| **Features** | 80% | 68% |  Needs Work |
+The only coverage gates are the two Codecov statuses configured in `.codecov.yml`
+at the repo root (there is no `codecov.yml`):
+
+| Status | Target | Meaning |
+|--------|--------|---------|
+| **patch** | `50%` | At least half the lines your PR adds or changes must be covered. |
+| **project** | `auto`, `threshold: 2%` | Total coverage is compared against the base commit; a drop of more than 2 percentage points fails. |
+
+Both are `if_ci_failed: error`, so a red test job also fails the coverage status.
+There are **no per-module or per-component targets** — a single `unittests` flag
+covers `bfs2/`, with `carryforward: true`.
+
+The report `range` is `"70...100"`, which only controls the red-to-green colouring
+in the Codecov UI. It is not a gate.
+
+### What is excluded
+
+`.codecov.yml`'s `ignore:` list keeps whole subtrees out of the measurement, so a
+0% there does not move either status. Read the file for the authoritative list; as
+of this writing it covers `tests/`, `docs/`, `examples/`, `scripts/`, every
+`__init__.py` and `conftest.py`, plus code CI cannot execute:
+
+- `bfs2/ui/` and `bfs2/visualization/` (Streamlit / napari)
+- the GPU feature paths (`bfs2/features/cp_measure_gpu/`, `gpu_measurements.py`,
+  `gpu_features.py`, `bfs2/utils/gpu_scheduler.py`)
+- torch/TensorRT modules that import their dependency at module load
+  (`bfs2/segmentation/megaseg_prediction.py`, `bfs2/segmentation/trt_compile.py`,
+  `bfs2/preprocessing/label_free_prediction.py`, `bfs2/preprocessing/lf_trt_compile.py`)
+- `bfs2/utils/qt_dock.py`, `bfs2/postprocessing/nvcomp_codec.py`,
+  `bfs2/io/remote_file_utils.py`
+
+If you add a module whose imports CI does not install, add it here — otherwise it
+lands as uncovered patch lines. The better fix is usually to extract the logic that
+does not need the dependency into a helper CI can import and test.
 
 ## Generating Coverage Reports
 
@@ -61,23 +87,17 @@ pytest --cov=bfs2 --cov-report=term --cov-report=html --cov-report=xml
 $ pytest --cov=bfs2 --cov-report=term
 ```
 
-**Output:**
+**Output** (shape of the report, not real numbers — the real `bfs2` tree is
+~300 modules and ~97,000 statements, so an actual run prints hundreds of rows):
 ```
 ---------- coverage: platform linux, python 3.13.0 -----------
 Name                                    Stmts   Miss  Cover
 -------------------------------------------------------------
-bfs2/__init__.py                           5      0   100%
-bfs2/preprocessing/__init__.py             8      0   100%
-bfs2/preprocessing/crop.py                89      5    94%
-bfs2/preprocessing/denoise.py            156     12    92%
-bfs2/preprocessing/black_reference.py    201     18    91%
-bfs2/preprocessing/z_attenuation.py       87      8    91%
-bfs2/segmentation/__init__.py             12      2    83%
-bfs2/segmentation/cellpose_wrapper.py    234     45    81%
-bfs2/tracking/__init__.py                  9      1    89%
-bfs2/tracking/nucleus_tracker.py         312     68    78%
+bfs2/preprocessing/crop.py               <n>    <n>    <p>%
+bfs2/preprocessing/denoise.py            <n>    <n>    <p>%
+...
 -------------------------------------------------------------
-TOTAL                                   1113    159    86%
+TOTAL                                    <n>    <n>    <p>%
 ```
 
 **Column Meanings:**
@@ -95,13 +115,12 @@ TOTAL                                   1113    159    86%
 $ pytest --cov=bfs2 --cov-report=term-missing
 ```
 
-**Output:**
+**Output** (abridged; the extra column is what matters):
 ```
 Name                                    Stmts   Miss  Cover   Missing
 -----------------------------------------------------------------------
-bfs2/preprocessing/crop.py                89      5    94%   45-49
-bfs2/preprocessing/denoise.py            156     12    92%   234-240, 301-305
-bfs2/preprocessing/black_reference.py    201     18    91%   145-150, 287-295
+bfs2/preprocessing/crop.py               <n>    <n>    <p>%   45-49
+bfs2/preprocessing/denoise.py            <n>    <n>    <p>%   234-240, 301-305
 -----------------------------------------------------------------------
 ```
 
@@ -391,6 +410,7 @@ omit = [
     "*/tests/*",
     "*/test_*.py",
     "*/__pycache__/*",
+    "*/site-packages/*",
 ]
 
 [tool.coverage.report]
@@ -406,10 +426,17 @@ exclude_lines = [
     "if TYPE_CHECKING:",
     "@abstractmethod",
 ]
-
-[tool.coverage.html]
-directory = "htmlcov"
 ```
+
+There is no `[tool.coverage.html]` table — `htmlcov/` is simply pytest-cov's default
+output directory. Pass `--cov-report=html:<dir>` to write somewhere else.
+
+`pytest.ini` also carries a near-identical `[coverage:run]` / `[coverage:report]`
+pair, but coverage.py never reads it: its config search is `.coveragerc`,
+`.coveragerc.toml`, `setup.cfg`, `tox.ini`, `pyproject.toml` (verified against
+coverage 7.14.1). `pyproject.toml` above is the one that takes effect today --
+adding a `.coveragerc` or `.coveragerc.toml` would silently override it, since
+the first file found wins and the rest are not consulted.
 
 ### Excluding Code from Coverage
 
@@ -440,7 +467,8 @@ def process(self):  # Excluded automatically
 
 ### DO
 
- **Aim for 80%+ overall coverage**
+ **Keep the project status green (no more than a 2-point drop vs. the base commit)**
+ **Cover at least half of every patch — that is the enforced gate**
  **Focus on critical code paths**
  **Test edge cases and errors**
  **Use coverage to find gaps**
@@ -509,8 +537,8 @@ pytest --cov=bfs2 --cov-report=html
 
 **Solution:**
 ```bash
-# Ensure pytest-cov installed
-pip install pytest-cov
+# pytest-cov (>=7.0) ships in the dev extra; reinstall it if it is missing
+uv pip install --system -e ".[dev]"
 
 # Generate report explicitly
 pytest --cov=bfs2 --cov-report=html

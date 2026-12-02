@@ -32,38 +32,31 @@ graph LR
 
 ## Test Execution Times
 
-### Current Performance
+The suite is large and grows every week, so this page deliberately publishes **no
+timing table** — any number written here is wrong within a month. Measure the tree
+you actually have:
 
-**Unit Tests:**
-**Overall (current):**
-- Total Tests: 3,000+ across 147 files
-- Run `pytest --collect-only -q` for exact current counts by category
-- Use `pytest -n auto` for parallel execution
+```bash
+# How many tests are there right now?
+pytest --collect-only -q | tail -1
 
-> **Note:** The per-category timing benchmarks below are from v2.0.0 (151 tests).
-> Average times per test remain representative; total counts have grown significantly.
+# Per-category counts
+pytest -m unit --collect-only -q | tail -1
+pytest -m "integration and not slow" --collect-only -q | tail -1
 
-| Category | Count | Total Time | Avg Time/Test |
-|----------|-------|------------|---------------|
-| Crop | 11 | 2.8s | 255ms |
-| Denoise | 25 | 8.5s | 340ms |
-| Black Ref | 27 | 9.2s | 341ms |
-| Z-Atten | 20 | 7.8s | 390ms |
-| **Total Unit** | **83** | **28.3s** | **341ms** |
+# Slowest 25 tests in a run
+pytest -m "not slow and not gpu" --durations=25
 
-**Integration Tests:**
-| Category | Count | Total Time | Avg Time/Test |
-|----------|-------|------------|---------------|
-| Pipeline | 15 | 45s | 3.0s |
-| Streamlit | 28 | 38s | 1.4s |
-| **Total Integration** | **43** | **83s** | **1.9s** |
+# Wall-clock, serial vs parallel
+time pytest -m unit
+time pytest -m unit -n logical
+```
 
-**GUI Tests:**
-| Type | Count | Total Time | Avg Time/Test |
-|------|-------|------------|---------------|
-| AppTest | 12 | 18s | 1.5s |
-| Selenium | 8 | 96s | 12s |
-| **Total GUI** | **20** | **114s** | **5.7s** |
+For scale: as of this writing `pytest --collect-only -q` reports ~11,600 tests
+across 483 `test_*.py` files. Use `-n logical` (pytest-xdist) for anything beyond a
+single directory -- CI uses `-n logical`, not `-n auto`, because `auto` counts
+physical cores and drops to one worker on a 2-vCPU runner (see the comment at
+`.github/workflows/test.yml:327`).
 
 ---
 
@@ -91,57 +84,80 @@ def test_function_performance():
 
 ### Using pytest-benchmark
 
-Install:
-```bash
-pip install pytest-benchmark
-```
+`pytest-benchmark>=5.2` is already a dev dependency (`pyproject.toml` `[dev]` and
+`install/requirements/requirements-dev.txt`), so `uv pip install --system -e ".[dev]"`
+gets you the `benchmark` fixture and the `--benchmark-*` flags.
+
+!!! warning "There are currently no benchmark tests in this repo"
+    No test in `tests/` requests the `benchmark` fixture, so
+    `pytest --benchmark-only` runs nothing and `pytest -m benchmark` collects
+    nothing. The commands below are the recipe for adding the first one, not a
+    description of an existing suite.
 
 Usage:
 ```python
+import numpy as np
 import pytest
 
+from bfs2.preprocessing.crop import apply_crop_to_volume
+
+
 @pytest.mark.benchmark
-def test_crop_performance(benchmark):
-    """Benchmark crop operation."""
-    volume = np.random.rand(10, 512, 512)
+def test_apply_crop_to_volume_benchmark(benchmark):
+    """Benchmark applying fixed crop coordinates to a volume."""
+    volume = np.random.randint(0, 255, size=(10, 512, 512), dtype=np.uint8)
+    crop_coords = (0, 10, 100, 412, 100, 412)
 
-    # Benchmark the function
-    result = benchmark(crop_volume, volume, mode="xy_only")
+    result = benchmark(apply_crop_to_volume, volume, crop_coords)
 
-    assert result.shape[2] < volume.shape[2]
+    assert result.shape == (10, 312, 312)
 ```
+
+`benchmark` is registered by the pytest-benchmark plugin itself, so it passes
+`--strict-markers`.
 
 Run benchmarks:
 ```bash
-# Run benchmark tests
-pytest -m benchmark --benchmark-only
+# Run only tests that use the benchmark fixture
+pytest --benchmark-only
 
-# Compare with previous run
-pytest -m benchmark --benchmark-compare
-```
-
-**Output:**
-```
---------------------- benchmark: 1 tests --------------------
-Name                         Min      Max     Mean    StdDev
---------------------------------------------------------------
-test_crop_performance     234ms    256ms    242ms     8.2ms
---------------------------------------------------------------
+# Save a baseline, then compare a later run against it
+pytest --benchmark-only --benchmark-save=baseline
+pytest --benchmark-only --benchmark-compare=baseline
 ```
 
 ---
 
 ## Performance Markers
 
+!!! danger "`@pytest.mark.performance` does not exist"
+    `pytest.ini` sets `--strict-markers`, and the markers it declares are
+    `unit`, `integration`, `gpu`, `slow`, `gui`, `requires_cellpose`,
+    `requires_data`, `personal_repo_only`. Installed plugins may register more --
+    `pytest-benchmark` registers `benchmark`, which is why the `benchmark`
+    examples below satisfy `--strict-markers`. A marker that nothing registers is
+    a hard **collection error**:
+
+    ```
+    Failed: 'performance' not found in `markers` configuration option
+    ```
+
+    Mark a timing test `@pytest.mark.slow` (plus `@pytest.mark.gpu` if it needs a
+    GPU). If you genuinely want a separate category, register it in `pytest.ini`
+    first.
+
 ### Creating Performance Tests
 
 ```python
+import time
+
+import numpy as np
 import pytest
 
-@pytest.mark.performance
+
 @pytest.mark.slow
 def test_segmentation_throughput():
-    """Test segmentation throughput on large volume."""
+    """Test segmentation throughput on a large volume."""
     # 100 MB volume
     volume = np.random.randint(0, 255, size=(50, 512, 512), dtype=np.uint8)
 
@@ -156,9 +172,9 @@ def test_segmentation_throughput():
     assert mb_per_sec > 10.0, f"Throughput too low: {mb_per_sec:.2f} MB/s"
 ```
 
-Run performance tests:
+Run them:
 ```bash
-pytest -m performance -v -s
+pytest -m slow -v -s
 ```
 
 ---
@@ -206,7 +222,7 @@ Line    Mem usage    Increment   Line Contents
 import pytest
 import tracemalloc
 
-@pytest.mark.performance
+@pytest.mark.slow
 def test_memory_usage():
     """Test memory usage stays within limits."""
     # Start tracking
@@ -291,7 +307,7 @@ import pytest
 import time
 from concurrent.futures import ProcessPoolExecutor
 
-@pytest.mark.performance
+@pytest.mark.slow
 def test_parallel_speedup():
     """Measure parallel processing speedup."""
     volumes = [np.random.rand(10, 512, 512) for _ in range(8)]
@@ -332,13 +348,9 @@ time pytest -n 2 tests/
 time pytest -n auto tests/
 ```
 
-**Results:**
-| Workers | Time | Speedup |
-|---------|------|---------|
-| 1 (serial) | 225s | 1.0x |
-| 2 | 125s | 1.8x |
-| 4 | 75s | 3.0x |
-| auto (8) | 58s | 3.9x |
+Speedup is machine- and selection-dependent, so measure it on the subset you
+actually run rather than trusting a published table. Tests that share global
+state or a GPU do not scale.
 
 ---
 
@@ -351,7 +363,7 @@ import pytest
 import torch
 
 @pytest.mark.gpu
-@pytest.mark.performance
+@pytest.mark.slow
 def test_gpu_vs_cpu_performance():
     """Compare GPU vs CPU segmentation performance."""
     volume = np.random.randint(0, 255, size=(50, 512, 512), dtype=np.uint8)
@@ -378,12 +390,8 @@ def test_gpu_vs_cpu_performance():
     np.testing.assert_array_equal(masks_cpu, masks_gpu)
 ```
 
-**Expected Results:**
-| Volume Size | CPU Time | GPU Time | Speedup |
-|-------------|----------|----------|---------|
-| 10 × 512² | 15s | 3s | 5.0x |
-| 40 × 512² | 180s | 25s | 7.2x |
-| 100 × 1024² | 850s | 95s | 8.9x |
+GPU speedup depends on the card, the volume shape and how much of the run is I/O,
+so assert a conservative floor (as above) rather than a specific figure.
 
 ---
 
@@ -394,30 +402,28 @@ def test_gpu_vs_cpu_performance():
 Create baseline:
 ```bash
 # Run benchmarks and save results
-pytest -m benchmark --benchmark-save=baseline
+pytest --benchmark-only --benchmark-save=baseline
 ```
 
 Compare with baseline:
 ```bash
 # Compare current performance with baseline
-pytest -m benchmark --benchmark-compare=baseline
+pytest --benchmark-only --benchmark-compare=baseline
 ```
 
-**Output:**
-```
------------------------ benchmark: 2 tests ------------------------
-Name                    Min (baseline)   Min (current)   Change
--------------------------------------------------------------------
-test_crop_performance        234ms            238ms      +1.7%
-test_segment_performance     2.45s            2.38s      -2.9%
--------------------------------------------------------------------
-```
+Both are no-ops until at least one test uses the `benchmark` fixture — see
+[Using pytest-benchmark](#using-pytest-benchmark).
 
 ### Continuous Performance Monitoring
 
-Add to CI:
+!!! note "Nothing in CI runs benchmarks today"
+    There is no `.github/workflows/performance.yml` in this repo, and no CI job
+    measures or gates performance. The workflow below is a **sketch** of what one
+    could look like if benchmark tests are ever added — it is not describing
+    something that runs.
+
 ```yaml
-# .github/workflows/performance.yml
+# .github/workflows/performance.yml  (DOES NOT EXIST - illustrative only)
 name: Performance Tests
 
 on:
@@ -429,13 +435,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Run benchmarks
-        run: pytest -m benchmark --benchmark-json=output.json
+        run: pytest --benchmark-only --benchmark-json=output.json
 
       - name: Compare with main
         run: |
           git fetch origin main
           git checkout origin/main
-          pytest -m benchmark --benchmark-json=baseline.json
+          pytest --benchmark-only --benchmark-json=baseline.json
           python -c "
           import json, sys
           with open('baseline.json') as f: baseline = json.load(f)
@@ -636,7 +642,7 @@ time = measure_first_run()  # JIT not compiled yet
 ```python
 import pytest
 
-@pytest.mark.performance
+@pytest.mark.slow
 def test_performance_regression():
     """Alert if performance degrades > 10%."""
     baseline_time = 2.5  # seconds (from previous benchmark)
@@ -669,7 +675,7 @@ def test_performance_regression():
 import psutil
 import pytest
 
-@pytest.mark.performance
+@pytest.mark.slow
 def test_resource_usage():
     """Monitor CPU and memory during processing."""
     process = psutil.Process()
@@ -701,6 +707,6 @@ def test_resource_usage():
 ## See Also
 
 - [Running Tests](running-tests.md) - Test execution commands
-- [CI/CD Integration](ci-cd.md) - Automated performance testing
+- [CI/CD Integration](ci-cd.md) - What CI actually runs (no performance gate today)
 - [Troubleshooting](troubleshooting.md) - Performance issues
 - [Examples](examples.md) - Performance test examples
