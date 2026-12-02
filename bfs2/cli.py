@@ -3766,6 +3766,7 @@ class BFS2CLI:
         repeats: int = 5,
         seed: int = 0,
         n_bootstrap: int = 10000,
+        train_fractions: str | float | Sequence[float] = "1.0",
     ) -> int:
         """Score feature sets head to head on annotated objects, with identical scene-grouped folds.
 
@@ -3789,10 +3790,15 @@ class BFS2CLI:
             repeats: Repeats, each reshuffled with seed + repeat.
             seed: Base random seed.
             n_bootstrap: Bootstrap resamples for the confidence intervals.
+            train_fractions: Comma-separated fractions of each training fold's scenes to train on
+                (label-efficiency curve). Whole scenes, kept to the fold's class mix; the test folds
+                never change, so fractions are paired. Adds train_fraction columns and one report
+                section per fraction; the default 1.0 writes exactly what a run without it did.
 
         Examples:
             bfs classifier-benchmark annotations.json features.csv --feature_sets=gold,gpu,cp,gpu+cp,all --gold_model=rf.pkl
             bfs classifier-benchmark annotations.json features.csv --feature_sets=gpu+cp,emb:celldino3d_mitotic_v1 --extra_tables=embeddings_trained.parquet --merge_classes=default
+            bfs classifier-benchmark annotations.json features.csv --feature_sets=gpu+cp,emb:celldino3d_mitotic_v1 --extra_tables=embeddings_trained.parquet --train_fractions=0.1,0.25,0.5,1.0
         """
         from bfs2.classification.benchmark import run_classifier_benchmark
 
@@ -3819,6 +3825,7 @@ class BFS2CLI:
                 out_dir=output_dir,
                 gold_model=gold_model or None,
                 n_bootstrap=int(n_bootstrap),
+                train_fractions=train_fractions,
             )
         except (ValueError, FileNotFoundError, ImportError) as exc:
             print(f"Error: {exc}")

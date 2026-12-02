@@ -470,6 +470,7 @@ class CSVParityBFS2CLI:
         repeats: int = 5,
         seed: int = 0,
         n_bootstrap: int = 10000,
+        train_fractions: str | float | Sequence[float] = "1.0",
     ) -> int:
         # Fire only routes commands defined on the console class, and builds `--help` from this
         # signature and docstring, so both mirror BFS2CLI.classifier_benchmark.
@@ -486,6 +487,7 @@ class CSVParityBFS2CLI:
             repeats=repeats,
             seed=seed,
             n_bootstrap=n_bootstrap,
+            train_fractions=train_fractions,
         )
 
     classifier_benchmark.__doc__ = _BaseBFS2CLI.classifier_benchmark.__doc__
