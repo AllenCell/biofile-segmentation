@@ -1,10 +1,11 @@
 ---
 modality: fixed-cell immunofluorescence
-magnification: 40x
+magnification: 20x
 dimensions: 3D
 channels:
-- DAPI (nuclei)
-- 1-3 antibody channels
+- H2B-mEGFP (nuclei)
+- bright-field
+- 1-2 antibody channels
 sample_type: fixed coverslips / 96-well plates
 expected_runtime: S
 gpu_required: true
@@ -33,7 +34,7 @@ A nuclear mask supports nuclear measurements. It does not define a whole-cell bo
 
 ## Run the EMT example data
 
-The shipped recipe is a **draft** bound to the fixed immunofluorescence images of the hiPS cell EMT study ([Hookway et al., *Nature Methods* 2026](https://www.nature.com/articles/s41592-026-03096-9)), which are public on S3 ([release on Quilt](https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/)): 2,648 single-scene OME-Zarr stores, about 1.2 TB, imaged with a 20x/0.8 objective on a spinning disk at 0.271 × 0.271 × 2.88 µm. The nuclei are the endogenous H2B-mEGFP on channel 1, not a DAPI stain, and channel 0 is bright-field. The antibodies are on channels 2 and 3 (one antibody, on channel 2, in the Twist1, Vimentin and basement-membrane stores), and each row of the file lists names the channels its store has. `paths_csv/file_list.csv` holds one store, plate 3500007017 well E2 stained for Eomes and Brachyury; `paths_csv/file_list_full.csv` holds every store; the `plate-3500007017` example holds that whole plate, 99 stores with no-antibody and secondary-only controls for background.
+The shipped recipe is a **draft** bound to the fixed immunofluorescence images of the hiPS cell EMT study ([Hookway et al., *Nature Methods* 2026](https://www.nature.com/articles/s41592-026-03096-9)), which are public on S3 ([release on Quilt](https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/)): 2,648 single-scene OME-Zarr stores, about 1.2 TB, imaged with a 20x/0.8 objective on a spinning disk at 0.271 × 0.271 × 2.88 µm (the six basement-membrane stores hold 60 planes and record 1.0 µm planes in the store, while the release's manifest gives 2.88 µm for them as for every other fixed image; the recipe applies 2.88 µm to all). The nuclei are the endogenous H2B-mEGFP on channel 1, not a DAPI stain, and channel 0 is bright-field. The antibodies are on channels 2 and 3 (one antibody, on channel 2, in the Twist1, Vimentin and basement-membrane stores), and each row of the file lists names the channels its store has. `paths_csv/file_list.csv` holds one store, plate 3500007017 well E2 position 10, stained for Eomes and Brachyury; `paths_csv/file_list_full.csv` holds every store; the `plate-3500007017` example holds that whole plate, 99 stores with no-antibody and secondary-only controls for background.
 
 ```bash
 bfs recipes prepare fixed-cell-immunostain my-fixed-cell-immunostain
@@ -43,9 +44,16 @@ bfs batch my-fixed-cell-immunostain/configs/processing_parameters.csv my-fixed-c
 # then the full example, all 2,648 stores:
 bfs batch my-fixed-cell-immunostain/configs/processing_parameters.csv my-fixed-cell-immunostain/paths_csv/file_list_full.csv \
   --output-dir my-fixed-cell-immunostain --stages preprocess,segment,features --gpu=True
+# or one whole plate with its controls, 99 stores, from the example's own project:
+bfs batch my-fixed-cell-immunostain/examples/plate-3500007017/configs/processing_parameters.csv my-fixed-cell-immunostain/examples/plate-3500007017/paths_csv/file_list.csv \
+  --output-dir my-fixed-cell-immunostain/examples/plate-3500007017 --stages preprocess,segment,features --gpu=True
 ```
 
-The voxels are about 10.6 times deeper than wide, so check the nuclear masks in Z before trusting volumes. The two cameras are not registered in these files: the release's manifest gives a per-image alignment (about 1 px in X and 1.75 px in Y) that this recipe does not apply, which shifts per-nucleus intensities slightly at nuclear edges.
+`bfs recipes check fixed-cell-immunostain --example plate-3500007017` reads the plate's stores first, and `--full` reads every store.
+
+The project names channels 2 and 3 `antibody C2` and `antibody C3` because the antibody differs between stores: each store's own channel labels, and the manifest's `Content Of Channel 2` and `Content Of Channel 3` columns, name it. A setup check that reads one store proposes that store's antibody names; do not apply them to a list of many stores.
+
+The voxels are about 10.6 times deeper than wide, so check the nuclear masks in Z before trusting volumes. The two cameras are not registered in these files: the release's manifest gives each image a camera-alignment matrix (six distinct ones, by microscope and staining set, shifting by up to 1.8 px in X and 2.5 px in Y; about 1 px in X and 1.75 px in Y on plate 3500007017; none for the six basement-membrane stores) that this recipe does not apply, which shifts per-nucleus intensities slightly at nuclear edges.
 
 ## Follow-along example
 

@@ -42,19 +42,75 @@ So "make the boundaries tighter" is mostly a question of **edge-aware loss** + *
 
 ## Run the published example
 
-The example dataset is `s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2`: one well, one timepoint, 4 channels (488 = cell membrane, 640 = H2B nuclei, EM B525/50, TL = brightfield), 305 × 1192 × 1192 voxels at 0.162 × 0.162 × 0.5 µm. The recipe binds scene 0 and covers the preprocess stage only: it stages the paired brightfield and fluorescence volumes as TIFFs for `bfs train_labelfree`. The fine-tuning itself is the training command in the CLI alternative, not a pipeline stage. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+The example dataset is the 19 paired wells that the published nuclei model `n_l1gb_nogate` was trained (15) and held out (4) on: plates 3500008807, 3500008811, 3500008816 and 3500008817, one timepoint each, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, EM B525/50, TL = brightfield), 305 planes at 0.162 × 0.162 × 0.5 µm (1192 × 1192 px; 1450 × 1450 for plate 3500008807). That model is `Nikon_40x_WI_l1grad_boundary/nuclei/n_l1gb_nogate_epoch090.ckpt` (sha256 `0c02e196e8fc499e24a04f1a4405773a7992f02f7dc81326150edaa49d85bf5d`), the label-free nuclei model of Figure S1 and of the Figure 1 label-free channels. The one-scene test is the held-out well `s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2`. The images and both black references are publicly readable: BFS reads them anonymously when no AWS credentials are set.
+
+> **Draft.** These settings were re-authored on 2026-11-17 from the published run records and have not been run with current BFS yet. The two Cellpose models of the gold masks have no public URL yet, so the shipped settings leave them out and the segment stage falls back to the built-in `cpsam`: set them by hand (table below) to reproduce the published masks.
+
+The recipe reproduces the processing that made the training inputs:
+
+| Step | What ran | Record |
+|---|---|---|
+| Crop | each well's object-count 3D bounding box (115 %), carried per row in both file lists | the published file list `file_list_20260718_214824.csv` (project `no_batch_norm_trainingset`); every box was checked pixel-exact against the public raw |
+| Black reference | image mode, 100 ADU offset, channels 0 and 1; `Br_20260616.nd2` for plate 3500008807 and `br_20260622.nd2` for the other plates, per row | the same file list |
+| Z attenuation | `exp` on channels 0 and 1, trusting the crop's Z extent, 60 px debris mask | the four plate runs of 2026-07-16 (`bfs batch`, bfs2 2.26.1 on source commit `04a51265a`): each config snapshot equals its logged CSV block |
+| Denoise | Cellpose 3 `denoise_cyto3` of channels 0 and 1 on the black-reference + attenuation output, constant recast per plate (`const_ch0/1_raw_max`, `out_min`, `out_max`, per row) | the same snapshots; they differ only in the recast |
+| Gold masks | `3d_flows` on the denoised crops: nuclei (C1) with `H2B_3D_compare_cpdino`, cells (C0) with `cpsam_20250930_083829`, flow threshold 0, cellprob 0, minimum size 1000 and 2000, `nuclei_by_cell` | `processing_parameters_20260718_221900.csv` (BFS2 2.27.0), equal to its logged block |
+
+`bfs2.tools.batch_norm` measured each plate's recast: `raw_max` 5.87 × (cyto) and 3.13 × (nuclei) the median per-slice p99, `out_min` the output mode, `out_max` the output P99.99. Plates 3500008807 and 3500008816 were then re-recast to a uniform 5000 black point by a script outside BFS, and their rows carry the resulting `out_min`, which reproduces those files to within uint16 requantization. Plates 3500008811 and 3500008817 were re-run that afternoon and never re-recast: their targets have 2–35 % zero voxels, against 58–80 % on the other two plates (12 sampled planes of each plate's first well). `seg_roi_min_size` is 10000, the value the 2026-07-18 run used: BFS 2.27.0 never mapped the CSV's 1000 onto the segmentation request, whose default then overrode it. Settings BFS added after these runs are set so that the code runs as it did then: `seg_tile_grid=cellpose`, `seg_roi_extend_dim_edges=False`, `zatt_debris_clamp_fit_end=False`, and a blank `zatt_debris_area_max_um2`, so the debris mask uses `zatt_debris_area_max=60` px. Code changes that have no setting remain, so compare a run with the archived stages before relying on it.
 
 ```bash
 bfs recipes prepare labelfree-finetune-nuclei my-labelfree-finetune-nuclei
 # first one scene, to test the settings:
 bfs batch my-labelfree-finetune-nuclei/configs/processing_parameters.csv my-labelfree-finetune-nuclei/paths_csv/file_list.csv \
-  --output-dir my-labelfree-finetune-nuclei --stages preprocess --gpu=True
-# then the full example, the 19 paired wells of plates 3500008807, 3500008811, 3500008816 and 3500008817 that the published label-free models were trained (15) and held out (4) on:
+  --output-dir my-labelfree-finetune-nuclei --stages preprocess,segment --gpu=True
+# then all 19 wells:
 bfs batch my-labelfree-finetune-nuclei/configs/processing_parameters.csv my-labelfree-finetune-nuclei/paths_csv/file_list_full.csv \
-  --output-dir my-labelfree-finetune-nuclei --stages preprocess --gpu=True
+  --output-dir my-labelfree-finetune-nuclei --stages preprocess,segment --gpu=True
 ```
 
-In the GUI, open `my-labelfree-finetune-nuclei` as the project; in the Claude window, ask to use recipe `labelfree-finetune-nuclei`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; under a minute): `preprocessed/Raw/3500008816_20260624_B2_1_S0/` holding channels C0, C1 and C3 of timepoint 1 (`channels_to_process=0,1,3`). Point `--project-dirs` at the project and train `--compartment nuclei` against channel 1 (640), as in the CLI alternative. The guide's experiments below used 19 such wells; one is enough to run the preflight.
+Run the full list with `bfs batch`: it applies each row's black reference, crop box and recast. Denoising needs the Cellpose 3 environment (`cp3_python` or `cp3_env_path` in the project's settings). Until the models below have public URLs, set them by hand:
+
+| Setting | Model | sha256 |
+|---|---|---|
+| `seg_model_nuc` | `H2B_3D_compare_cpdino` | `614022963be86e765802c14bf13aedb3dc6130b074edec87c409f80284027acc` |
+| `seg_model_cyto` | `cpsam_20250930_083829` | `f9807c3daf11569c11baff58d281073fb17328558292048e20e452e3f453af34` |
+
+In the GUI, open `my-labelfree-finetune-nuclei` as the project; in the Claude window, ask to use recipe `labelfree-finetune-nuclei`. Expected results, from the published run on the test scene: `preprocessed/Raw_Crop/3500008816_20260624_B2_1_S0/` (C0, C1, C3) and `preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008816_20260624_B2_1_S0/` (C0, C1), each 222 × 823 × 793 voxels, and gold masks with 188 nuclei (C1) and 255 cells (C0). The published gold-mask run failed on `001_3500008817_20260622_B2_1` (`No cyto model for device 1`), so that training stack had no masks; a rerun writes them.
+
+<a id="train-the-published-model"></a>
+
+### Train the published model
+
+Training is a command, not a pipeline stage. This is the command the published run executed (the first line of its log, and its `provenance_run` record), with this project's paths. The `Reproduce this run` line of that run's `recipe.txt` is not it: it omits `--holdout-stems` and `--cnr-gate False`.
+
+```bash
+bfs train_labelfree \
+  --project-dirs my-labelfree-finetune-nuclei \
+  --init /path/to/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt \
+  --compartment nuclei --fl-source BROffsetCorrected_AttenuationCorrected_Denoised_Crop --use-aligned auto \
+  --input-suffix _input.tif --target-suffix _target.tif \
+  --output-dir my-labelfree-finetune-nuclei/training_out --model-name n_l1gb_nogate \
+  --overlap 0.25 --sw-batch-size 4 --patch-sampling tile --tile-overlap 0 \
+  --gpu-resident-stacks True --prefetch True \
+  --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True --aug-noise-std 0.0 \
+  --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 --grad-accum-steps 1 \
+  --n-epochs 100 --learning-rate 0.0001 --weight-decay 0.0001 --batch-size 8 \
+  --loss l1grad_boundary --grad-weight 0.5 --grad-z-weight 0.5 \
+  --boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0 \
+  --holdout-stems 002_3500008807_20260616_B2-2_S0_T0001,002_3500008817_20260622_B2_2_S0_T0001,004_3500008811_20260623_B2_4_S0_T0001,3500008816_20260624_B2_1_S0_T0001 \
+  --eval-every-n-epochs 2 --early-stop-patience 10 --early-stop-min-delta 1e-4 --snapshot-every-n-epochs 10 \
+  --cnr-gate False --cnr-gate-min 5 --cnr-gate-min-good-fraction 0.3 --cnr-gate-fl-source raw \
+  --oversample-fraction 0.3 --predictions-csv /path/to/classification/predictions.csv \
+  --recursive True --gpu True --seed 0 \
+  --seg-eval True --seg-eval-out-max-percentile 99.5
+```
+
+The published run also passed `--gpu-device 0`, a choice of machine. The 15/4 split is the pinned `--holdout-stems` list: when it is set, `--test-split` and `--seed` do not choose the held-out stacks, and the run's `training_set.csv` lists the 15 that trained. `--seg-eval` segments the predictions with the project's `seg_model_nuc`, so set it as above. Two inputs are not public yet:
+
+- `--init`: the released base checkpoint `Nikon_40x_WI_case1/nuclei/epoch_590.ckpt` (sha256 `d427fdf2ece707352c9c425af338e8ce36b53ad004abe6307bfbfb37d5dff90e`).
+- `--predictions-csv`: the project's random-forest phase predictions, which `--oversample-fraction 0.3` uses to over-sample non-interphase tiles. The run read `classification/predictions.csv`, written on 2026-08-23 by `random_forest_classifier_20260814_084058.pkl` from the project's features; that file was overwritten on 2026-08-25. Without it, drop both flags: the model still trains, without the boost, and its numbers will differ.
+
+The published run (BFS2 2.31.0, 2026-08-23) trained 15 stacks at 3,014 crops per epoch, kept epoch 90 of 100 (best test loss 0.32748; 301,400 crops in all) and scored the 4 held-out stacks at AP@0.5 0.7286, AP@0.75 0.4879 and mAP 0.4693 (`training_report.json`, `accuracy_vs_iou.csv`).
 
 ## Follow-along example
 
@@ -275,27 +331,7 @@ where fragmentation starts, and re-derive the depth curves from that.
 
 ### The exact recipe
 
-```bash
-bfs train_labelfree \
-  --project-dirs /mnt/f/no_batch_norm_trainingset \
-  --init .../models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt \
-  --compartment nuclei \
-  --fl-source BROffsetCorrected_AttenuationCorrected_Denoised_Crop --use-aligned auto \
-  --input-suffix _input.tif --target-suffix _target.tif \
-  --model-name n_l1gb_nogate \
-  --loss l1grad_boundary --grad-weight 0.5 --grad-z-weight 0.5 \
-  --boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0 \
-  --patch-sampling tile --tile-overlap 0 --batch-size 8 \
-  --n-epochs 100 --learning-rate 0.0001 --weight-decay 0.0001 \
-  --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 \
-  --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True \
-  --oversample-fraction 0.3 \
-  --cnr-gate False \
-  --early-stop-patience 10 --early-stop-min-delta 0.0001 --eval-every-n-epochs 2 \
-  --overlap 0.25 --sw-batch-size 4 --gpu-resident-stacks True --prefetch True \
-  --gpu True --gpu-device 0 --seed 0 \
-  --seg-eval True --seg-eval-out-max-percentile 99.5
-```
+The command `n_l1gb_nogate` executed is in [Train the published model](#train-the-published-model), with this recipe's project in place of `no_batch_norm_trainingset`. It pins the holdout with `--holdout-stems` and reads `--predictions-csv` for the oversampling; the short form that stood here left both out.
 
 The four choices that actually earned their place, each measured against an otherwise identical
 arm: **`--tile-overlap 0`** (crop budget — the highest-leverage flag), **`--cnr-gate False`**
@@ -327,9 +363,9 @@ The trainer reads `processing_parameters.csv` from each `--project-dirs` entry, 
 /path/to/project/
 ├── processing_parameters.csv          # nuclei_channel_index, cyto_channel_index, bf_channel_index, voxel_z_um, cellpose model paths
 ├── preprocessed/
-│   ├── Raw_Crop/                       # --fl-source raw  → cropped-but-otherwise-raw fluorescence
-│   │   ├── S0/  S0_C0.tif  S0_C1.tif  …
-│   │   └── S1/  …
+│   ├── Raw_Crop/                       # --fl-source raw  → cropped-but-otherwise-raw fluorescence (Raw/ when not cropped)
+│   │   ├── <stem>_S0/  <stem>_S0_C0_T0001.tif  <stem>_S0_C1_T0001.tif  …
+│   │   └── <stem>_S1/  …
 │   └── BROffsetCorrected_AttenuationCorrected_Denoised_Crop/   # --fl-source preprocessed
 │       ├── S0/  …
 │       └── S1/  …
@@ -338,7 +374,7 @@ The trainer reads `processing_parameters.csv` from each `--project-dirs` entry, 
 ```
 
 - **Input** channel = `bf_channel_index` (brightfield/DIC). **Target** channel = `nuclei_channel_index` (fluorescent nuclei).
-- `--fl-source raw` pulls the target from `Raw_Crop/`; `--fl-source preprocessed` pulls it from `BROffsetCorrected_AttenuationCorrected_Denoised_Crop/`. An arbitrary folder name is also accepted.
+- `--fl-source raw` pulls the target from `Raw_Crop/` (`Raw/` in an uncropped project); `--fl-source preprocessed` pulls it from `BROffsetCorrected_AttenuationCorrected_Denoised_Crop/`. An arbitrary folder name is also accepted.
 - Multiple `--project-dirs` are pooled, then split by `--test-split` (`--seed` makes the held-out set deterministic).
 
 ## Quick start — the recommended recipe

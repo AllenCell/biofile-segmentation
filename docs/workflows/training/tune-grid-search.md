@@ -23,7 +23,7 @@ The built-in metrics count objects, masks, or feature columns. They are useful f
 
 ## Run the published example
 
-The example dataset is `s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2`: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and produces the baseline run the sweep starts from. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+The example dataset is `s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2`: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and produces the baseline run the sweep starts from. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
 
 ```bash
 bfs recipes prepare tune-grid-search my-tune-grid-search

@@ -7,4 +7,7 @@ ch3_name,,io,Channel 3 name
 channel_count,2,io,Number of channels in raw data
 channel_name_map,"{""C0"": ""488"", ""C1"": ""640""}",io,JSON blob mapping channel index -> name (used for BR channel matching)
 channels_to_process,"0,1",io,Channels to process (comma-separated or 'all')
+crop_roi_channel,1,load_data,Channel for ROI detection
+seg_roi_source_channel_index,1,segment,Channel index for ROI detection
 voxel_z_um,0.5,metadata,Z step size in micrometers
+voxel_z_um_from_file,0.5,metadata,Z step last copied from image metadata ('unknown' = the data reported none). Bookkeeping: voxel_z_um differing from it is a user override that file metadata never replaces. Blank = not yet recorded.

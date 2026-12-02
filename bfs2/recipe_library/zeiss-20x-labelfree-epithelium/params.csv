@@ -11,10 +11,8 @@ feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
 label_free_backend,pytorch,preprocessing,"Label-free inference backend (pytorch or tensorrt). tensorrt uses an engine only after it matches PyTorch in a post-build check, and runs on PyTorch when TensorRT, CUDA or a verified engine is unavailable"
 label_free_enabled,True,preprocessing,Enable label-free prediction from brightfield
 label_free_model_dir,,preprocessing,Directory containing label-free model subdirectories
-lf_cell_channel_index,,preprocessing,Virtual channel index for label-free cell (auto-set)
 lf_model_variant,,preprocessing,"Label-free model variant name (e.g., Nikon_40x_WI_case0)"
 lf_models_to_run,both,preprocessing,"Which label-free compartments to run: both, nuclei, or cell"
-lf_nuclei_channel_index,,preprocessing,Virtual channel index for label-free nuclei (auto-set)
 plugin_epithelium_thickness_voxel_xy_um,0.0,,
 plugin_epithelium_thickness_voxel_z_um,0.0,,
 plugin_selected,Epithelium Thickness,plugins,Comma-separated plugin names to run in the plugins stage

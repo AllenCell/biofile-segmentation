@@ -26,19 +26,25 @@ Predictions describe objects at individual timepoints. Phase order and event dur
 
 ## Run the Figure 7 example data
 
-The shipped recipe is a **draft** bound to the Figure 7 training set: plate 3500008816 (Nikon, 40x water; channels 488, 640 = H2B nuclei, EM B525/50, TL), the 199 single-timepoint wells that carry its 1,945 annotated nuclei, about 0.8 TB. `paths_csv/file_list.csv` holds one well, F3 scene 291, where all five mitotic phases are annotated; `paths_csv/file_list_full.csv` holds all 199 wells with the per-well crop boxes and black reference of the Figure 7 run.
+The shipped recipe is a **draft** bound to the Figure 7 training set: plate 3500008816, imaged on a Nikon Ti2 with a 40x water-immersion objective (NA 1.25). It is 199 annotated positions in 37 wells, each a single-scene ND2 with one timepoint, about 0.8 TB in all. Every position has four channels, 488 (C0, the cell channel), 640 (C1, H2B nuclei), EM B525/50 (C2) and TL (C3, transmitted light), voxels of 0.161888 µm in XY and 0.5 µm in Z, and 305 planes of 1400 × 1400 (83 positions) or 1192 × 1192 (116 positions). Between them they carry the 1,945 Figure 7 labels. `paths_csv/file_list.csv` holds one position, 291 of well F3 (`291_3500008816_20260624_F3_291.nd2`), where all five mitotic phases are annotated; `paths_csv/file_list_full.csv` holds all 199 positions with the per-position crop boxes and the black reference (`br_20260622.nd2`) of the Figure 7 run. They are publicly readable: BFS reads them anonymously when no AWS credentials are set.
 
 ```bash
 bfs recipes prepare mitotic-classification my-mitotic-classification
-# first one well, to test the settings:
+# first one position, to test the settings:
 bfs batch my-mitotic-classification/configs/processing_parameters.csv my-mitotic-classification/paths_csv/file_list.csv \
   --output-dir my-mitotic-classification --stages preprocess,segment,features --gpu=True
-# then the full example, all 199 annotated wells:
+# then the full example, all 199 annotated positions:
 bfs batch my-mitotic-classification/configs/processing_parameters.csv my-mitotic-classification/paths_csv/file_list_full.csv \
   --output-dir my-mitotic-classification --stages preprocess,segment,features --gpu=True
 ```
 
-Training needs the Figure 7 phase labels, which are not published yet. They name objects by the object ids of the Figure 7 masks, and those masks came from nuclei and cell models (`H2B_3D_compare_cpdino`, `cpsam_20250930_083829`) that are not published either; masks from other models number their objects differently, so the labels do not carry over to them. Until the labels and masks are released, annotate your own segmentation as the GUI walkthrough below describes.
+Denoising runs in the separate Cellpose 3 environment: BFS looks in its install folder for a venv named `bfs2-cp3` (`cp3_env_name`) or `.venv-cp3`. If it is elsewhere, set `cp3_python` or `cp3_env_path` in the project's settings; the Claude window's setup check reports it as an error until then.
+
+The settings are those of the Figure 7 runs. Preprocessing (black-reference image, z attenuation, denoising) comes from the label-free project's `preprocessing_processing_parameters_20260808_213726.csv`, segmentation from the July project's `segmentation_processing_parameters_20260729_085206.csv`, and features from `features_denoised_nuclei_cell_20261028_131525.csv`. Four settings that BFS added after those runs are set so that it runs as it did then: `seg_tile_grid=cellpose`, `seg_roi_extend_dim_edges=False`, `zatt_debris_clamp_fit_end=False`, and a blank `zatt_debris_area_max_um2`, which keeps the 60-pixel debris mask of `zatt_debris_area_max`.
+
+The Figure 7 masks came from two custom Cellpose models: `H2B_3D_compare_cpdino` for nuclei and `cpsam_20250930_083829` for cells. Their public URLs are not set yet, so the recipe does not name them. Until it does, BFS segments with its built-in `cpsam` model, and the masks differ from the published ones. So do the object ids that the Figure 7 labels refer to.
+
+`bfs batch` measures the denoised stage only, with the nuclei and cell masks. The Figure 7 tables of the raw, black-reference and z-attenuation stages come from the Features page. Figure 7's classifiers are random forests that the figure scripts train with cross-validation over scenes, from those tables and 1,945 phase labels. The labels are not published yet, and no classifier ships with this recipe. Annotate your own segmentation as the GUI walkthrough below describes.
 
 ## Follow-along example
 
@@ -57,7 +63,7 @@ All examples use **generated synthetic data**. The dry run executes preprocessin
 
 ## Sample expectations
 
-Start with reviewed nuclear segmentation and features from a 3D fluorescence time series. Use [spinning-disk](40x-spinning-disk-seg-track.md) or [LLS](lls-seg-track.md) preparation first. Include multiple cells in each intended phase, difficult negatives, and representative image depths.
+Start with reviewed nuclear segmentation and features from 3D fluorescence images: single timepoints, as in the Figure 7 example, or a time series. Use [spinning-disk](40x-spinning-disk-seg-track.md) or [LLS](lls-seg-track.md) preparation first. Include multiple cells in each intended phase, difficult negatives, and representative image depths.
 
 | Input | Required consistency |
 |---|---|

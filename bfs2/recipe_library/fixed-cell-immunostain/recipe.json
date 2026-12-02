@@ -7,8 +7,14 @@
   "segment",
   "features"
  ],
- "notes": "Draft bound to the fixed immunofluorescence images of the hiPS cell EMT study (Hookway et al., Nature Methods 2026): 2,648 single-scene OME-Zarr stores, 20x/0.8 spinning disk, 0.271 x 2.88 um. Nuclei are the endogenous H2B-mEGFP on channel 1 (no DAPI); channel 0 is bright-field; the antibodies are on channels 2 and 3 (one antibody, channel 2, in the Twist1, Vimentin and basement-membrane stores). The two cameras are not registered in the files: the release gives a per-image alignment that is not applied here.",
- "guidance": [],
+ "notes": "Draft bound to the fixed immunofluorescence images of the hiPS cell EMT study (Hookway et al., Nature Methods 2026): 2,648 single-scene OME-Zarr stores, 20x/0.8 spinning disk, 0.271 x 2.88 um. Nuclei are the endogenous H2B-mEGFP on channel 1 (no DAPI); channel 0 is bright-field; the antibodies are on channels 2 and 3 (one antibody, channel 2, in the Twist1, Vimentin and basement-membrane stores). Six basement-membrane stores (Collagen IV, Nidogen) hold 60 planes and record 1.0 um planes in the store, while the release's manifest gives 2.88 um for them as for every fixed image; the recipe applies 2.88 um to all. Channels 2 and 3 keep generic names because the antibody differs between stores; each store's channel labels name it. The two cameras are not registered in the files: the release gives a per-image alignment (none for the six basement-membrane stores) that is not applied here.",
+ "guidance": [
+  "Run it: `bfs recipes prepare fixed-cell-immunostain FOLDER` writes the project and prints these commands. Test one scene: `bfs batch FOLDER/configs/processing_parameters.csv FOLDER/paths_csv/file_list.csv --output-dir FOLDER --stages preprocess,segment,features --gpu=True`. The full list (2648 rows): the same command with FOLDER/paths_csv/file_list_full.csv. GUI: Load Data, CSV File of Paths, pick the list, Run on Pipeline.",
+  "Named examples (plate-3500007017): prepare writes each as its own project in examples/NAME/ with its own settings and the example's whole file list (every row it names, not one scene), and prints its bfs batch command; run it as printed. GUI: open examples/NAME as the project (its settings and list are already set), then Run on Pipeline.",
+  "Run bfs_check_setup first: it fills ch2_name, ch3_name and channel_name_map from each store's metadata (C1 mEGFP, C2 Eomes, C3 Brachyury on the Eomes/Brachyury stores). Do not add per-store channel-name fixes. Preprocessing only stages the raw images as TIFFs, by design.",
+  "Expected on the test store (Eomes/Brachyury, scene 0, timepoint 1): 663 nuclei segmented from channel 1 (H2B-mEGFP), 1 mask, none empty, 48 features, in about 3 minutes. The plate-3500007017 example's first row (the no-antibody control) gives 468 nuclei. Test the 99-store plate example before the 2648-store full list.",
+  "Limits that carry into antibody vs nuclei comparisons: the 2.88 um z-step is applied to every store (six Collagen IV/Nidogen stores record 1.0 um), and the per-image camera alignment is not applied."
+ ],
  "dataset": {
   "uris": [
    "s3://allencell/aics/emt_timelapse_dataset/data/3500007017_10_E2_Eomes_Brachyury_raw_converted.ome.zarr"

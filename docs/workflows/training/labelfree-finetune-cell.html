@@ -45,16 +45,176 @@
 <li>A <strong>raw vs preprocessed</strong> comparison telling you whether z-attenuation is a training-data or preprocessing-pipeline property for your scope.</li>
 </ul>
 <h2 id="run-the-published-example">Run the published example</h2>
-<p>The example dataset is <code>s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2</code>: one well, one timepoint, 4 channels (488 = cell membrane, 640 = H2B nuclei, EM B525/50, TL = brightfield), 305 × 1192 × 1192 voxels at 0.162 × 0.162 × 0.5 µm. The recipe binds scene 0 and covers the preprocess stage only: it stages the paired brightfield and fluorescence volumes as TIFFs for <code>bfs train_labelfree</code>. The fine-tuning itself is the training command in the CLI alternative, not a pipeline stage. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<p>The example dataset is the 43 volumes that the published cell model <code>c_l1gbdice_nogate</code> pooled: 39 trained and 4 held out. That model is <code>Nikon_40x_WI_l1grad_boundary/cell/c_l1gbdice_nogate_epoch092.ckpt</code> (sha256 <code>5ea962862b5ecf87ffca271fe2c6048a5906205253ade847de18a9df4be81156</code>), the label-free cell model of Figure S1 and of the Figure 1 label-free channels. The two projects it pooled were processed with different settings, so the recipe ships them as two examples:</p>
+<ul>
+<li><strong>The default example</strong>: 18 wells of plates 3500008807, 3500008811, 3500008816 and 3500008817 (Nikon0, 305 planes at 0.162 × 0.162 × 0.5 µm, 1192 × 1192 px; 1450 × 1450 for plate 3500008807). The published run had no cell target for <code>002_3500008811_20260623_B2_2</code> (its C0 denoised target is missing) or <code>005_3500008817_20260622_B2_5</code> (its black-reference step failed: a 2048 × 2048 reference against the 1192 × 1192 raw, with no crop region), so neither is listed. The one-scene test is the held-out well <code>s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2</code>.</li>
+<li><strong>The named example <code>caax</code></strong>: the 25 scenes of <code>3500008161_20251118_Nikon1_25.23_40.6.nd2</code> (Nikon1, 305 × 2048 × 2048, one timepoint), project <code>CAAX_FineTuning</code>.</li>
+</ul>
+<p>Both have 4 channels (488 = CAAX membrane, 640 = H2B nuclei, a third channel, TL = brightfield). The images and the three black references are publicly readable: BFS reads them anonymously when no AWS credentials are set.</p>
+<blockquote>
+<p><strong>Draft.</strong> These settings were re-authored on 2026-11-17 from the published run records and have not been run with current BFS yet. The two Cellpose models of the gold masks have no public URL yet, so the shipped settings leave them out and the segment stage falls back to the built-in <code>cpsam</code>: set them by hand (table below) to reproduce the published masks.</p>
+</blockquote>
+<p>The default example's processing is the nuclei recipe's (the same wells, the same runs):</p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>What ran</th>
+<th>Record</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Crop</td>
+<td>each well's object-count 3D bounding box (115 %), carried per row in both file lists</td>
+<td>the published file list <code>file_list_20260718_214824.csv</code> (project <code>no_batch_norm_trainingset</code>); every box was checked pixel-exact against the public raw</td>
+</tr>
+<tr>
+<td>Black reference</td>
+<td>image mode, 100 ADU offset, channels 0 and 1; <code>Br_20260616.nd2</code> for plate 3500008807 and <code>br_20260622.nd2</code> for the other plates, per row</td>
+<td>the same file list</td>
+</tr>
+<tr>
+<td>Z attenuation</td>
+<td><code>exp</code> on channels 0 and 1, trusting the crop's Z extent, 60 px debris mask</td>
+<td>the four plate runs of 2026-07-16 (<code>bfs batch</code>, bfs2 2.26.1 on source commit <code>04a51265a</code>): each config snapshot equals its logged CSV block</td>
+</tr>
+<tr>
+<td>Denoise</td>
+<td>Cellpose 3 <code>denoise_cyto3</code> of channels 0 and 1 on the black-reference + attenuation output, constant recast per plate (<code>const_ch0/1_raw_max</code>, <code>out_min</code>, <code>out_max</code>, per row)</td>
+<td>the same snapshots; they differ only in the recast</td>
+</tr>
+<tr>
+<td>Gold masks</td>
+<td><code>3d_flows</code> on the denoised crops: nuclei (C1) with <code>H2B_3D_compare_cpdino</code>, cells (C0) with <code>cpsam_20250930_083829</code>, flow threshold 0, cellprob 0, minimum size 1000 and 2000, <code>nuclei_by_cell</code></td>
+<td><code>processing_parameters_20260718_221900.csv</code> (BFS2 2.27.0), equal to its logged block</td>
+</tr>
+</tbody>
+</table>
+<p><code>bfs2.tools.batch_norm</code> measured each plate's recast. Plates 3500008807 and 3500008816 were then re-recast to a uniform 5000 black point by a script outside BFS, and their rows carry the resulting <code>out_min</code>; plates 3500008811 and 3500008817 never were. <code>seg_roi_min_size</code> is 10000, the value the run used (BFS 2.27.0 laid its request default over the CSV's 1000).</p>
+<p>The <code>caax</code> example reproduces project <code>CAAX_FineTuning</code>: preprocessing by 25 one-scene CLI runs of BFS2 2.30.1 on 2026-08-09, whose logged CSV blocks equal <code>F3-H_nearest_snapshot_20260809_150911.csv</code> apart from the black reference, the file list and the scene; segmentation in three rounds that day with identical settings apart from worker counts. Its settings override the recipe's with:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th><code>caax</code></th>
+<th>default example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Black reference</td>
+<td><code>br_20251118_Nikon1.nd2</code></td>
+<td>per plate, above</td>
+</tr>
+<tr>
+<td>Denoise recast</td>
+<td><code>selfcal</code></td>
+<td>constant, per plate</td>
+</tr>
+<tr>
+<td>Cellprob threshold, nuclei / cells</td>
+<td>−3 / −4</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td>Segmentation downsample</td>
+<td>2</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Percentile stretch (3D flows)</td>
+<td>1–99</td>
+<td>1–90</td>
+</tr>
+<tr>
+<td>Nuclei minimum size</td>
+<td>200</td>
+<td>1000</td>
+</tr>
+<tr>
+<td>Boundary mode</td>
+<td><code>reassign</code></td>
+<td><code>none</code></td>
+</tr>
+<tr>
+<td>ROI padding, ROI percentile</td>
+<td>1,1,1 and 95</td>
+<td>5,8,8 and 85</td>
+</tr>
+<tr>
+<td>Keep cells without a nucleus</td>
+<td>yes</td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
+<p><code>seg_nuclei_niter</code> is 0 and <code>seg_roi_min_size</code> 10000, the values BFS 2.30.1 ran: its segmentation request overrode the CSV's 1000 and 1000. The scenes' crop boxes are in no file list: each comes from the one <code>configs/detected_crops.csv</code> row whose extent equals that scene's <code>Raw_Crop</code> stack, and each was checked pixel-exact against the public raw. The runs used <code>voxel_xy_um</code> 0.161888 (anisotropy 3.0885) carried over from the 3500008816 project, although the file records 0.1625 µm; the example keeps the run's value, which sets the segmentation anisotropy and the selfcal debris area. In both examples, settings BFS added after these runs are set so that the code runs as it did then: <code>seg_tile_grid=cellpose</code>, <code>seg_roi_extend_dim_edges=False</code>, <code>zatt_debris_clamp_fit_end=False</code>, and a blank <code>zatt_debris_area_max_um2</code>. Code changes that have no setting remain, so compare a run with the archived stages before relying on it.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>labelfree-finetune-cell<span class="w"> </span>my-labelfree-finetune-cell
 <span class="c1"># first one scene, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-labelfree-finetune-cell/configs/processing_parameters.csv<span class="w"> </span>my-labelfree-finetune-cell/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-cell<span class="w"> </span>--stages<span class="w"> </span>preprocess<span class="w"> </span>--gpu<span class="o">=</span>True
-<span class="c1"># then the full example, the 19 paired wells of plates 3500008807, 3500008811, 3500008816 and 3500008817 that the published label-free models were trained (15) and held out (4) on:</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-cell<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="c1"># then the 18 wells:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-labelfree-finetune-cell/configs/processing_parameters.csv<span class="w"> </span>my-labelfree-finetune-cell/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-cell<span class="w"> </span>--stages<span class="w"> </span>preprocess<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-cell<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="c1"># and the 25 scenes of plate 3500008161, with their own settings:</span>
+bfs<span class="w"> </span>batch<span class="w"> </span>my-labelfree-finetune-cell/examples/caax/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>my-labelfree-finetune-cell/examples/caax/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-cell/examples/caax<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
-<p>In the GUI, open <code>my-labelfree-finetune-cell</code> as the project; in the Claude window, ask to use recipe <code>labelfree-finetune-cell</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; under a minute): <code>preprocessed/Raw/3500008816_20260624_B2_1_S0/</code> holding channels C0, C1 and C3 of timepoint 1 (<code>channels_to_process=0,1,3</code>). Point <code>--project-dirs</code> at the project and train <code>--compartment cell</code> against channel 0 (488), as in the CLI alternative. The guide's experiments below used 19 such wells; one is enough to run the preflight.</p>
+<p>Run the lists with <code>bfs batch</code>: it applies each row's black reference, crop box and recast. Denoising needs the Cellpose 3 environment (<code>cp3_python</code> or <code>cp3_env_path</code> in each project's settings). Until the models below have public URLs, set them by hand in both projects:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Model</th>
+<th>sha256</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>seg_model_nuc</code></td>
+<td><code>H2B_3D_compare_cpdino</code></td>
+<td><code>614022963be86e765802c14bf13aedb3dc6130b074edec87c409f80284027acc</code></td>
+</tr>
+<tr>
+<td><code>seg_model_cyto</code></td>
+<td><code>cpsam_20250930_083829</code></td>
+<td><code>f9807c3daf11569c11baff58d281073fb17328558292048e20e452e3f453af34</code></td>
+</tr>
+</tbody>
+</table>
+<p>In the GUI, open <code>my-labelfree-finetune-cell</code> as the project; in the Claude window, ask to use recipe <code>labelfree-finetune-cell</code>. Expected results, from the published runs: on the test scene, <code>preprocessed/Raw_Crop/3500008816_20260624_B2_1_S0/</code> (C0, C1, C3) and <code>preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008816_20260624_B2_1_S0/</code> (C0, C1), each 222 × 823 × 793 voxels, and gold masks with 255 cells (C0) and 188 nuclei (C1); on <code>caax</code> scene 0, stacks of 305 × 994 × 916 voxels and masks with 332 cells and 310 nuclei.</p>
+<p><a id="train-the-published-model"></a></p>
+<h3 id="train-the-published-model">Train the published model</h3>
+<p>Training is a command, not a pipeline stage. This is the command the published run executed (the first line of its log, and its <code>provenance_run</code> record), with this recipe's two projects. The <code>Reproduce this run</code> line of that run's <code>recipe.txt</code> is not it: it omits <code>--holdout-stems</code> and <code>--cnr-gate False</code>.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--project-dirs<span class="w"> </span>my-labelfree-finetune-cell,my-labelfree-finetune-cell/examples/caax<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--init<span class="w"> </span>/path/to/Nikon_40x_WI_case1/cell/epoch_707.ckpt<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--compartment<span class="w"> </span>cell<span class="w"> </span>--fl-source<span class="w"> </span>BROffsetCorrected_AttenuationCorrected_Denoised_Crop<span class="w"> </span>--use-aligned<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-suffix<span class="w"> </span>_input.tif<span class="w"> </span>--target-suffix<span class="w"> </span>_target.tif<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-labelfree-finetune-cell/training_out<span class="w"> </span>--model-name<span class="w"> </span>c_l1gbdice_nogate<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu-resident-stacks<span class="w"> </span>True<span class="w"> </span>--prefetch<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="m">0</span>.9,1.5<span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span>--aug-noise-std<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span>--grad-accum-steps<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">100</span><span class="w"> </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--weight-decay<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--batch-size<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--loss<span class="w"> </span>l1grad_boundary<span class="w"> </span>--grad-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--grad-z-weight<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--boundary-weight-alpha<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span>--boundary-weight-sigma<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--dice-weight<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-alpha<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--tversky-beta<span class="w"> </span><span class="m">0</span>.7<span class="w"> </span>--dice-foreground-pctl<span class="w"> </span><span class="m">70</span>.0<span class="w"> </span>--tversky-gate<span class="w"> </span>mask<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--holdout-stems<span class="w"> </span>002_3500008817_20260622_B2_2_S0_T0001,004_3500008811_20260623_B2_4_S0_T0001,3500008816_20260624_B2_1_S0_T0001,3500008161_20251118_Nikon1_25.23_40.6_S0_T0001<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--eval-every-n-epochs<span class="w"> </span><span class="m">2</span><span class="w"> </span>--early-stop-patience<span class="w"> </span><span class="m">10</span><span class="w"> </span>--early-stop-min-delta<span class="w"> </span>1e-4<span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cnr-gate<span class="w"> </span>False<span class="w"> </span>--cnr-gate-min<span class="w"> </span><span class="m">5</span><span class="w"> </span>--cnr-gate-min-good-fraction<span class="w"> </span><span class="m">0</span>.2<span class="w"> </span>--cnr-gate-fl-source<span class="w"> </span>raw<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--oversample-fraction<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--predictions-csv<span class="w"> </span>/path/to/classification/predictions.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--recursive<span class="w"> </span>True<span class="w"> </span>--gpu<span class="w"> </span>True<span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seg-eval<span class="w"> </span>True<span class="w"> </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.5
+</code></pre></div>
+<p>The published run also passed <code>--gpu-device 1</code>, a choice of machine. The 39/4 split is the pinned <code>--holdout-stems</code> list: when it is set, <code>--test-split</code> and <code>--seed</code> do not choose the held-out stacks, and the run's <code>training_set.csv</code> lists the 39 that trained (15 wells and 24 scenes). <code>--seg-eval</code> segments the predictions with each project's Cellpose models, so set them as above. Two inputs are not public yet:</p>
+<ul>
+<li><code>--init</code>: the released base checkpoint <code>Nikon_40x_WI_case1/cell/epoch_707.ckpt</code> (sha256 <code>ef9d7b00cc7ee656131c3e0f94ae6cd0fe897b9c002f8e9d065506af5ec8af88</code>).</li>
+<li><code>--predictions-csv</code>: random-forest phase predictions, which <code>--oversample-fraction 0.3</code> uses to over-sample non-interphase tiles. The run read the nuclei project's <code>classification/predictions.csv</code>, written on 2026-08-23 by <code>random_forest_classifier_20260814_084058.pkl</code>, and overwritten on 2026-08-25; plate 3500008161 had no predictions, so the run reached an oversample fraction of 0.163. Without the file, drop both flags: the model still trains, without the boost, and its numbers will differ.</li>
+</ul>
+<p>The published run (BFS2 2.31.0, 2026-08-24) trained 39 stacks at 10,731 crops per epoch, kept epoch 92 of 100 (best test loss 0.65439; 1,073,100 crops in all) and scored the 4 held-out stacks at AP@0.5 0.7063, AP@0.75 0.1796 and mAP 0.3450 (<code>training_report.json</code>, <code>accuracy_vs_iou.csv</code>).</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>labelfree-finetune-cell
@@ -169,6 +329,7 @@ re-score, no retraining</strong>. Note the two curves disagree: AP@0.5 keeps imp
 AP@0.75 turns over at 97, because harder clipping makes objects brighter and blobbier — easier to
 find, harder to delineate.</p>
 <h3 id="the-exact-recipe-the-boundary-best-run">The exact recipe (the boundary-best run)</h3>
+<p>This is the sweep's boundary-best arm, not the published model. Figure S1 and the Figure 1 label-free channels used <code>c_l1gbdice_nogate</code>; its executed command is in <a href="#train-the-published-model">Train the published model</a>.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--project-dirs<span class="w"> </span>/mnt/f/no_batch_norm_trainingset,/mnt/f/CAAX_FineTuning<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--init<span class="w"> </span>.../models/labelfree/Nikon_40x_WI_case1/cell/epoch_707.ckpt<span class="w"> </span><span class="se">\</span>
@@ -233,9 +394,9 @@ re-scored at 97 should beat both rows above. It costs one re-score and no traini
 <div class="highlight"><pre><span></span><code>/path/to/project/
 ├── configs/processing_parameters.csv   # cyto_channel_index, nuclei_channel_index, bf_channel_index, voxel_z_um, seg_model_cyto
 ├── preprocessed/
-│   ├── Raw_Crop/                        # --fl-source raw  → cropped-but-otherwise-raw fluorescence
-│   │   ├── S0/  S0_C0.tif  S0_C1.tif  …
-│   │   └── S1/  …
+│   ├── Raw_Crop/                        # --fl-source raw  → cropped-but-otherwise-raw fluorescence (Raw/ when not cropped)
+│   │   ├── &lt;stem&gt;_S0/  &lt;stem&gt;_S0_C0_T0001.tif  &lt;stem&gt;_S0_C1_T0001.tif  …
+│   │   └── &lt;stem&gt;_S1/  …
 │   └── BROffsetCorrected_AttenuationCorrected_Denoised_Crop/   # --fl-source preprocessed
 │       └── …
 └── segmented/                           # gold masks: --seg-eval / oversample / l1(grad)_boundary / tversky-gate
@@ -2703,9 +2864,15 @@ verify on your own data before treating 16 as sufficient here.</p>
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
-            <td class="when">2026-11-18</td>
-            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7497c13bcaffc3afa3d946c1a694dafe22d77594">7497c13</a></td>
+            <td class="when">2026-11-17</td>
+            <td>fix(recipes): bind every training recipe to what its real data and the manuscript runs say</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8b3cc60b6b593fa15b7f74fa0f832282c27b80e1">8b3cc60</a></td>
+            <td class="when">2026-11-17</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe</td>
           </tr>
 
           <tr>
@@ -2784,11 +2951,11 @@ verify on your own data before treating 16 as sufficient here.</p>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=16af30b61410e63941736f8e41938c132ac46486" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=7497c13bcaffc3afa3d946c1a694dafe22d77594" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486"><code>16af30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/7497c13bcaffc3afa3d946c1a694dafe22d77594"><code>7497c13</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

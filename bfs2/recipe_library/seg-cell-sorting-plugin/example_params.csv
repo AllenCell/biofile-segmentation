@@ -3,8 +3,7 @@ analytics_auto_register,True,analytics,Auto-register feature runs to the catalog
 analytics_catalog_dir,,analytics,Override location for the global feature catalog (default: ~/.bfs2/catalog)
 analytics_default_union_mode,by_name,analytics,DuckDB union mode for cross-run aggregation: all | by_name | intersect
 anisotropy_ratio,3.0769230769230766,metadata,Z/XY anisotropy ratio
-bead_path,,io,Path to bead calibration stack for the channel-alignment affine (blank = no alignment)
-bf_channel_index,,io,Brightfield channel index for label-free prediction (set in Load Data)
+bf_channel_index,3,io,Brightfield channel index for label-free prediction (set in Load Data)
 br_path,,io,Path to black reference file
 ch0_name,EGFP,io,Channel 0 name
 ch1_name,miRFP670nano3,io,Channel 1 name
@@ -16,7 +15,7 @@ channels_to_process,"0,1,3",io,Channels to process (comma-separated or 'all')
 class_plot_type,pie,visualization,Classification plot type
 count_error,True,visualization,Show error bars
 count_group,none,visualization,Cell count grouping
-crop_timepoint,0,load_data,Timepoint for crop calculation
+crop_timepoint,23,load_data,Timepoint for crop calculation
 crop_x_max,,load_data,Crop X maximum
 crop_x_min,,load_data,Crop X minimum
 crop_y_max,,load_data,Crop Y maximum
@@ -25,11 +24,8 @@ crop_z_max,,load_data,Crop Z maximum
 crop_z_min,,load_data,Crop Z minimum
 csv_filepath,,io,Path to the input CSV-of-paths selected on the Pipeline tab (mirrors file_list_csv)
 cyto_channel_index,,io,Cytoplasm channel index (set in Load Data)
-debug_auto_reload,False,debug,Auto-reload previous settings on startup
 debug_filelist_csv_path,,debug,Path to filelist CSV to auto-load
-debug_mode,False,general,Enable verbose debug logging
 debug_params_csv_path,,debug,Path to processing_parameters.csv to auto-load
-dist_features,,visualization,Feature-distribution figure: features to plot (empty = auto)
 dist_plot_type,histogram,visualization,Distribution plot type
 export_format,PNG,visualization,Export format
 export_name,,visualization,Export file name
@@ -44,7 +40,7 @@ fig_height,6.0,visualization,Figure height (inches)
 fig_style,default,visualization,Figure style
 fig_width,8.0,visualization,Figure width (inches)
 figure_type,Cell Count Over Time,visualization,Figure type
-frame_interval_min,,metadata,Minutes per frame (time axis for exports/metrics; blank = label frames by index)
+frame_interval_min,60.0,metadata,Minutes per frame (time axis for exports/metrics; blank = label frames by index)
 heatmap_cmap,viridis,visualization,Heatmap colormap
 heatmap_feature,int_mean,visualization,Heatmap feature
 heatmap_normalize,True,visualization,Normalize heatmap
@@ -55,7 +51,6 @@ montage_type,timepoints,visualization,Montage type
 nuclei_channel_index,0,io,Nuclei channel index (set in Load Data)
 nuclei_channel_index_secondary,1,io,Second nuclei channel index for dual H2B experiments (-1 = disabled)
 pipeline_continue_from,beginning,pipeline,"Resume from stage: beginning, last_completed, or stage name"
-pipeline_continue_on_error,False,pipeline,Pipeline page: continue with remaining files after a failure
 pipeline_dry_run,False,pipeline,Validate configuration without running
 pipeline_force_rerun,False,pipeline,Force rerun ignoring existing outputs
 pipeline_run_classify,False,pipeline,Run classification
@@ -66,12 +61,10 @@ pipeline_run_preprocess,True,pipeline,Run preprocessing
 pipeline_run_segment,True,pipeline,Run segmentation
 pipeline_run_track,True,pipeline,Run tracking
 pipeline_selected_scenes,,pipeline,Comma-separated scenes to process (empty = all)
-pipeline_use_gpu,True,pipeline,Pipeline page: run stages with GPU enabled
 pixel_size_xy,,metadata,XY pixel size in micrometers (alias for voxel_xy_um)
 post_chunk_mode,auto,postprocess,"Chunking mode: auto (targets ~16 MB per chunk, fastest to read), fixed (xy_chunk/z_chunk), or nvme (one chunk per volume - fastest to write, ~7x slower to read)"
 post_clevel,1,postprocess,Compression level (0-5)
-post_compression_backend,blosc,postprocess,Compression backend
-post_copy_workers,8,postprocess,Threads for network copy
+post_compression_backend,nvcomp,postprocess,Compression backend
 post_export_masks,True,postprocess,Export segmentation masks to Zarr
 post_export_preprocessed,True,postprocess,Export preprocessed images to Zarr
 post_export_raw,True,postprocess,Export raw images to Zarr
@@ -87,7 +80,7 @@ post_include_mask_folders,True,postprocess,Include mask folders in conversion
 post_include_mask_zarrs,True,postprocess,Include mask zarrs for copy/manifest
 post_include_performance_report_artifacts,false,postprocess,Include performance report artifacts in packaging
 post_include_tracking_artifacts,True,postprocess,Include tracking artifacts
-post_layer_name_components,Subfolder|Position,postprocess,Pipe-delimited layer name components: Folder|Subfolder|Position
+post_layer_name_components,Subfolder,postprocess,Pipe-delimited layer name components: Folder|Subfolder|Position
 post_manifest,True,postprocess,Generate manifest file
 post_manifest_checksums,False,postprocess,Calculate file checksums (MD5)
 post_manifest_format,yaml,postprocess,"Manifest format: json, yaml, csv"
@@ -98,22 +91,18 @@ post_manifest_output,,postprocess,Manifest output directory
 post_manifest_params,True,postprocess,Include processing parameters in manifest
 post_manifest_provenance,True,postprocess,Include provenance info in manifest
 post_network_base,,postprocess,Network base path for copy
-post_nvcomp_devices,,postprocess,GPU devices for nvCOMP compression
 post_output_dir_name,ZarrOut,postprocess,Output subdirectory for zarr files
 post_overwrite,False,postprocess,Overwrite existing files
-post_prefetch_readers,4,postprocess,Prefetch reader count
 post_pyramid_enabled,False,postprocess,Generate multi-resolution pyramid levels
 post_pyramid_levels,0,postprocess,Number of pyramid levels (0 = auto)
 post_selected_artifact_items,,postprocess,Pipe-delimited selected artifact items for packaging
-post_selected_channel_indices,,postprocess,Comma-delimited selected channel indices
-post_selected_tiff_targets,,postprocess,Pipe-delimited selected folder targets for conversion
+post_selected_channel_indices,"0,1,4",postprocess,Comma-delimited selected channel indices
+post_selected_tiff_targets,preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop|segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows,postprocess,Pipe-delimited selected folder targets for conversion
 post_selected_zarr_dirs,,postprocess,Pipe-delimited selected zarr dirs for copy
 post_shard_z_blocks,0,postprocess,Z-chunk blocks per shard (0 = full Z stack)
 post_sharding_enabled,False,postprocess,Enable chunk sharding (requires Zarr v3)
-post_threads,8,postprocess,Threads per worker
-post_workers,4,postprocess,Parallel workers
 post_xy_chunk,1024,postprocess,XY chunk size for zarr
-post_z_chunk,8,postprocess,"Z chunk size for zarr (fixed mode). 8 planes is ~14 MB on a 917x958 uint16 stack, which reads fastest"
+post_z_chunk,64,postprocess,"Z chunk size for zarr (fixed mode). 8 planes is ~14 MB on a 917x958 uint16 stack, which reads fastest"
 post_zarr_chunk,auto,postprocess,"Zarr chunk size: auto, 64, 128, 256, 512"
 post_zarr_compression,blosc,postprocess,"Zarr compression: blosc, zlib, none"
 post_zarr_export,True,postprocess,Enable OME-Zarr export
@@ -128,19 +117,16 @@ proj_opacity,0.3,visualization,Overlay opacity
 proj_overlay_masks,False,visualization,Overlay masks
 proj_type,max,visualization,Projection type
 proj_z_range,,visualization,Z range for projection
-raw,,io,Path to raw image file or directory
 scene,,io,"Scene selection (name, index, range, or 'all')"
 series_num,0,visualization,Number of frames
 series_step,1,visualization,Series step
 spatial_color,density,visualization,Spatial color by
 spatial_projection,xy,visualization,Spatial projection
-stages_completed,,state,Comma-separated list of completed pipeline stages
 tiff_filename_regex,,io,Custom regex for TIFF filename parsing (empty = use named_groups_STC preset)
 tiff_scene_layout,auto,io,"TIFF-folder scene layout: auto, single_scene, flat_multi_scene, subdir_per_scene"
-tp_range,,io,"Timepoint range (e.g., '1-10' or '5')"
+tp_range,1-24,io,"Timepoint range (e.g., '1-10' or '5')"
 track_color_by,track_id,visualization,Track coloring
 track_fps,10,visualization,Track video FPS
-track_metrics,"track_length,velocity",visualization,Track-statistics figure: metrics to plot
 track_show_ids,False,visualization,Show track IDs
 track_tail,10,visualization,Track tail length
 viz_3d,False,visualization,Enable 3D rendering mode
@@ -149,19 +135,18 @@ viz_annotation_save_name,annotations,visualization,Annotation output file name
 viz_auto_contrast,True,visualization,Auto contrast adjustment
 viz_colormap,gray,visualization,Image colormap
 viz_custom_classes,,visualization,Comma-separated custom annotation class labels
-viz_data_source,Local TIFs,visualization,"Napari data source: Local TIFs, OME-Zarr (Postprocessed), Network OME-Zarr Path"
+viz_data_source,OME-Zarr (Postprocessed),visualization,"Napari data source: Local TIFs, OME-Zarr (Postprocessed), Network OME-Zarr Path"
 viz_enable_annotations,False,visualization,Enable annotation mode in the napari launch
 viz_export_add_timestamp,True,visualization,Add timestamp to annotation training-export file
 viz_export_format,CSV,visualization,"Annotation training-export format: CSV, JSON"
 viz_export_name,training_annotations,visualization,Annotation training-export file name
-viz_image_sources,,visualization,Comma-separated napari image source picks
+viz_image_sources,OME-Zarr preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop,visualization,Comma-separated napari image source picks
 viz_label_colormap,default,visualization,Labels colormap
-viz_mask_sources,,visualization,Comma-separated napari mask source picks
+viz_mask_sources,OME-Zarr segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows,visualization,Comma-separated napari mask source picks
 viz_network_image_sources,,visualization,Comma-separated network napari image source picks
 viz_network_mask_sources,,visualization,Comma-separated network napari mask source picks
 viz_network_zarr_root,,visualization,Network ZarrOut root path for Network OME-Zarr data source
 viz_outlines,False,visualization,Show label outlines only
-viz_selected_annotation_file,,visualization,Annotation file selected in the data viewer (empty = latest)
 viz_template_format,JSON,visualization,"Annotation template save format: JSON, CSV"
 viz_template_name,custom_annotation_template,visualization,Custom annotation template name
 viz_template_source,Mitotic Stages (Default),visualization,Annotation template source for napari
