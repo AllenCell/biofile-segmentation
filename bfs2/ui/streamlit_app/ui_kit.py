@@ -41,8 +41,6 @@ def _media_frame_css() -> str:
 _GLOBAL_CSS = """
 :is(.stApp, [data-testid="stSidebar"]) { --bfs-focus: light-dark(#0E7490, #22D3EE); --bfs-frame-border: light-dark(#7C8BA1, #5A6A96); }
 
-[data-testid="stMainBlockContainer"] { max-width: 1600px; margin-inline: auto; }
-
 [data-testid="stTab"] p { font-size: 1rem; font-weight: 600; }
 
 [data-testid^="stBaseButton-primary"]:not(:disabled), [data-testid^="stBaseButton-primary"]:not(:disabled) p { color: light-dark(#FFFFFF, #081428) !important; }

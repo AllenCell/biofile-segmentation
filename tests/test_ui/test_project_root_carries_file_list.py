@@ -20,9 +20,10 @@ import pytest
 
 
 def _sidebar_source() -> str:
+    """The sidebar plus ``_select_project_folder``, which its Browse dialog and "Select This" share."""
     from bfs2.ui.streamlit_app import app
 
-    return inspect.getsource(app.render_sidebar)
+    return inspect.getsource(app.render_sidebar) + inspect.getsource(app._select_project_folder)
 
 
 def _switch_source() -> str:
@@ -46,7 +47,10 @@ def _statement_lines(source: str, needle: str) -> list[int]:
 
 @pytest.mark.unit
 def test_both_sidebar_switch_paths_go_through_the_one_switch_function():
-    """The typed Project Root input and Browse "Select This" each open the project the same way.
+    """The typed Project Root input and the folder pickers each open the project the same way.
+
+    The Browse… dialog and "Select This" share ``_select_project_folder``, so the typed path and
+    that helper are the two call sites.
 
     They used to carry two copies of the switch body, checked pairwise here because a fix landed in
     one copy only. Now both call ``open_project``, which the next tests check once.

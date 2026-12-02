@@ -95,3 +95,32 @@ def test_ui_launcher_falls_back_to_the_wrapper_and_says_so_when_the_entrypoint_i
     assert f'streamlit run "{bfs_dir / "BFS.py"}"' in (bfs_dir / "bfs2-ui.sh").read_text(encoding="utf-8")
     assert "from bfs2.ui.streamlit_app.app import main" in (bfs_dir / "BFS.py").read_text(encoding="utf-8")
     assert any("unthemed" in str(call) for call in installer.log.call_args_list)
+
+
+@pytest.mark.unit
+def test_every_ui_launcher_lets_the_gui_open_native_dialogs(tmp_path):
+    """The generated launchers serve a browser on this machine, so the GUI may open the system's dialogs."""
+    from bfs2.ui.streamlit_app.native_dialog import NATIVE_DIALOGS_ENV
+
+    assert inst_mod._NATIVE_DIALOGS_ENV == NATIVE_DIALOGS_ENV
+    bfs_dir = tmp_path / "BFS"
+    _install_entrypoint(bfs_dir, "Lib")
+    (bfs_dir / ".venv" / "Scripts").mkdir(parents=True)
+    with patch.object(inst_mod, "IS_WINDOWS", True):
+        _installer()._create_windows_launchers(bfs_dir)
+    linux_dir = tmp_path / "linux" / "BFS"
+    _install_entrypoint(linux_dir, "lib", "python3.13")
+    with patch.object(inst_mod, "IS_WINDOWS", False):
+        _installer()._create_linux_launchers(linux_dir)
+
+    bat = (bfs_dir / "bfs2-ui.bat").read_text(encoding="utf-8").splitlines()
+    ps1 = (bfs_dir / "bfs2-ui.ps1").read_text(encoding="utf-8").splitlines()
+    sh = (linux_dir / "bfs2-ui.sh").read_text(encoding="utf-8").splitlines()
+    assert f'set "{NATIVE_DIALOGS_ENV}=1"' in bat
+    assert f'$env:{NATIVE_DIALOGS_ENV} = "1"' in ps1
+    assert f"export {NATIVE_DIALOGS_ENV}=1" in sh
+    # Set before Streamlit starts, which reads it in the server process.
+    for lines in (bat, ps1, sh):
+        flag = next(i for i, line in enumerate(lines) if NATIVE_DIALOGS_ENV in line)
+        run = next(i for i, line in enumerate(lines) if "streamlit run" in line)
+        assert flag < run

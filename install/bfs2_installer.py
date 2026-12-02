@@ -833,6 +833,11 @@ def _is_python_discovery_failure(output: str) -> bool:
 # bfs2/ui/static (Inter fonts); the TTL is still passed on the command line.
 _STREAMLIT_TTL_FLAG = "--server.disconnectedSessionTTL 86400"
 
+# Keep in step with bfs2/ui/streamlit_app/native_dialog.NATIVE_DIALOGS_ENV. The generated UI
+# launchers start the GUI for a browser on this machine, which lets it open the system's
+# folder/file dialogs (starting in the project's folders); other launches keep the uploaders.
+_NATIVE_DIALOGS_ENV = "BFS2_NATIVE_DIALOGS"
+
 
 def _packaged_streamlit_entrypoint(bfs_dir: Path) -> Path | None:
     """The installed ``bfs2/ui/streamlit_entrypoint.py`` in ``bfs_dir``'s venv, or None."""
@@ -3746,6 +3751,7 @@ class BFS2Installer:
         ui_bat = bfs_dir / "bfs2-ui.bat"
         ui_bat.write_text(
             "@echo off\n"
+            f'set "{_NATIVE_DIALOGS_ENV}=1"\n'
             f'cd /d "{bfs_dir}"\n'
             f'call "{bfs_dir}\\.venv\\Scripts\\activate.bat"\n'
             f'python -m streamlit run "{streamlit_launcher}" {_STREAMLIT_TTL_FLAG}\n',
@@ -3755,6 +3761,7 @@ class BFS2Installer:
         # PowerShell launcher for UI (more reliable)
         ui_ps1 = bfs_dir / "bfs2-ui.ps1"
         ui_ps1.write_text(
+            f'$env:{_NATIVE_DIALOGS_ENV} = "1"\n'
             f'Set-Location -LiteralPath "{bfs_dir}"\n'
             f'& "{bfs_dir}\\.venv\\Scripts\\Activate.ps1"\n'
             f'python -m streamlit run "{streamlit_launcher}" {_STREAMLIT_TTL_FLAG}\n',
@@ -3870,6 +3877,7 @@ class BFS2Installer:
         ui_sh = bfs_dir / "bfs2-ui.sh"
         ui_sh.write_text(
             "#!/bin/bash\n"
+            f"export {_NATIVE_DIALOGS_ENV}=1\n"
             f'cd "{bfs_dir}"\n'
             f'source "{bfs_dir}/.venv/bin/activate"\n'
             f'python -m streamlit run "{streamlit_launcher}" {_STREAMLIT_TTL_FLAG}\n',

@@ -358,8 +358,33 @@ def _terminate_tree(proc: subprocess.Popen[Any]) -> None:
             pass
 
 
+def _enable_native_dialogs(argv: list[str], env: dict[str, str] | os._Environ[str]) -> None:
+    """Let the GUI open the system's folder/file dialogs unless this is a headless launch.
+
+    A launch that is not headless serves a browser on this machine (the app window or a
+    tab); ``--server.headless`` is a remote or scripted launch. An explicit value wins.
+    """
+    from bfs2.ui.streamlit_app.native_dialog import NATIVE_DIALOGS_ENV
+
+    if not _headless_requested(argv):
+        env.setdefault(NATIVE_DIALOGS_ENV, "1")
+
+
+def _headless_requested(argv: list[str]) -> bool:
+    """True when ``argv`` turns ``--server.headless`` on (``--k v`` or ``--k=v``; bare means true)."""
+    headless = False
+    for i, arg in enumerate(argv):
+        if arg.startswith("--server.headless="):
+            headless = arg.split("=", 1)[1].strip().lower() in ("true", "1", "yes", "on")
+        elif arg == "--server.headless":
+            value = argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else "true"
+            headless = value.strip().lower() in ("true", "1", "yes", "on")
+    return headless
+
+
 def main() -> None:
     """Run the packaged Streamlit app and tear down the tree when we exit."""
+    _enable_native_dialogs(sys.argv[1:], os.environ)
     extra, url = _app_window_plan(sys.argv[1:])
     proc = _spawn_in_new_group(_build_command(extra))
     if url is not None:
