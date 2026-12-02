@@ -2597,9 +2597,8 @@ def _ooc_config(
 ) -> ooc.Config:
     """The out-of-core run's settings, from the values run_segmentation has parsed."""
     # fragment merge / hot-speck rejection only act when their own parameters are on (apply_fragment_merge)
-    merge_active = bool(merge_fragments) and bool(
-        get_param(params, "seg_merge_fragments", False) or get_param(params, "seg_reject_hot_specks", False)
-    )
+    merge_active = bool(merge_fragments) and bool(get_param(params, "seg_merge_fragments", False))
+    reject_hot_specks = bool(merge_fragments) and bool(get_param(params, "seg_reject_hot_specks", False))
     # run_segmentation's two-GPU split builds the cell composite before the nuclei eval normalises the nuclei input
     split = (
         compartment_split_allowed(params)
@@ -2625,6 +2624,7 @@ def _ooc_config(
         nuclei=nuclei if run_nuclei else None,
         cell=cell,
         merge_fragments=merge_active,
+        reject_hot_specks=reject_hot_specks,
         roi_source=params.get("seg_roi_source", "channel"),
         roi_source_channel_index=roi_channel,
         roi_viz_every_n=roi_viz_every_n,
@@ -2742,6 +2742,7 @@ def _run_segmentation_ooc(
             roi_volume_for=roi_volume_for,
             prefer_dir=prefer,
             timer=lambda stage, **kw: performance_timer(stage, **tags, **kw),
+            merge_nuclei=(lambda m: apply_fragment_merge(m, params, "nuclei")) if config.merge_fragments else None,
         )
     roi = tuple(info["roi"]) if info.get("roi") is not None else None
     for role, masks, source in (

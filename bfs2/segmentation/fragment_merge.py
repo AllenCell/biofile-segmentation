@@ -14,8 +14,18 @@ channel is available to drive harmonization:
    shape (sphericity) gate: a merge is accepted only when the combined
    shape is more spherical than the worst input piece.
 
-All voxel-touching operations are single-pass and vectorized: per-label
-volume and surface area, pairwise face counts and a final LUT remap.
+Voxels are read only to measure per-label statistics -- volume, exposed faces,
+the faces each touching pair shares, and the bounding box -- one z-slab at a
+time, with one halo plane carrying the faces between slabs. Every one of them
+is an exact integer sum, minimum or maximum over voxels, so the slabs add up to
+the whole-volume values bit for bit. The rules, the post-merge volume filter and
+any further rounds then work on those statistics alone: a merge only relabels
+voxels, so every statistic of the merged mask is a sum, minimum or maximum over
+its members (a merged surface loses the faces its members shared). The result is
+one label LUT, applied in a second slab pass. GPU and host memory are bounded by
+the slab, not the volume: the whole-volume version raised GPU use by 7-8 GB on a
+702x970x1014 lattice frame and could not run out of core at all.
+
 Runs on GPU via CuPy when available, falls back to NumPy on CPU.
 """
 
@@ -23,6 +33,8 @@ from __future__ import annotations
 
 import logging
 import math
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,15 +42,26 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+_INT64_MAX = np.iinfo(np.int64).max
 
-SHIFTS: tuple[tuple[int, int, int], ...] = (
-    (1, 0, 0),
-    (-1, 0, 0),
-    (0, 1, 0),
-    (0, -1, 0),
-    (0, 0, 1),
-    (0, 0, -1),
-)
+#: Bytes per voxel of a statistics slab beyond twice the mask's itemsize (the slab and one comparison
+#: temporary): a bool face mask, NumPy's intp copy inside bincount, and the boundary voxels' int64
+#: coordinates and pair keys (a few % of the voxels on real masks).
+STATS_BYTES_PER_VOXEL = 12
+#: ... of a relabel slab beyond twice the itemsize (the slab and its relabelled copy): NumPy's intp copy
+#: of the indices.
+RELABEL_BYTES_PER_VOXEL = 8
+#: Host bytes per voxel of a GPU slab, in units of the itemsize: the slab read (a copy for a memory map or
+#: an out-of-core volume), its download, and an out-of-core volume's upsampling.
+GPU_HOST_ITEMS_PER_VOXEL = 4
+#: Fraction of free device memory (plus the CuPy pool's cached blocks) an automatic GPU budget takes.
+GPU_HEADROOM = 0.5
+#: Fraction of available host RAM an automatic host budget takes.
+HOST_HEADROOM = 0.25
+#: Ceiling on an automatic budget. Larger slabs buy nothing: the GPU pass is saturated well below it.
+AUTO_BUDGET_CAP = 1 << 30
+#: Pair rows held before the per-slab lists are summed into one.
+_PAIR_CONSOLIDATE = 1 << 22
 
 
 @dataclass
@@ -75,8 +98,69 @@ class MergeAudit:
         }
 
 
+@dataclass(frozen=True)
+class _Rules:
+    """merge_oversegmented_nuclei's thresholds (see its docstring)."""
+
+    relative_volume_pct: float
+    absorb_union_median_factor: float
+    contact_fraction_min: float
+    sphericity_min: float
+    sphericity_gain_min: float
+    cross_contact_min: float
+    cross_contact_psi_max: float
+    cross_contact_psi_drop_max: float
+    cross_contact_vol_max_pct: float
+    union_volume_max: int
+    union_contact_fraction_min: float
+    min_volume_abs: int
+    min_volume_rel: float
+    audit_misses: bool
+
+
+@dataclass
+class _LabelStats:
+    """Per-label statistics of a mask, indexed by label id (size = max label + 1; [0] is background).
+
+    ``surface`` counts voxel faces whose neighbour holds a different value, the volume edge included;
+    ``bbox_lo`` / ``bbox_hi`` are ``find_objects``' slice starts and stops per axis (z, y, x), meaningful
+    where ``volume > 0``; the pairs are every two touching labels ``a < b`` with their shared face count,
+    sorted by ``(a, b)``.
+    """
+
+    volume: np.ndarray
+    surface: np.ndarray
+    bbox_lo: np.ndarray
+    bbox_hi: np.ndarray
+    pair_a: np.ndarray
+    pair_b: np.ndarray
+    pair_n: np.ndarray
+
+
+@dataclass
+class _SlabPlan:
+    """How a pass streamed the volume (logged, and read by tests)."""
+
+    planes: int
+    slabs: int = 0
+    halvings: int = 0
+    device: str = "CPU"
+    cpu_fallback: bool = False
+    gpu_pool_peak: int = 0
+
+    def describe(self) -> str:
+        text = f"{self.slabs} slabs of <= {self.planes} planes on {self.device}"
+        if self.halvings:
+            text += f", {self.halvings} OOM halvings"
+        if self.cpu_fallback:
+            text += ", NumPy after a one-plane OOM"
+        if self.gpu_pool_peak:
+            text += f", pool peak {self.gpu_pool_peak / 2**30:.2f} GiB"
+        return text
+
+
 def merge_oversegmented_nuclei(
-    masks: np.ndarray,
+    masks: Any,
     *,
     relative_volume_pct: float = 0.30,
     absorb_union_median_factor: float = 2.0,
@@ -94,15 +178,19 @@ def merge_oversegmented_nuclei(
     audit_misses: bool = False,
     use_gpu: bool = True,
     max_rounds: int = 1,
-) -> tuple[np.ndarray, MergeAudit]:
+    gpu_budget_bytes: int | None = None,
+    host_budget_bytes: int | None = None,
+) -> tuple[Any, MergeAudit]:
     """
     Merge over-segmented 3D nucleus fragments back into their parent labels.
 
     Parameters
     ----------
-    masks : np.ndarray
+    masks : np.ndarray or OocMasks
         3D integer label mask (Z, Y, X). Background is 0. Dense or sparse
-        label IDs are both supported.
+        label IDs are both supported. An in-memory array, a memory map, or an
+        out-of-core volume (``bfs2.segmentation.ooc.OocMasks``); it is read one
+        z-slab at a time and never modified.
     relative_volume_pct : float
         Rule A threshold. A label with volume < this fraction of the median
     absorb_union_median_factor : float
@@ -223,58 +311,41 @@ def merge_oversegmented_nuclei(
         effect on merging behaviour; affects only the audit listing.
     use_gpu : bool
         Use CuPy when available. Falls back to NumPy if CuPy import fails.
+    gpu_budget_bytes, host_budget_bytes : int, optional
+        Device and host memory a slab may use. ``None`` sizes them from what is
+        free (``GPU_HEADROOM`` of free VRAM plus the CuPy pool's cached blocks,
+        ``HOST_HEADROOM`` of available RAM, each capped at ``AUTO_BUDGET_CAP``).
+        A slab that runs the device out of memory is retried at half the planes,
+        and at one plane the rest runs on NumPy. The result does not depend on
+        the slab size.
 
     Returns
     -------
-    merged : np.ndarray
+    merged : np.ndarray or OocMasks
         Mask with the same shape and dtype as the input, with fragments
-        relabeled to their parent. Label IDs are NOT compacted; gaps from
+        relabeled to their parent (the input itself when nothing changed; for
+        an out-of-core input, the same volume under a new label map). Label IDs are NOT compacted; gaps from
         merged-away labels remain (call `ensure_unique_labels` separately
         if dense IDs are required).
     audit : MergeAudit
         Per-merge audit rows and counts.
     """
-    if masks is not None and masks.size and masks.ndim == 3 and max_rounds > 1:
-        kwargs: dict[str, Any] = {
-            "relative_volume_pct": relative_volume_pct,
-            "absorb_union_median_factor": absorb_union_median_factor,
-            "contact_fraction_min": contact_fraction_min,
-            "sphericity_min": sphericity_min,
-            "sphericity_gain_min": sphericity_gain_min,
-            "cross_contact_min": cross_contact_min,
-            "cross_contact_psi_max": cross_contact_psi_max,
-            "cross_contact_psi_drop_max": cross_contact_psi_drop_max,
-            "cross_contact_vol_max_pct": cross_contact_vol_max_pct,
-            "union_volume_max": union_volume_max,
-            "union_contact_fraction_min": union_contact_fraction_min,
-            "min_volume_abs": min_volume_abs,
-            "min_volume_rel": min_volume_rel,
-            "audit_misses": audit_misses,
-            "use_gpu": use_gpu,
-            "max_rounds": 1,
-        }
-        current = masks
-        total = MergeAudit()
-        for round_index in range(max_rounds):
-            current, audit = merge_oversegmented_nuclei(current, **kwargs)
-            info = audit.as_dict()
-            total.rule_a_merges += info["rule_a_merges"]
-            total.rule_b_merges += info["rule_b_merges"]
-            total.rule_c_merges += info["rule_c_merges"]
-            total.rule_d_merges += info["rule_d_merges"]
-            total.rule_e_merges += info["rule_e_merges"]
-            total.rule_a_blocked_by_ceiling += info.get("rule_a_blocked_by_ceiling", 0)
-            total.bridges_blocked += info.get("bridges_blocked", 0)
-            total.labels_filtered += info["labels_filtered"]
-            total.pairs.extend(info["pairs"])
-            if round_index == 0:
-                total.labels_in = info["labels_in"]
-                total.median_volume = info["median_volume"]
-            total.labels_out = info["labels_out"]
-            if info["labels_out"] == info["labels_in"]:
-                break  # fixed point reached
-        return current, total
-
+    rules = _Rules(
+        relative_volume_pct=relative_volume_pct,
+        absorb_union_median_factor=absorb_union_median_factor,
+        contact_fraction_min=contact_fraction_min,
+        sphericity_min=sphericity_min,
+        sphericity_gain_min=sphericity_gain_min,
+        cross_contact_min=cross_contact_min,
+        cross_contact_psi_max=cross_contact_psi_max,
+        cross_contact_psi_drop_max=cross_contact_psi_drop_max,
+        cross_contact_vol_max_pct=cross_contact_vol_max_pct,
+        union_volume_max=union_volume_max,
+        union_contact_fraction_min=union_contact_fraction_min,
+        min_volume_abs=min_volume_abs,
+        min_volume_rel=min_volume_rel,
+        audit_misses=audit_misses,
+    )
     if masks is None:
         # Honour the declared return type rather than propagating None to callers.
         return np.zeros((0, 0, 0), dtype=np.uint16), MergeAudit()
@@ -283,41 +354,84 @@ def merge_oversegmented_nuclei(
     if masks.ndim != 3:
         raise ValueError(f"merge_oversegmented_nuclei expects a 3D mask, got ndim={masks.ndim}")
 
-    def _finalize(out_masks: np.ndarray, out_audit: MergeAudit) -> tuple[np.ndarray, MergeAudit]:
-        # Apply the post-merge volume filter (if requested) and tally
-        # ``labels_out``. Centralised here so every return path applies
-        # the same finalisation regardless of which early-out branch
-        # short-circuited the merge logic above.
-        if min_volume_abs > 0 or min_volume_rel > 0:
-            out_masks, filtered_rows = _apply_post_merge_volume_filter(
-                np.asarray(out_masks),
-                min_volume_abs=min_volume_abs,
-                min_volume_rel=min_volume_rel,
-                use_gpu=use_gpu,
-            )
-            out_audit.labels_filtered = len(filtered_rows)
-            out_audit.pairs.extend(filtered_rows)
-        out_audit.labels_out = _count_labels(out_masks, use_gpu)
-        return out_masks, out_audit
+    t0 = time.perf_counter()
+    stats, stats_plan = _measure(masks, use_gpu, gpu_budget_bytes, host_budget_bytes)
+    t_stats = time.perf_counter() - t0
+    labels = np.flatnonzero(stats.volume)
+    labels = labels[labels > 0]
+    lut = np.arange(stats.volume.size, dtype=np.int64)
 
-    xp, on_gpu = _resolve_backend(use_gpu)
-    masks_xp = xp.asarray(masks)
-    max_label = int(masks_xp.max())
+    if max_rounds > 1:
+        # Each round sees the previous round's output, exactly as re-running the merge on it would.
+        current = stats
+        audit = MergeAudit()
+        for round_index in range(max_rounds):
+            round_lut, round_audit, current = _merge_round(current, rules)
+            _compose(lut, round_lut)
+            info = round_audit.as_dict()
+            audit.rule_a_merges += info["rule_a_merges"]
+            audit.rule_b_merges += info["rule_b_merges"]
+            audit.rule_c_merges += info["rule_c_merges"]
+            audit.rule_d_merges += info["rule_d_merges"]
+            audit.rule_e_merges += info["rule_e_merges"]
+            audit.rule_a_blocked_by_ceiling += info.get("rule_a_blocked_by_ceiling", 0)
+            audit.bridges_blocked += info.get("bridges_blocked", 0)
+            audit.labels_filtered += info["labels_filtered"]
+            audit.pairs.extend(info["pairs"])
+            if round_index == 0:
+                audit.labels_in = info["labels_in"]
+                audit.median_volume = info["median_volume"]
+            audit.labels_out = info["labels_out"]
+            if info["labels_out"] == info["labels_in"]:
+                break  # fixed point reached
+    else:
+        round_lut, audit, _ = _merge_round(stats, rules)
+        _compose(lut, round_lut)
+
+    out = masks
+    write_plan = None
+    t1 = time.perf_counter()
+    if bool((lut[labels] != labels).any()):
+        table = lut.astype(masks.dtype)  # every value is an existing label id, so the mask dtype holds it
+        if isinstance(masks, np.ndarray):
+            out, write_plan = _relabel(masks, table, use_gpu, gpu_budget_bytes, host_budget_bytes)
+        else:  # out of core (OocMasks): the merge becomes its label map, no voxel is rewritten
+            out = masks.relabeled(table)
+    t_write = time.perf_counter() - t1
+    logger.info(
+        f"fragment merge {tuple(masks.shape)} {np.dtype(masks.dtype)}: {audit.labels_in} -> {audit.labels_out} labels; "
+        f"statistics {stats_plan.describe()} [{t_stats:.2f}s]; "
+        + (
+            f"relabel {write_plan.describe()} [{t_write:.2f}s]"
+            if write_plan is not None
+            else ("relabel as a label map" if out is not masks else "nothing to relabel")
+        )
+    )
+    return out, audit
+
+
+def _merge_round(stats: _LabelStats, rules: _Rules) -> tuple[np.ndarray, MergeAudit, _LabelStats]:
+    """One pass of the rules over ``stats``: ``(lut, audit, statistics of the result)``.
+
+    ``lut`` (int64, one entry per label id) sends every label to its merged id, or 0 when the post-merge
+    volume filter removed it.
+    """
+    volume_host = stats.volume
+    max_label = volume_host.size - 1
     if max_label == 0:
-        return _finalize(masks, MergeAudit())
+        return _finish_round(stats, None, MergeAudit(), rules)
 
-    volume = xp.bincount(masks_xp.ravel().astype(xp.int64), minlength=max_label + 1)
-    foreground_volume = volume[1:]
+    foreground_volume = volume_host[1:]
     nz = foreground_volume[foreground_volume > 0]
     if nz.size == 0:
-        return _finalize(masks, MergeAudit())
-    median_volume = float(_to_host(xp.median(nz)))
+        return _finish_round(stats, None, MergeAudit(), rules)
+    median_volume = float(np.median(nz))
 
-    surface, pair_counts = _surface_and_pair_counts(masks_xp, max_label, xp)
-
-    surface_host = _to_host(surface)
-    volume_host = _to_host(volume)
+    surface_host = stats.surface
     sphericity_host = _sphericity(volume_host, surface_host)
+    pair_counts: dict[tuple[int, int], int] = {
+        (a, b): n for a, b, n in zip(stats.pair_a.tolist(), stats.pair_b.tolist(), stats.pair_n.tolist(), strict=True)
+    }
 
     label_ids = np.flatnonzero(volume_host > 0)
     label_ids = label_ids[label_ids > 0]
@@ -325,15 +439,21 @@ def merge_oversegmented_nuclei(
         labels_in=int(label_ids.size),
         median_volume=median_volume,
     )
-    if pair_counts is None or len(pair_counts) == 0 or label_ids.size < 2:
-        return _finalize(masks, audit)
+    if len(pair_counts) == 0 or label_ids.size < 2:
+        return _finish_round(stats, None, audit, rules)
 
-    # Per-label bbox is needed for Rule C's cross-section test. Computed
-    # once on the host array; scipy.ndimage.find_objects is O(V) and
-    # returns one slice-tuple per label index.
-    from scipy.ndimage import find_objects
-
-    bboxes = find_objects(_to_host(masks_xp))
+    relative_volume_pct = rules.relative_volume_pct
+    absorb_union_median_factor = rules.absorb_union_median_factor
+    contact_fraction_min = rules.contact_fraction_min
+    sphericity_min = rules.sphericity_min
+    sphericity_gain_min = rules.sphericity_gain_min
+    cross_contact_min = rules.cross_contact_min
+    cross_contact_psi_max = rules.cross_contact_psi_max
+    cross_contact_psi_drop_max = rules.cross_contact_psi_drop_max
+    cross_contact_vol_max_pct = rules.cross_contact_vol_max_pct
+    union_volume_max = rules.union_volume_max
+    union_contact_fraction_min = rules.union_contact_fraction_min
+    audit_misses = rules.audit_misses
 
     parent: dict[int, int] = {int(lid): int(lid) for lid in label_ids}
     fragment_threshold = relative_volume_pct * median_volume
@@ -447,7 +567,7 @@ def merge_oversegmented_nuclei(
         rule_c_missed = False
         cross_contact = 0.0
         if not rule_b_fired:
-            cross_section_a, cross_section_b = _pair_cross_sections(bboxes, int(a), int(b))
+            cross_section_a, cross_section_b = _pair_cross_sections(stats.bbox_lo, stats.bbox_hi, int(a), int(b))
             if cross_section_a > 0 and cross_section_b > 0:
                 cross_contact = shared / min(cross_section_a, cross_section_b)
                 looks_like_fragment = min(psi_a, psi_b) < cross_contact_psi_max
@@ -602,119 +722,86 @@ def merge_oversegmented_nuclei(
                 union(members[0], other)
             audit.rule_e_merges += len(members) - 1
 
-    lut_host = np.arange(max_label + 1, dtype=masks.dtype)
+    lut = np.arange(max_label + 1, dtype=np.int64)
     changed = False
     for lid in label_ids:
         root = find(int(lid))
         if root != lid:
-            lut_host[lid] = root
+            lut[lid] = root
             changed = True
 
-    if not changed:
-        return _finalize(masks, audit)
-
-    lut_xp = xp.asarray(lut_host)
-    merged_xp = lut_xp[masks_xp]
-    merged = _to_host(merged_xp)
-
-    if on_gpu:
-        _free_gpu_pool()
-
-    return _finalize(merged, audit)
+    return _finish_round(stats, lut if changed else None, audit, rules)
 
 
-def _touching_labels(masks: Any, candidates: Any, xp: Any = np) -> set[int]:
-    """The ``candidates`` that share a voxel face with a different non-zero label.
-
-    Only the candidates' own voxels and their six face-neighbours are read. The
-    previous version compared every voxel with its neighbour along all three axes
-    on the CPU and ran ``np.unique`` over the result: 7.8 s of a 16 s merge on one
-    702x970x1014 lattice frame, to classify the few small labels the volume filter
-    actually asks about.
-    """
-    candidates = _to_host(candidates).astype(np.int64, copy=False)
-    if candidates.size == 0:
-        return set()
-    m = xp.asarray(masks)
-    is_candidate = xp.zeros(int(m.max()) + 1, dtype=bool)
-    is_candidate[xp.asarray(candidates[candidates <= int(m.max())])] = True
-    coords = xp.nonzero(xp.take(is_candidate, m))
-    own = m[coords]
-    touching = xp.zeros(own.shape, dtype=bool)
-    for axis in range(m.ndim):
-        for step in (-1, 1):
-            shifted = coords[axis] + step
-            inside = (shifted >= 0) & (shifted < m.shape[axis])
-            neighbour_coords = list(coords)
-            neighbour_coords[axis] = xp.clip(shifted, 0, m.shape[axis] - 1)
-            neighbour = m[tuple(neighbour_coords)]
-            touching |= inside & (neighbour != 0) & (neighbour != own)
-    return {int(x) for x in _to_host(xp.unique(own[touching]))}
+def _finish_round(
+    stats: _LabelStats, merge_lut: np.ndarray | None, audit: MergeAudit, rules: _Rules
+) -> tuple[np.ndarray, MergeAudit, _LabelStats]:
+    """Apply the post-merge volume filter (if requested) and tally ``labels_out``, on every return path."""
+    merged = stats if merge_lut is None else _relabel_stats(stats, merge_lut)
+    lut = np.arange(stats.volume.size, dtype=np.int64) if merge_lut is None else merge_lut
+    if rules.min_volume_abs > 0 or rules.min_volume_rel > 0:
+        removed, filtered_rows = _post_merge_volume_filter(
+            merged, min_volume_abs=rules.min_volume_abs, min_volume_rel=rules.min_volume_rel
+        )
+        audit.labels_filtered = len(filtered_rows)
+        audit.pairs.extend(filtered_rows)
+        if removed.size:
+            drop = np.arange(merged.volume.size, dtype=np.int64)
+            drop[removed] = 0
+            merged = _relabel_stats(merged, drop)
+            _compose(lut, drop)
+    audit.labels_out = int(np.count_nonzero(merged.volume[1:]))
+    return lut, audit, merged
 
 
-def _count_labels(masks: np.ndarray, use_gpu: bool) -> int:
-    """Number of distinct non-zero labels, via a bincount on the chosen backend."""
-    xp, _ = _resolve_backend(use_gpu)
-    counts = xp.bincount(xp.asarray(masks).ravel().astype(xp.int64))
-    return int(_to_host((counts[1:] > 0).sum()))
-
-
-def _apply_post_merge_volume_filter(
-    masks: np.ndarray,
-    *,
-    min_volume_abs: int,
-    min_volume_rel: float,
-    protect_touching: bool = True,
-    use_gpu: bool = False,
+def _post_merge_volume_filter(
+    stats: _LabelStats, *, min_volume_abs: int, min_volume_rel: float
 ) -> tuple[np.ndarray, list[dict[str, Any]]]:
-    """Zero out labels whose post-merge volume falls below either threshold.
+    """The labels whose post-merge volume falls below either threshold, and their audit rows.
 
     Median is computed over post-merge nonzero label volumes (so reunited
     fragments contribute their merged size, not their original pre-merge
     pieces). Removal semantics is OR: a label is removed if either the
-    absolute or the relative threshold rejects it. Returns the filtered
-    mask plus one ``rule="filtered"`` audit row per removed label so the
-    CSV writer can surface which labels were dropped and at what volume.
+    absolute or the relative threshold rejects it. Returns one
+    ``rule="filtered"`` audit row per removed label so the CSV writer can
+    surface which labels were dropped and at what volume.
 
-    ``protect_touching`` spares a sub-threshold label that still ATTACHES to
-    another label. The floor exists to delete free-floating debris and beads; a
-    small label fused to a nucleus is a piece of that nucleus, and deleting it
-    removes real nuclear volume. Measured on a lattice H2B series, mitotic nuclei
-    shattered into 3-4 pieces were reassembled by the merge rules but then lost
-    20-42% of their volume here, because the pieces the rules could not merge were
-    below the floor and deleted -- a 318 um3 nucleus was recorded as 183 um3,
-    which misclassifies it and invents a volume loss at division.
-
-    ``use_gpu`` runs the voxel counting, the touching test and the relabel on CuPy;
-    the result is identical to the NumPy path.
+    A sub-threshold label that still ATTACHES to another label is spared. The
+    floor exists to delete free-floating debris and beads; a small label fused
+    to a nucleus is a piece of that nucleus, and deleting it removes real
+    nuclear volume. Measured on a lattice H2B series, mitotic nuclei shattered
+    into 3-4 pieces were reassembled by the merge rules but then lost 20-42% of
+    their volume here, because the pieces the rules could not merge were below
+    the floor and deleted -- a 318 um3 nucleus was recorded as 183 um3, which
+    misclassifies it and invents a volume loss at division. "Attached" is read
+    from the pair statistics: a label shares a face with another label exactly
+    when it appears in a pair.
     """
-    xp, _ = _resolve_backend(use_gpu)
-    masks_xp = xp.asarray(masks)
-    bincount = _to_host(xp.bincount(masks_xp.ravel().astype(xp.int64)))
+    bincount = stats.volume
+    empty = np.zeros(0, dtype=np.int64)
     if bincount.size <= 1:
-        return masks, []
+        return empty, []
     fg_volumes = bincount[1:]
     nonzero = fg_volumes[fg_volumes > 0]
     if nonzero.size == 0:
-        return masks, []
+        return empty, []
     median_vol = float(np.median(nonzero))
 
     abs_threshold = float(min_volume_abs) if min_volume_abs > 0 else 0.0
     rel_threshold = min_volume_rel * median_vol if min_volume_rel > 0 else 0.0
     threshold = max(abs_threshold, rel_threshold)
     if threshold <= 0:
-        return masks, []
+        return empty, []
 
     label_ids_to_remove = np.flatnonzero((bincount > 0) & (bincount < threshold))
     label_ids_to_remove = label_ids_to_remove[label_ids_to_remove > 0]
-    if protect_touching and label_ids_to_remove.size:
-        attached = _touching_labels(masks_xp, label_ids_to_remove, xp)
-        if attached:
-            label_ids_to_remove = np.array(
-                [lbl for lbl in label_ids_to_remove if int(lbl) not in attached], dtype=label_ids_to_remove.dtype
-            )
+    if label_ids_to_remove.size:
+        attached = np.zeros(bincount.size, dtype=bool)
+        attached[stats.pair_a] = True
+        attached[stats.pair_b] = True
+        label_ids_to_remove = label_ids_to_remove[~attached[label_ids_to_remove]]
     if label_ids_to_remove.size == 0:
-        return masks, []
+        return empty, []
 
     filtered_rows: list[dict[str, Any]] = [
         {
@@ -733,10 +820,400 @@ def _apply_post_merge_volume_filter(
         }
         for label_id in label_ids_to_remove.tolist()
     ]
+    return label_ids_to_remove, filtered_rows
 
-    lut = np.arange(bincount.size, dtype=masks.dtype)
-    lut[label_ids_to_remove] = 0
-    return _to_host(xp.take(xp.asarray(lut), masks_xp)), filtered_rows
+
+def _compose(lut: np.ndarray, round_lut: np.ndarray) -> None:
+    """``lut`` followed by ``round_lut``, in place. A round only renames ids that are present, all of which
+    are below ``round_lut.size``; anything else (an id absent from the mask) keeps its value."""
+    inside = lut < round_lut.size
+    lut[inside] = round_lut[lut[inside]]
+
+
+def _relabel_stats(stats: _LabelStats, lut: np.ndarray) -> _LabelStats:
+    """The statistics of ``lut[mask]``, from those of ``mask`` (``lut[0] == 0``; 0 removes a label).
+
+    Exact, because relabelling moves no voxel: a merged label's volume and box are its members' sum and
+    union; its exposed faces are its members' less the faces they shared (counted once from each side);
+    two merged labels share every face any of their members shared. A label sent to 0 joins the background
+    (the volume filter only removes labels that touch no other label, so no pair is lost with it).
+    """
+    ids = np.flatnonzero(stats.volume)
+    ids = ids[ids > 0]
+    new = lut[ids]
+    n = int(new.max()) + 1 if new.size else 1
+    volume = np.zeros(n, dtype=np.int64)
+    np.add.at(volume, new, stats.volume[ids])
+    volume[0] += stats.volume[0]
+    surface = np.zeros(n, dtype=np.int64)
+    np.add.at(surface, new, stats.surface[ids])
+    bbox_lo = np.full((n, 3), _INT64_MAX, dtype=np.int64)
+    np.minimum.at(bbox_lo, new, stats.bbox_lo[ids])
+    bbox_hi = np.zeros((n, 3), dtype=np.int64)
+    np.maximum.at(bbox_hi, new, stats.bbox_hi[ids])
+    a = lut[stats.pair_a]
+    b = lut[stats.pair_b]
+    internal = a == b
+    np.subtract.at(surface, a[internal], 2 * stats.pair_n[internal])
+    surface[0] = 0
+    keep = ~internal & (a > 0) & (b > 0)
+    pair_a, pair_b, pair_n = _sum_pairs(np.minimum(a[keep], b[keep]), np.maximum(a[keep], b[keep]), stats.pair_n[keep])
+    return _LabelStats(volume, surface, bbox_lo, bbox_hi, pair_a, pair_b, pair_n)
+
+
+def _sum_pairs(a: np.ndarray, b: np.ndarray, n: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Rows ``(a, b, n)`` with equal ``(a, b)`` summed, sorted by ``(a, b)``."""
+    if a.size == 0:
+        empty = np.zeros(0, dtype=np.int64)
+        return empty, empty.copy(), empty.copy()
+    order = np.lexsort((b, a))
+    a, b, n = a[order], b[order], n[order]
+    first = np.ones(a.size, dtype=bool)
+    first[1:] = (a[1:] != a[:-1]) | (b[1:] != b[:-1])
+    starts = np.flatnonzero(first)
+    return a[starts], b[starts], np.add.reduceat(n, starts)
+
+
+# --------------------------------------------------------------------------------------------------
+# Streaming the voxels
+# --------------------------------------------------------------------------------------------------
+
+
+def _read(masks: Any, z0: int, z1: int) -> np.ndarray:
+    """Planes ``z0..z1-1`` of an in-memory array, a memory map or an out-of-core volume (``OocMasks.slab``)."""
+    if isinstance(masks, np.ndarray):
+        return masks[z0:z1]
+    return masks.slab(z0, z1)
+
+
+def _as_index(xp: Any, values: Any) -> Any:
+    """``values`` as bincount / scatter indices: unchanged unless uint64, which NumPy will not cast to intp."""
+    return values.astype(xp.int64) if values.dtype == np.uint64 else values
+
+
+def _add_exposed(exposed: list[Any], values: Any) -> None:
+    """One exposed face for every non-zero entry of ``values``."""
+    values = values[values > 0]
+    if values.size:
+        exposed.append(values)
+
+
+def _add_faces(xp: Any, exposed: list[Any], keys: list[Any], a: Any, b: Any, stride: int) -> None:
+    """Faces between voxels ``a`` and ``b`` (equal-length label arrays that differ elementwise)."""
+    _add_exposed(exposed, a)
+    _add_exposed(exposed, b)
+    both = (a > 0) & (b > 0)
+    if bool(both.any()):
+        a = a[both].astype(xp.int64)
+        b = b[both].astype(xp.int64)
+        keys.append(xp.minimum(a, b) * stride + xp.maximum(a, b))
+
+
+def _scatter(xp: Any, op: str, target: Any, index: Any, values: Any) -> None:
+    if xp is np:
+        (np.minimum if op == "min" else np.maximum).at(target, index, values)
+    else:  # pragma: no cover - CuPy only
+        import cupyx
+
+        (cupyx.scatter_min if op == "min" else cupyx.scatter_max)(target, index, values)
+
+
+@dataclass
+class _SlabStats:
+    volume: np.ndarray
+    surface: np.ndarray
+    lo: np.ndarray
+    hi: np.ndarray
+    pair_a: np.ndarray
+    pair_b: np.ndarray
+    pair_n: np.ndarray
+
+
+def _slab_stats(xp: Any, block: Any, halo: int, z0: int, first: bool, last: bool) -> _SlabStats:
+    """Statistics of the planes ``block[halo:]`` (global z ``z0`` on), on the backend ``xp``.
+
+    ``block[0]`` is the previous slab's last plane when ``halo`` is 1: the faces between it and this slab's
+    first plane belong to this slab, both sides counted here. ``first`` / ``last``: the slab holds the volume's
+    first / last plane, whose outer faces are exposed. Returns host arrays; ``hi`` holds the last coordinate
+    (not the stop), -1 where a label is absent, ``lo`` int64 max.
+    """
+    own = block[halo:]
+    _, _, X = own.shape
+    own_max = int(own.max())
+    stride = max(own_max, int(block[0].max()) if halo else 0) + 1
+    volume = xp.bincount(_as_index(xp, own.reshape(-1)), minlength=own_max + 1)
+    exposed: list[Any] = []
+    keys: list[Any] = []
+
+    if block.shape[0] > 1:  # z faces
+        ne = block[1:] != block[:-1]
+        _add_faces(xp, exposed, keys, block[:-1][ne], block[1:][ne], stride)
+        del ne
+    ne = own[:, 1:] != own[:, :-1]  # y faces
+    _add_faces(xp, exposed, keys, own[:, :-1][ne], own[:, 1:][ne], stride)
+    del ne
+    zq, yq, xq = xp.nonzero(own[:, :, 1:] != own[:, :, :-1])  # x faces, kept as coordinates for the boxes
+    left = own[zq, yq, xq]
+    right = own[zq, yq, xq + 1]
+    _add_faces(xp, exposed, keys, left, right, stride)
+
+    # The volume's outer faces (both sides of a one-voxel axis count, as two faces).
+    for plane in (own[:, 0, :], own[:, -1, :], own[:, :, 0], own[:, :, -1]):
+        _add_exposed(exposed, plane.reshape(-1))
+    if first:
+        _add_exposed(exposed, own[0].reshape(-1))
+    if last:
+        _add_exposed(exposed, own[-1].reshape(-1))
+    if exposed:
+        surface = xp.bincount(_as_index(xp, xp.concatenate(exposed)), minlength=stride)
+    else:
+        surface = xp.zeros(stride, dtype=xp.int64)
+    del exposed
+
+    # Bounding boxes from the x runs: every row a label occupies holds one of its run starts, the leftmost
+    # voxel is a start and the rightmost an end, so starts give z, y and x minima, starts z and y maxima, and
+    # ends the x maximum.
+    starts = right > 0
+    ends = left > 0
+    cz, cy = xp.nonzero(own[:, :, 0])
+    ez, ey = xp.nonzero(own[:, :, X - 1])
+    s_label = xp.concatenate([right[starts], own[cz, cy, 0]]).astype(xp.int64)
+    s_z = xp.concatenate([zq[starts], cz]) + z0
+    s_y = xp.concatenate([yq[starts], cy])
+    s_x = xp.concatenate([xq[starts] + 1, xp.zeros(cz.size, dtype=xp.int64)])
+    e_label = xp.concatenate([left[ends], own[ez, ey, X - 1]]).astype(xp.int64)
+    e_x = xp.concatenate([xq[ends], xp.full(ez.size, X - 1, dtype=xp.int64)])
+    del zq, yq, xq, left, right, starts, ends
+    lo = [xp.full(own_max + 1, _INT64_MAX, dtype=xp.int64) for _ in range(3)]
+    hi = [xp.full(own_max + 1, -1, dtype=xp.int64) for _ in range(3)]
+    for axis, coord in enumerate((s_z, s_y, s_x)):
+        _scatter(xp, "min", lo[axis], s_label, coord)
+    _scatter(xp, "max", hi[0], s_label, s_z)
+    _scatter(xp, "max", hi[1], s_label, s_y)
+    _scatter(xp, "max", hi[2], e_label, e_x)
+
+    pair_a = pair_b = pair_n = np.zeros(0, dtype=np.int64)
+    if keys:
+        unique, counts = xp.unique(xp.concatenate(keys), return_counts=True)
+        unique = _to_host(unique).astype(np.int64, copy=False)
+        pair_a, pair_b = unique // stride, unique % stride
+        pair_n = _to_host(counts).astype(np.int64, copy=False)
+    return _SlabStats(
+        volume=_to_host(volume).astype(np.int64, copy=False),
+        surface=_to_host(surface),
+        lo=np.stack([_to_host(v) for v in lo], axis=1),
+        hi=np.stack([_to_host(v) for v in hi], axis=1),
+        pair_a=pair_a,
+        pair_b=pair_b,
+        pair_n=pair_n,
+    )
+
+
+class _Accumulator:
+    """Whole-volume statistics summed slab by slab (sized to the largest label seen so far)."""
+
+    def __init__(self) -> None:
+        self.volume = np.zeros(1, dtype=np.int64)
+        self.surface = np.zeros(1, dtype=np.int64)
+        self.lo = np.full((1, 3), _INT64_MAX, dtype=np.int64)
+        self.hi = np.full((1, 3), -1, dtype=np.int64)
+        self.pairs: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+        self._pending = 0
+
+    def _grow(self, n: int) -> None:
+        grow = n - self.volume.size
+        if grow > 0:
+            self.volume = np.concatenate([self.volume, np.zeros(grow, dtype=np.int64)])
+            self.surface = np.concatenate([self.surface, np.zeros(grow, dtype=np.int64)])
+            self.lo = np.concatenate([self.lo, np.full((grow, 3), _INT64_MAX, dtype=np.int64)])
+            self.hi = np.concatenate([self.hi, np.full((grow, 3), -1, dtype=np.int64)])
+
+    def add(self, s: _SlabStats) -> None:
+        self._grow(max(s.volume.size, s.surface.size))
+        self.volume[: s.volume.size] += s.volume
+        self.surface[: s.surface.size] += s.surface
+        k = s.lo.shape[0]
+        np.minimum(self.lo[:k], s.lo, out=self.lo[:k])
+        np.maximum(self.hi[:k], s.hi, out=self.hi[:k])
+        if s.pair_n.size:
+            self.pairs.append((s.pair_a, s.pair_b, s.pair_n))
+            self._pending += s.pair_n.size
+            if self._pending > _PAIR_CONSOLIDATE:
+                self.pairs = [self._summed()]
+                self._pending = self.pairs[0][0].size
+
+    def _summed(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if not self.pairs:
+            return _sum_pairs(*(np.zeros(0, dtype=np.int64),) * 3)
+        return _sum_pairs(*(np.concatenate([p[i] for p in self.pairs]) for i in range(3)))
+
+    def stats(self) -> _LabelStats:
+        pair_a, pair_b, pair_n = self._summed()
+        return _LabelStats(self.volume, self.surface, self.lo, self.hi + 1, pair_a, pair_b, pair_n)
+
+
+def slab_planes(plane_voxels: int, bytes_per_voxel: int, budget: int) -> int:
+    """Planes per slab that keep ``bytes_per_voxel`` per voxel within ``budget`` (at least one)."""
+    return max(1, int(budget // max(1, plane_voxels * bytes_per_voxel)))
+
+
+def _bytes_per_voxel(kind: str, itemsize: int) -> int:
+    return 2 * itemsize + (STATS_BYTES_PER_VOXEL if kind == "stats" else RELABEL_BYTES_PER_VOXEL)
+
+
+def _host_budget() -> int:
+    import psutil
+
+    return min(AUTO_BUDGET_CAP, int(psutil.virtual_memory().available * HOST_HEADROOM))
+
+
+def _gpu_budget() -> int:  # pragma: no cover - CuPy only
+    import cupy as cp
+
+    free, _total = cp.cuda.runtime.memGetInfo()
+    return min(AUTO_BUDGET_CAP, int((free + cp.get_default_memory_pool().free_bytes()) * GPU_HEADROOM))
+
+
+def _gpu_name() -> str:  # pragma: no cover - CuPy only
+    try:
+        import cupy as cp
+
+        return f"GPU {cp.cuda.Device().id}"
+    except Exception:  # noqa: BLE001 - a label for the log line only
+        return "GPU"
+
+
+def _pool_bytes() -> int:  # pragma: no cover - CuPy only
+    try:
+        import cupy as cp
+
+        return int(cp.get_default_memory_pool().total_bytes())
+    except Exception:  # noqa: BLE001 - a figure for the log line only
+        return 0
+
+
+def _is_gpu_oom(exc: BaseException) -> bool:  # pragma: no cover - CuPy only
+    """CuPy's allocator running out, or a CUDA call failing with cudaErrorMemoryAllocation."""
+    try:
+        import cupy as cp
+    except ImportError:
+        return False
+    if isinstance(exc, cp.cuda.memory.OutOfMemoryError):
+        return True
+    runtime_error = getattr(cp.cuda.runtime, "CUDARuntimeError", None)
+    return runtime_error is not None and isinstance(exc, runtime_error) and getattr(exc, "status", None) == 2
+
+
+def _stream(
+    masks: Any,
+    kind: str,
+    use_gpu: bool,
+    gpu_budget_bytes: int | None,
+    host_budget_bytes: int | None,
+    work: Callable[[Any, int, int], Any],
+    commit: Callable[[int, int, Any], None],
+) -> _SlabPlan:
+    """Run ``work(xp, z0, z1)`` over z-slabs of ``masks`` and ``commit(z0, z1, result)`` each result.
+
+    Slabs are sized from the GPU budget (and the host side of a GPU slab) or, on the CPU, the host budget.
+    A slab that runs the device out of memory is retried at half the planes; at one plane the rest of the
+    volume runs on NumPy. Whatever ``work`` returns is dropped after ``commit``, so no device array outlives
+    its slab (and the pool's blocks stay reclaimable).
+    """
+    xp_gpu, on_gpu = _resolve_backend(use_gpu)
+    Z, Y, X = (int(n) for n in masks.shape)
+    itemsize = np.dtype(masks.dtype).itemsize
+    cost = _bytes_per_voxel(kind, itemsize)
+    host_budget = host_budget_bytes if host_budget_bytes is not None else _host_budget()
+    if host_budget_bytes is None and not isinstance(masks, np.ndarray):
+        from bfs2.segmentation import ooc_store
+
+        host_budget = min(host_budget, ooc_store.ram_budget())  # an out-of-core run's seg_ooc_ram_gb
+    cpu_planes = slab_planes(Y * X, cost, host_budget)
+    plan = _SlabPlan(planes=0)
+    planes = cpu_planes
+    baseline = 0
+    if on_gpu:
+        _free_gpu_pool()
+        baseline = _pool_bytes()
+        gpu_budget = gpu_budget_bytes if gpu_budget_bytes is not None else _gpu_budget()
+        planes = min(
+            slab_planes(Y * X, cost, gpu_budget), slab_planes(Y * X, GPU_HOST_ITEMS_PER_VOXEL * itemsize, host_budget)
+        )
+        plan.device = _gpu_name()
+    z = 0
+    while z < Z:
+        n = min(planes, Z - z)
+        if not on_gpu:
+            commit(z, z + n, work(np, z, z + n))
+        else:
+            oom = False
+            result = None
+            try:
+                result = work(xp_gpu, z, z + n)
+            except Exception as exc:
+                if not _is_gpu_oom(exc):
+                    raise
+                oom = True
+            # The fallback runs outside the except block: its traceback pins the failed slab's device buffers.
+            if oom:
+                _free_gpu_pool()
+                if n > 1:
+                    planes = max(1, n // 2)
+                    plan.halvings += 1
+                    logger.warning(f"fragment merge: GPU out of memory on a {n}-plane slab at z={z}; retrying {planes}")
+                else:
+                    logger.warning(f"fragment merge: GPU out of memory on one plane at z={z}; NumPy for the rest")
+                    on_gpu = False
+                    planes = cpu_planes
+                    plan.cpu_fallback = True
+                continue
+            plan.gpu_pool_peak = max(plan.gpu_pool_peak, _pool_bytes() - baseline)
+            commit(z, z + n, result)
+        z += n
+        plan.slabs += 1
+        plan.planes = max(plan.planes, n)
+    if plan.device != "CPU":  # started on the GPU; a CPU-only caller never imports CuPy
+        _free_gpu_pool()
+    return plan
+
+
+def _measure(
+    masks: Any, use_gpu: bool, gpu_budget_bytes: int | None, host_budget_bytes: int | None
+) -> tuple[_LabelStats, _SlabPlan]:
+    """Whole-volume label statistics, one z-slab (plus one halo plane) at a time."""
+    Z = int(masks.shape[0])
+    acc = _Accumulator()
+
+    def work(xp: Any, z0: int, z1: int) -> _SlabStats:
+        halo = 1 if z0 > 0 else 0
+        block = xp.asarray(_read(masks, z0 - halo, z1))
+        return _slab_stats(xp, block, halo, z0, z0 == 0, z1 == Z)
+
+    plan = _stream(masks, "stats", use_gpu, gpu_budget_bytes, host_budget_bytes, work, lambda z0, z1, r: acc.add(r))
+    return acc.stats(), plan
+
+
+def _relabel(
+    masks: np.ndarray, table: np.ndarray, use_gpu: bool, gpu_budget_bytes: int | None, host_budget_bytes: int | None
+) -> tuple[np.ndarray, _SlabPlan]:
+    """``table[masks]`` as a new array of the mask's dtype, one z-slab at a time."""
+    out = np.empty(masks.shape, dtype=masks.dtype)
+
+    def work(xp: Any, z0: int, z1: int) -> Any:
+        slab = _read(masks, z0, z1)
+        if xp is np:
+            return table[slab]
+        return xp.asarray(table)[xp.asarray(slab)]  # pragma: no cover - CuPy only
+
+    def commit(z0: int, z1: int, result: Any) -> None:
+        if isinstance(result, np.ndarray):
+            out[z0:z1] = result
+        else:  # pragma: no cover - CuPy only: download straight into the output
+            result.get(out=out[z0:z1])
+
+    plan = _stream(masks, "relabel", use_gpu, gpu_budget_bytes, host_budget_bytes, work, commit)
+    return out, plan
 
 
 def _resolve_backend(use_gpu: bool) -> tuple[Any, bool]:
@@ -774,82 +1251,6 @@ def _free_gpu_pool() -> None:
         pass
 
 
-def _surface_and_pair_counts(
-    masks_xp: Any,
-    max_label: int,
-    xp: Any,
-) -> tuple[Any, dict[tuple[int, int], int]]:
-    """Compute per-label surface area and pairwise shared-face counts.
-
-    Single sweep over the 6-neighborhood: each shift contributes to a
-    bincount over the centre voxel's label (surface area) and to a
-    combined-key count of (min, max) label pairs (pair faces). The
-    wrap-around edge slab introduced by ``roll`` is zeroed before
-    comparison so it cannot create spurious boundaries.
-
-    Returns
-    -------
-    surface : array of shape (max_label+1,)
-        Per-label surface area in voxel faces.
-    pair_counts : dict[(int, int), int]
-        Shared face count between every touching (min(a,b), max(a,b))
-        pair, with each face counted once (the 2x double-count from
-        symmetric shifts is divided out).
-    """
-    stride = max_label + 1
-    surface = xp.zeros(max_label + 1, dtype=xp.int64)
-    pair_key_accum: list[Any] = []
-
-    for dz, dy, dx in SHIFTS:
-        shifted = xp.roll(masks_xp, shift=(dz, dy, dx), axis=(0, 1, 2))
-        if dz == 1:
-            shifted[0, :, :] = 0
-        elif dz == -1:
-            shifted[-1, :, :] = 0
-        if dy == 1:
-            shifted[:, 0, :] = 0
-        elif dy == -1:
-            shifted[:, -1, :] = 0
-        if dx == 1:
-            shifted[:, :, 0] = 0
-        elif dx == -1:
-            shifted[:, :, -1] = 0
-
-        diff = masks_xp != shifted
-        self_boundary = (masks_xp > 0) & diff
-        if bool(self_boundary.any()):
-            surface += xp.bincount(
-                masks_xp[self_boundary].astype(xp.int64),
-                minlength=max_label + 1,
-            )
-
-        pair_mask = self_boundary & (shifted > 0)
-        if bool(pair_mask.any()):
-            a = masks_xp[pair_mask].astype(xp.int64)
-            b = shifted[pair_mask].astype(xp.int64)
-            lo = xp.minimum(a, b)
-            hi = xp.maximum(a, b)
-            pair_key_accum.append(lo * stride + hi)
-
-        del shifted, diff, self_boundary
-
-    pair_counts: dict[tuple[int, int], int] = {}
-    if pair_key_accum:
-        all_keys = xp.concatenate(pair_key_accum)
-        unique_keys, counts = xp.unique(all_keys, return_counts=True)
-        unique_keys_host = _to_host(unique_keys).astype(np.int64)
-        counts_host = _to_host(counts).astype(np.int64)
-        # Each shared face is encountered twice across opposing shifts.
-        for key, count in zip(unique_keys_host, counts_host, strict=False):
-            a = int(key // stride)
-            b = int(key % stride)
-            shared = int(count) // 2
-            if shared > 0:
-                pair_counts[(a, b)] = shared
-
-    return surface, pair_counts
-
-
 def _sphericity(volume: np.ndarray, surface: np.ndarray) -> np.ndarray:
     """Vectorized isoperimetric sphericity per label."""
     coef = math.pi ** (1.0 / 3.0)
@@ -869,7 +1270,8 @@ def _sphericity_scalar(volume: float, surface: float) -> float:
 
 
 def _pair_cross_sections(
-    bboxes: list,
+    bbox_lo: np.ndarray,
+    bbox_hi: np.ndarray,
     a: int,
     b: int,
 ) -> tuple[int, int]:
@@ -884,18 +1286,16 @@ def _pair_cross_sections(
 
     Returns ``(0, 0)`` if either bbox is missing (label not present).
     """
-    # find_objects returns a list indexed by label-1; missing labels return None.
-    if a - 1 < 0 or b - 1 < 0 or a - 1 >= len(bboxes) or b - 1 >= len(bboxes):
+    n = bbox_lo.shape[0]
+    if not (0 < a < n and 0 < b < n) or bbox_lo[a, 0] == _INT64_MAX or bbox_lo[b, 0] == _INT64_MAX:
         return 0, 0
-    box_a = bboxes[a - 1]
-    box_b = bboxes[b - 1]
-    if box_a is None or box_b is None:
-        return 0, 0
+    starts_a, stops_a = bbox_lo[a].tolist(), bbox_hi[a].tolist()
+    starts_b, stops_b = bbox_lo[b].tolist(), bbox_hi[b].tolist()
 
-    extents_a = [int(s.stop - s.start) for s in box_a]
-    extents_b = [int(s.stop - s.start) for s in box_b]
-    mids_a = [0.5 * (s.start + s.stop) for s in box_a]
-    mids_b = [0.5 * (s.start + s.stop) for s in box_b]
+    extents_a = [int(stop - start) for start, stop in zip(starts_a, stops_a, strict=True)]
+    extents_b = [int(stop - start) for start, stop in zip(starts_b, stops_b, strict=True)]
+    mids_a = [0.5 * (start + stop) for start, stop in zip(starts_a, stops_a, strict=True)]
+    mids_b = [0.5 * (start + stop) for start, stop in zip(starts_b, stops_b, strict=True)]
 
     # Stacking axis: largest midpoint separation normalised by combined extent.
     sep_scores = [abs(mids_a[i] - mids_b[i]) / max(1.0, 0.5 * (extents_a[i] + extents_b[i])) for i in range(3)]

@@ -787,6 +787,7 @@ def test_check_supported_accepts_the_study_configs():
     ooc.check_supported(_config(roi_enable=False))
     ooc.check_supported(_config(cell=_CELL, boundary_mode="expand_cells", keep_unmatched=True))
     ooc.check_supported(_config(nuclei=None, cell=_CELL))  # cells only, the nuclei channel through 3d_flows
+    ooc.check_supported(_config(merge_fragments=True))  # the fragment merge streams the full-resolution nuclei
 
 
 @pytest.mark.parametrize(
@@ -795,7 +796,7 @@ def test_check_supported_accepts_the_study_configs():
         ({"enable_filtering": True}, "object filtering"),
         ({"enable_merged": True}, "merged-nuclei"),
         ({"fix_fragments_after": True}, "fragment fixing"),
-        ({"merge_fragments": True}, "fragment merge"),
+        ({"reject_hot_specks": True}, "hot-speck rejection"),
         ({"save_preprocess_crops": True}, "debug crops"),
         ({"multi_roi_enable": True}, "single-ROI"),
         ({"cell": _CELL, "boundary_mode": "shave"}, "boundary mode 'shave'"),
