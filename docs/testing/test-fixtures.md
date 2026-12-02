@@ -234,21 +234,6 @@ def test_discovers_every_timepoint(temp_tiff_series):
 
 ---
 
-#### test_data_dir
-
-```python
-@pytest.fixture(scope="session")
-def test_data_dir() -> Path:
-    """Return Path(tests/data)."""
-```
-
-**That directory does not exist in the repository.** The fixture returns the
-path unconditionally without creating or checking it, so a test that uses it
-must create the directory itself or skip when it is missing. New tests should
-generate their inputs from the synthetic fixtures instead.
-
----
-
 ### Parameter Fixtures
 
 #### sample_parameters

@@ -42,12 +42,12 @@ tests/test_my_feature.py #
 **2. Function naming issue**
 ```python
 # Bad naming (not discovered)
-def crop_test():          # Wrong: must start with 'test_'
-def verify_crop():        # Wrong: must start with 'test_'
+def crop_test(): ...          # Wrong: must start with 'test_'
+def verify_crop(): ...        # Wrong: must start with 'test_'
 
 # Good naming (discovered)
-def test_crop():          # 
-def test_crop_coordinates():  # 
+def test_crop(): ...
+def test_crop_coordinates(): ...
 ```
 
 **3. Wrong directory**
@@ -107,7 +107,7 @@ pytest /full/path/to/BFS/tests/test_preprocessing/test_crop.py
 ### Import Error in Tests
 
 **Symptom:**
-```python
+```text
 ImportError: cannot import name 'apply_crop_to_volume' from 'bfs2.preprocessing.crop'
 ```
 
@@ -157,7 +157,7 @@ conda activate bfs2     # main env; bfs2-cp3 is the Cellpose 3 denoise env
 ### Assertion Failures
 
 **Symptom:**
-```python
+```text
 AssertionError: assert [0] == [5]
 ```
 
@@ -191,7 +191,7 @@ pytest --pdb test_file.py::test_function
 ```
 
 When test fails, you'll be in pdb:
-```python
+```text
 (Pdb) p result      # Print variable
 (Pdb) p expected    # Print expected
 (Pdb) c             # Continue
@@ -287,7 +287,7 @@ def test_second(fresh_data):
 ### Fixture Not Found
 
 **Symptom:**
-```python
+```text
 E       fixture 'synthetic_3d_volume' not found
 ```
 
@@ -431,7 +431,7 @@ pytest --markers | grep gpu
 ### ModuleNotFoundError
 
 **Symptom:**
-```python
+```text
 ModuleNotFoundError: No module named 'bfs2'
 ```
 
@@ -452,7 +452,7 @@ python -c "import bfs2; print(bfs2.__file__)"
 ### Circular Import
 
 **Symptom:**
-```python
+```text
 ImportError: cannot import name 'X' from partially initialized module 'Y'
 ```
 
@@ -624,7 +624,7 @@ open htmlcov/index.html
 ### Streamlit AppTest Issues
 
 **Symptom:**
-```python
+```text
 AttributeError: 'AppTest' object has no attribute 'text_input'
 ```
 
@@ -771,7 +771,7 @@ pytest -n 2  # Instead of -n auto
 ### Using pdb
 
 When in pdb debugger:
-```python
+```text
 (Pdb) p variable      # Print variable
 (Pdb) pp variable     # Pretty-print variable
 (Pdb) l               # List source code
