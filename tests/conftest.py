@@ -65,6 +65,23 @@ def _no_host_cgroup(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_czi_relay(request):
+    """Remote CZI paths reach libCZI unrelayed, as on Windows and macOS, unless a test is marked ``czi_relay``.
+
+    Tests of the remote reader drive a fake libCZI that never touches TLS; on Linux the real path
+    would start a relay process per test. ``tests/test_io_czi_http_relay.py`` tests the relay.
+
+    Private MonkeyPatch for the same teardown-order reason as ``_seg_memfix_off``.
+    """
+    from bfs2.io import czi_http_relay
+
+    with pytest.MonkeyPatch.context() as mp:
+        if not request.node.get_closest_marker("czi_relay"):
+            mp.setattr(czi_http_relay, "relay_needed", lambda: False)
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _restore_main_module():
     """Put back the real ``__main__`` after each test.
 
