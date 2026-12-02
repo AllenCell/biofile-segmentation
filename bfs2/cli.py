@@ -59,7 +59,7 @@ from .api import (
     run_tracking,
     run_training,
 )
-from .config.params_io import deserialize_mask_sets, resolve_merged_nuclei_channel_index
+from .config.params_io import deserialize_mask_sets
 from .config.stages import (
     DEFAULT_BATCH_STAGES,
     DEFAULT_WORKFLOW_STAGES,
@@ -1123,6 +1123,7 @@ class BFS2CLI:
         self.analytics = AnalyticsCommands()
         self.tune = TuneCommands()
         self.recipes = RecipeCommands()
+        self.memory = MemoryCommands()
         from .training.examples import TrainingExampleCommands
 
         self.examples = TrainingExampleCommands()
@@ -5402,28 +5403,16 @@ class BFS2CLI:
             # every reasonable variant ("Label-Free", "Label Free", "labelfree",
             # "Label_Free", "LABEL-FREE") so older/hand-edited CSVs never silently
             # fall through to fluorescent channel routing.
+            from bfs2.config.preflight import nuclei_segmentation_channel
             from bfs2.utils.folder_naming import is_label_free_source
 
             using_lf_nuclei = is_label_free_source(input_source)
-            if using_lf_nuclei:
-                nuclei_idx_raw = optional_param("lf_nuclei_channel_index")
-            else:
-                # Dual nuclei mode: segment the synthetic merged channel in one
-                # pass, matching the Streamlit segment page.
-                merged_nuclei_idx = resolve_merged_nuclei_channel_index(params)
-                if merged_nuclei_idx is not None:
-                    nuclei_idx_raw = str(merged_nuclei_idx)
-                    print(f"  Dual nuclei mode: segmenting merged channel C{merged_nuclei_idx}")
-                else:
-                    nuclei_idx_raw = optional_param("nuclei_channel_index")
-
-            if nuclei_idx_raw is None:
-                raise ValueError(
-                    "Missing required processing_parameters.csv value for nuclei_channel_index "
-                    "(or lf_nuclei_channel_index when using Label-Free input)."
-                )
-
-            nuclei_idx = int(nuclei_idx_raw)
+            # Shared with the preflight (bfs_check_setup), so it reports what this stage does.
+            # Dual nuclei mode segments the synthetic merged channel in one pass, matching the
+            # Streamlit segment page.
+            nuclei_idx, nuclei_route = nuclei_segmentation_channel(params, input_source)
+            if nuclei_route == "merged":
+                print(f"  Dual nuclei mode: segmenting merged channel C{nuclei_idx}")
             channel = optional_param(f"ch{nuclei_idx}_name", default=f"C{nuclei_idx}") or f"C{nuclei_idx}"
             nuclei_flow_threshold = require_param_float("seg_nuclei_flow_threshold")
             nuclei_cellprob_threshold = require_param_float("seg_nuclei_cellprob_threshold")
@@ -7255,6 +7244,60 @@ class RecipeCommands:
         names = [str(n).strip() for n in (drop.split(",") if isinstance(drop, str) else drop) if str(n).strip()]
         folder = MemoryStore().export(recipe_id, as_id, drop=names, notes=notes)
         print(f"Exported {recipe_id} to {folder}")
+
+
+class MemoryCommands:
+    """The Claude assistant's memory: where it is kept, and moving it to another workstation.
+
+    The memory store (``BFS_MEMORY_DIR``, default ``~/.bfs/memory``) holds the notes that apply to
+    all projects, the recipes and the run logs they are validated by, and known-bad settings. A
+    project's own notes stay in the project folder and move with it.
+
+    Examples:
+        bfs memory where
+        bfs memory export my_bfs_memory.zip
+        bfs memory merge my_bfs_memory.zip
+    """
+
+    def where(self) -> None:
+        """Print where the memory store is and what it holds."""
+        import os
+
+        from .recipes import MEMORY_ENV, memory_root
+        from .ui.assistant.notes import read_notes
+
+        root = memory_root()
+        notes = read_notes(root / "assistant_notes.jsonl", "all_projects")
+        recipes = list((root / "recipes").glob("*.json")) if (root / "recipes").is_dir() else []
+        runs = list((root / "runs").glob("*/*.json")) if (root / "runs").is_dir() else []
+        source = f"{MEMORY_ENV}={os.environ[MEMORY_ENV]}" if os.environ.get(MEMORY_ENV, "").strip() else "default"
+        print(f"Memory store: {root} ({source})")
+        print(f"  {len(notes)} note(s) for all projects, {len(recipes)} recipe(s), {len(runs)} run log(s)")
+        print(f"Point {MEMORY_ENV} at a synced folder or network share to share it between workstations.")
+
+    def export(self, path: str) -> None:
+        """Write the memory store into one zip, to import on another workstation."""
+        from .ui.assistant.memory_bundle import export_memory
+
+        dest = Path(path).expanduser()
+        if dest.exists():
+            raise ValueError(f"{dest} already exists; choose a new file name.")
+        counts = export_memory(dest)
+        print(
+            f"Exported {counts['notes']} note(s), {counts['recipes']} recipe(s), {counts['runs']} run log(s) and "
+            f"{counts['known_bad']} known-bad entr(ies) to {dest}"
+        )
+
+    def merge(self, path: str) -> None:
+        """Merge a zip from `bfs memory export` into this workstation's memory store; nothing here is overwritten."""
+        from .recipes import memory_root
+        from .ui.assistant.memory_bundle import import_memory
+
+        report = import_memory(Path(path).expanduser())
+        print(f"{report.summary()} Store: {memory_root()}")
+        for title, items in (("Updated", report.updated), ("Kept as they were here", report.conflicts)):
+            for item in items:
+                print(f"  {title}: {item}")
 
 
 class TuneCommands:

@@ -421,7 +421,8 @@ def extract_metadata(
     dims_info = _extract_dimensions(bio, scene)
 
     # Extract channel names
-    channel_names = _extract_channel_names(bio, dims_info["n_channels"])
+    local_tiff = Path(path) if not is_url and file_type in ("tiff", "ome_tiff") else None
+    channel_names = bioimage_channel_names(bio, dims_info["n_channels"], local_tiff)
 
     # Extract scene names
     scene_names = _extract_scene_names(bio, dims_info["n_scenes"])
@@ -433,18 +434,10 @@ def extract_metadata(
     # directly (OME-XML TimeIncrement / ImageJ finterval). Tracking converts
     # this to minutes-per-frame; without it every frame is assumed 1 min apart.
     time_interval_ms: float | None = None
-    if not is_url and file_type in ("tiff", "ome_tiff"):
-        from bfs2.io.tiff_folder import read_tiff_channel_names, read_tiff_time_interval_ms
+    if local_tiff is not None:
+        from bfs2.io.tiff_folder import read_tiff_time_interval_ms
 
-        time_interval_ms = read_tiff_time_interval_ms(Path(path))
-
-        # bioio's TIFF readers only surface placeholder channel names. Real
-        # names may still sit in OME-XML or the Bio-Formats Info block that
-        # ImageJ exports carry, so consult those before settling for Channel_N.
-        if all(_is_placeholder_channel_name(name) for name in channel_names):
-            embedded = read_tiff_channel_names(Path(path), dims_info["n_channels"])
-            if embedded:
-                channel_names = embedded
+        time_interval_ms = read_tiff_time_interval_ms(local_tiff)
 
     return ImageMetadata(
         voxel_size_x_um=voxel_sizes["x"],
@@ -879,6 +872,25 @@ def _is_placeholder_channel_name(name: object) -> bool:
     """
     text = str(name).strip()
     return not text or bool(re.fullmatch(r"Channel[_ :]?\d*(?::\d+)*", text, re.IGNORECASE))
+
+
+def bioimage_channel_names(bio: BioImage, n_channels: int, local_tiff: Path | None = None) -> list[str]:
+    """A file's channel names as every BFS2 metadata path reports them.
+
+    bioio's generated identifiers ("Channel:0:0") become ``Channel_N``, and for a local TIFF
+    (``local_tiff``) the real names that OME-XML or an ImageJ Info block may carry replace the
+    placeholders: bioio's TIFF readers only surface placeholders. The Load Data page read
+    ``bio.channel_names`` raw while the assistant read this, so the saved name flipped between
+    ``Channel:0:0`` and ``Channel_0`` with every change of input.
+    """
+    names = _extract_channel_names(bio, n_channels)
+    if local_tiff is not None and all(_is_placeholder_channel_name(name) for name in names):
+        from bfs2.io.tiff_folder import read_tiff_channel_names
+
+        embedded = read_tiff_channel_names(local_tiff, n_channels)
+        if embedded:
+            names = embedded
+    return names
 
 
 def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:

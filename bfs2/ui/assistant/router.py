@@ -24,16 +24,21 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
+import sysconfig
 import threading
 import time
+import traceback
 from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 from bfs2.recipes import RECIPE_PARAM, MemoryStore
 
-from .notes import notes_block
+from .notes import Note, learning_nudge, list_notes, note_changes, notes_block
+from .project import project_unchosen
 from .session import AssistantSession
 from .tools import AssistantTools
 
@@ -61,6 +66,10 @@ BLOCKED_TOOLS = (
 MODEL_CHOICES = ("opus", "sonnet", "haiku", "fable")
 #: Effort levels the CLI accepts for --effort.
 EFFORT_CHOICES = ("low", "medium", "high", "xhigh", "max")
+#: Set in the child's environment: Claude Code's own auto-memory and CLAUDE.md loading are off, so
+#: BFS2's notes are the only memory and instructions it carries between sessions (both variables
+#: verified in Claude Code 2.1.295; --bare already turns both off).
+CHILD_ENV_OVERRIDES = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
 
 Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[MutableMapping[str, Any]]]
@@ -74,6 +83,20 @@ new to the app. You act only through the bfs_* tools; you cannot see images, fil
 How to work:
 - Start with bfs_status. To set up new data, inspect it with bfs_inspect_data, then look up the relevant \
 parameters with bfs_list_params before proposing anything.
+- From a default state, get the first run right: inspect the data; if bfs_status says project_is_default, choose \
+the project folder with bfs_set_project (next to the data unless the user names one) and say where; apply a \
+matching recipe if bfs_find_recipe has one; propose only what the user's goal needs (input, nuclei channel or \
+Label-Free source, which steps run), because BFS2 sets the dependent settings itself and lists them under derived; \
+then run bfs_check_setup for the stages you will run: it applies the fixes BFS2 can derive, and must say \
+ready=true before bfs_run_pipeline or a page Run press (both refuse otherwise). Ask the user only about what is \
+left as a choice.
+- Lattice light-sheet data gets the lattice tracking profile (the Figure 5 tracking settings) automatically: \
+bfs_propose_params and bfs_check_setup apply it once and report it under tracking_profile. Tell the user which \
+settings it set and which of their own values it kept. The bead filter is not part of it and is the user's call: \
+ask whether the dataset has fiducial beads before turning track_bead_filter on.
+- When bfs_set_project returns needs_choice, the folder already has a parameters file: name the file and the \
+settings that differ, and ask the user whether to keep this folder's settings or merge in the N settings you \
+prepared. Call bfs_set_project again with on_existing="keep" or on_existing="merge" only after they answer.
 - Reuse what worked before. BFS2 keeps recipes (settings saved from earlier successful runs) and logs every \
 run you start; the list of saved recipes comes with each message. For new data, call bfs_find_recipe before \
 optimizing anything, and tell the user which recipe you use and why. A recipe holds processing settings only: \
@@ -98,19 +121,42 @@ Never say a setting is changed while it still awaits approval. Runs use the save
 changing them, one page at a time in pipeline order, so they see each widget change. Write each reason so it \
 teaches why the value suits this data.
 - Learn from the user. Each message carries notes from earlier sessions: follow them, and prefer them to your own \
-defaults. When the user corrects you, repeats an explanation, or tells you how they work or how their data is set up \
-(for example which crop box or file list to reuse), save it at once with bfs_remember so no later session needs \
-telling, and say in your reply that you saved it. Delete a note that proved wrong with bfs_forget.
-- When the user asks you to click a button that bfs_press_button lists (Load Preview, the crop calculations), \
-press it; save the settings it reads first. Report its status as returned: "pressed" means the click ran, not \
-that you saw the result, so ask the user what the page shows.
-- Before a full run, check the setup with bfs_check_setup and test on a small trial (bfs_run_pipeline with \
-max_files=1 and a few timepoints). Check preprocessing contrast with bfs_optimize_preprocessing before \
-segmenting: denoise defaults to the self-calibrated recast (denoise_method=selfcal, tuned by the selfcal_* \
+defaults. When the user corrects you, answers a question you asked, repeats an explanation, or tells you how they \
+work or how their data is set up (for example which crop box or file list to reuse), save it at once with \
+bfs_remember so no later session needs telling, and say in your reply that you saved it. Pass scope exactly as \
+project or all_projects. Delete a note that proved wrong with bfs_forget. When a message carries a "Learning from \
+the user" instruction, follow it before you reply. The notes are the only memory that reaches later sessions.
+- Runs follow the run mode each message names (the user picks it next to the model). Drive the app: run a stage \
+or the pipeline on its page so the user watches it: bfs_focus_page, save its settings with bfs_propose_params \
+(for the pipeline, the steps pipeline_run_* and options such as pipeline_force_rerun), press its button with \
+bfs_press_button (run_pipeline, run_segmentation, auto_tune_tracking, ...), then follow it with bfs_job_status \
+and explain the progress. bfs_run_pipeline and bfs_auto_tune_tracking are refused in this mode. Run in the \
+background: you may also start bfs_run_pipeline runs, which write into the PROJECT folder like a page run, so the \
+app marks each stage done as it finishes and the sidebar shows the run; only a separate trial \
+(separate_trial=True or a trial_name) writes to assistant_trials/ and leaves the project untouched. Still press \
+the page buttons when the user asks to see a run on its page.
+- bfs_tune_grid and bfs_optimize_preprocessing are sweeps with no page button and work in both modes: say \
+before you start one that it runs in the background and writes to tuning/, not the project's outputs. Without a \
+GPU a sweep is slow: bfs_tune_grid states its estimate and runs only a few cases unless the user confirms more, \
+so ask the user before you pass confirm_cpu=True.
+- Before you start anything that recomputes outputs that exist (bfs_status lists stages_with_outputs), tell the \
+user what will be overwritten or skipped (the stage's skip-if-exists setting, pipeline_force_rerun). A page Run \
+press or a bfs_run_pipeline run that would replace a stage's existing outputs is not started: it returns \
+would_overwrite. Say what would be replaced and ask the user; only once they agree, press again with \
+confirm_overwrite=True or run again with force=True (or use separate_trial=True to leave the project untouched). \
+Report a press as returned: "pressed" means the click ran; follow a run with bfs_job_status rather than guessing, \
+and for a preview or analysis ask the user what the page shows. Never press a button the user did not ask for or \
+that the current step does not need. A Run press or run that returns ready=false failed the start-of-stage \
+checks: apply the fixes with bfs_check_setup before trying again.
+- Before a full run, check the setup with bfs_check_setup and, in background mode, test on a small subset \
+(bfs_run_pipeline with max_files=1 and a few timepoints); tell the user what the result's existing_outputs says \
+the run will skip or overwrite. A subset cuts only preprocessing, so to test a few timepoints of a project that \
+is already preprocessed use separate_trial=True. Check preprocessing contrast with bfs_optimize_preprocessing \
+before segmenting: denoise defaults to the self-calibrated recast (denoise_method=selfcal, tuned by the selfcal_* \
 parameters); sweep those when bright nuclei saturate or dim nuclei are clipped, and offer the batch-norm \
 Constant Rescaling recast it returns when positions or plates must share one intensity scale. Use bfs_tune_grid \
-for segmentation parameters and bfs_auto_tune_tracking for tracking. If a tool result carries notes, pass them on. Summarize trial outputs with bfs_summarize_outputs. You may start full runs when the user asks \
-for processing; they continue in the background after your reply, so report where to follow them (sidebar).
+for segmentation parameters. If a tool result carries notes, pass them on. Summarize outputs with \
+bfs_summarize_outputs.
 - Numbers: quote only figures a tool returned (metadata, registry defaults, sweep metrics, auto-tune estimates, \
 output counts) or that the user gave you, copied exactly as returned (no rounding or arithmetic of your own), \
 and say where each comes from. Never invent a measurement, a quality \
@@ -243,6 +289,22 @@ class LoopbackMcpEndpoint:
             thread.join(timeout=5)
 
 
+_MODEL_ID = re.compile(r"^claude-(?P<family>[a-z]+)-(?P<major>\d+)(?:-(?P<minor>\d{1,2}))?(?:-\d{8})?$")
+
+
+def model_display_name(model_id: str) -> str:
+    """A Claude model ID as people say it: ``claude-sonnet-5-5`` is "Sonnet 5.5".
+
+    A date suffix (``-20251001``) and a context suffix (``[1m]``) are dropped; an ID of
+    any other shape comes back unchanged.
+    """
+    match = _MODEL_ID.match(re.sub(r"\[[^\]]*\]$", "", model_id.strip()))
+    if match is None:
+        return model_id
+    version = match["major"] + (f".{match['minor']}" if match["minor"] else "")
+    return f"{match['family'].capitalize()} {version}"
+
+
 def answering_model(usage: Any) -> str | None:
     """The model that carried the conversation, from the CLI's per-model usage.
 
@@ -282,6 +344,27 @@ def auth_failure(parsed: dict[str, Any] | None, text: str) -> str | None:
     quoted = re.search(r'"message"\s*:\s*"([^"]{1,200})"', text)
     first = next((line.strip() for line in text.splitlines() if line.strip()), "")
     return (quoted.group(1) if quoted else first or "authentication failed")[:200]
+
+
+#: What a pywin32 load failure leaves in the error or its traceback (mcp imports pywintypes on Windows).
+_PYWIN32_MARKERS = ("pywintypes", "pywin32", "win32")
+
+
+def unavailable_hint(exc: ImportError) -> str:
+    """Why the assistant cannot start when its MCP server failed to import, and what to do about it."""
+    # File names only: a directory that happens to be called win32 says nothing about pywin32.
+    files = " ".join(re.split(r"[\\/]", frame.filename)[-1] for frame in traceback.extract_tb(exc.__traceback__))
+    text = f"{exc} {exc.name or ''} {files}".lower()
+    if not any(marker in text for marker in _PYWIN32_MARKERS):
+        return f"The Claude assistant could not load its MCP server ({exc}). Reinstall BFS2 to repair it."
+    if sysconfig.get_config_var("Py_GIL_DISABLED"):
+        version = f"{sys.version_info.major}.{sys.version_info.minor}t"
+        return (
+            f"The Claude assistant needs pywin32, which failed to load on this free-threaded Python ({version}). "
+            "Reinstall BFS2 with a current installer, which ships a free-threaded pywin32, "
+            "or reinstall with Python 3.13 or 3.14."
+        )
+    return f"The Claude assistant needs pywin32, which failed to load ({exc}). Reinstall BFS2 to repair it."
 
 
 def api_key_present() -> bool:
@@ -330,19 +413,42 @@ def recipe_index() -> str:
     )
 
 
+#: The run-mode line each message carries; the tools enforce the same mode.
+RUN_MODE_PROMPTS = {
+    "app": "Run mode: Drive the app. Run stages and the pipeline by pressing their page buttons (bfs_press_button); "
+    "bfs_run_pipeline and bfs_auto_tune_tracking are refused.",
+    "background": "Run mode: Run in the background. You may start bfs_run_pipeline runs, which write into the "
+    "project folder (separate_trial=True writes to assistant_trials/ instead); press the page buttons when the user "
+    "wants to watch a run on its page.",
+}
+
+
+def project_line(project_root: Path) -> str:
+    """The prompt's first line: the project folder, and whether one was chosen at all."""
+    if project_unchosen(project_root):
+        return (
+            f"BFS2 project folder: {project_root} (BFS2's default folder: no project chosen yet; "
+            "choose one with bfs_set_project before running anything)"
+        )
+    return f"BFS2 project folder: {project_root}"
+
+
 def build_prompt(request: dict[str, Any], session: AssistantSession) -> str:
-    """The message sent on stdin: where the user is working, the saved recipes, and the user's words.
+    """The message sent on stdin: where the user is working, the run mode, the saved recipes, and the user's words.
 
     The recipe list comes from Python on every message rather than from a Claude Code hook: the
     CLI runs with hooks switched off, and only the bfs_* tools reach it.
     """
+    nudge = learning_nudge(request, session.snapshot()["requests"], session.claude_session_id)
     return (
-        f"BFS2 project folder: {session.project_root}\n"
+        f"{project_line(session.project_root)}\n"
         f"Parameters file: {session.params_csv}\n"
         f"Recipe these settings came from: {session.current_params().get(RECIPE_PARAM) or 'none'}\n"
+        f"{RUN_MODE_PROMPTS[session.request_run_mode(request.get('id'))]}\n"
         f"{recipe_index()}\n\n"
         f"{notes_block(session.project_root)}\n\n"
-        f"The user wrote:\n<message>\n{request['text']}\n</message>"
+        + (f"{nudge}\n\n" if nudge else "")
+        + f"The user wrote:\n<message>\n{request['text']}\n</message>"
     )
 
 
@@ -381,6 +487,12 @@ class AssistantRouter:
         # stored, not what the server accepts, so only a successful request clears it.
         self._rejected: str | None = None
         self._auth_lock = threading.Lock()
+        # Held across the check, the import and the cache write, so two tabs import (and log) once.
+        self._server_lock = threading.Lock()
+        self._server_checked = False
+        self._unavailable: str | None = None
+        #: The model the running request's CLI resolved its alias to (its ``system``/``init`` event).
+        self._init_model: str | None = None
 
     # ------------------------------------------------------------------ sign-in
     def _child_env(self) -> dict[str, str]:
@@ -389,11 +501,17 @@ class AssistantRouter:
         Nor may the child inherit that terminal's session id: it would write this project's
         conversation into the user's own one.
         """
-        return {
+        env = {
             k: v
             for k, v in os.environ.items()
             if not k.startswith("CLAUDECODE") and k not in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID")
         }
+        # BFS2's notes are the assistant's only memory. Claude Code's own auto-memory lives in a per-machine
+        # folder (~/.claude/projects/<cwd>/memory) that never travels with the project, and its instructions
+        # name file tools this child is denied; CLAUDE.md files (the user's own, or a repository's above the
+        # project) are instructions for the user's coding sessions, not for this assistant.
+        env.update(CHILD_ENV_OVERRIDES)
+        return env
 
     def _probe_auth(self) -> None:
         state = dict(self.UNKNOWN_AUTH)
@@ -434,6 +552,26 @@ class AssistantRouter:
             threading.Thread(target=self._probe_auth, daemon=True, name="bfs2-assistant-auth").start()
         return dict(cached[1]) if cached is not None else dict(self.UNKNOWN_AUTH)
 
+    def unavailable(self) -> str | None:
+        """Why the assistant cannot start on this Python, else None: its MCP server failed to import.
+
+        On Windows ``mcp`` imports pywin32. Installers that retagged the GIL pywin32 wheel as
+        cp314t left DLLs that do not load on a free-threaded (3.14t) interpreter. Checked once
+        per router, since only a reinstall changes the answer.
+        """
+        with self._server_lock:
+            if self._server_checked:
+                return self._unavailable
+            try:
+                from . import server  # noqa: F401 - imports mcp, and so pywin32 on Windows
+            except ImportError as exc:
+                logger.warning("The Claude assistant cannot start: its MCP server failed to import", exc_info=True)
+                reason: str | None = unavailable_hint(exc)
+            else:
+                reason = None
+            self._server_checked, self._unavailable = True, reason
+            return reason
+
     def rejected_hint(self, reason: str) -> str:
         command = " ".join(self.command)
         return (
@@ -448,19 +586,25 @@ class AssistantRouter:
         key = api_key_present()
         with self._auth_lock:
             rejected = self._rejected
+        unavailable = self.unavailable() if self.mode == "cli" else None
         # Unknown counts as usable: an older CLI without `auth status` is no evidence of a problem.
         usable = (
             self.mode == "cli"
+            and unavailable is None
             and executable is not None
             and rejected is None
             and (key or not auth["known"] or bool(auth["signed_in"]))
         )
         if self.mode == "off":
             hint = "The Claude assistant is switched off (BFS_ASSISTANT_MODE=off)."
+        elif unavailable is not None:
+            hint = unavailable
         elif executable is None:
+            # The CLI is looked up on the PATH BFS2 started with, so reloading the page cannot find a new install.
             hint = (
-                f"'{self.command[0]}' was not found. Install Claude Code (https://claude.com/claude-code) and sign in "
-                "with 'claude auth login', then reload this page."
+                f"'{self.command[0]}' was not found. Install Claude Code (https://code.claude.com/docs/en/setup) and "
+                "sign in with 'claude auth login', then restart BFS2 (close its window and its console) so it can "
+                "find the new 'claude' command."
             )
         elif rejected is not None:
             hint = self.rejected_hint(rejected)
@@ -475,6 +619,7 @@ class AssistantRouter:
             "mode": self.mode,
             "command": " ".join(self.command),
             "cli_found": executable is not None,
+            "available": unavailable is None,
             "usable": usable,
             "signed_in": False if rejected else auth["signed_in"],
             "auth_method": auth["method"],
@@ -500,7 +645,9 @@ class AssistantRouter:
         return path
 
     def _base_args(self, *, model: str | None, effort: str | None) -> list[str]:
-        args = [*self._argv(), "-p"]
+        # The user's own Claude Code skills (~/.claude/skills, plugins) are for their coding sessions,
+        # not for BFS2: the assistant sees none of them (checked against Claude Code 2.1.295).
+        args = [*self._argv(), "-p", "--disable-slash-commands"]
         if api_key_present():
             # --bare skips hooks, plugins and CLAUDE.md discovery, but it reads ONLY the API key:
             # passed without one, every request fails "Not logged in" whatever the user signed in as.
@@ -532,6 +679,8 @@ class AssistantRouter:
         self._check_choices(model, None)
         if self.mode != "cli":
             raise ValueError("The assistant is switched off (BFS_ASSISTANT_MODE=off).")
+        if (unavailable := self.unavailable()) is not None:
+            raise ValueError(unavailable)
         if shutil.which(self.command[0]) is None:
             raise ValueError(f"'{self.command[0]}' is not on PATH. Install Claude Code and sign in.")
         args = self._base_args(model=model, effort=None)
@@ -599,13 +748,20 @@ class AssistantRouter:
             self._rejected = reason
 
     # ------------------------------------------------------------------ requests
-    def submit(self, text: str, *, model: str | None = None, effort: str | None = None) -> dict[str, Any]:
+    def submit(
+        self, text: str, *, model: str | None = None, effort: str | None = None, run_mode: str | None = None
+    ) -> dict[str, Any]:
         model, effort = (model or None), (effort or None)
         self._check_choices(model, effort)
         if self.mode == "off":
             raise ValueError("The Claude assistant is switched off (BFS_ASSISTANT_MODE=off).")
+        if (unavailable := self.unavailable()) is not None:
+            raise ValueError(unavailable)
         if shutil.which(self.command[0]) is None:
-            raise ValueError(f"'{self.command[0]}' is not on PATH. Install Claude Code and sign in, then reload.")
+            raise ValueError(
+                f"'{self.command[0]}' is not on PATH. Install Claude Code and sign in, then restart BFS2 so it can "
+                "find it."
+            )
         with self._auth_lock:
             rejected = self._rejected
         if rejected is not None:
@@ -618,7 +774,7 @@ class AssistantRouter:
                     f"Claude Code is installed but not signed in. Run '{' '.join(self.command)} auth login' in a "
                     "terminal, or set ANTHROPIC_API_KEY, then ask again."
                 )
-        request = self.session.submit_request(text, model=model, effort=effort)
+        request = self.session.submit_request(text, model=model, effort=effort, run_mode=run_mode)
         with self.lock:
             if self.worker is None or not self.worker.is_alive():
                 self.worker = threading.Thread(target=self._drain, daemon=True, name="bfs2-assistant")
@@ -647,14 +803,19 @@ class AssistantRouter:
                 self._run_cli(request)
             except Exception as exc:  # noqa: BLE001 - a claimed request always reaches a terminal state
                 logger.exception("Assistant request %s failed", request["id"])
-                self.session.fail_request(request["id"], str(exc))
+                self.session.fail_request(request["id"], str(exc), summary=self._partial_summary(request))
 
     def _workdir(self) -> Path:
-        workdir = self.session.state_dir / "cli"
+        workdir = self.session.cli_workdir
         workdir.mkdir(parents=True, exist_ok=True)
         return workdir
 
+    def _partial_summary(self, request: dict[str, Any]) -> dict[str, Any]:
+        """What is known of a run that ended without a result event: the model it resolved to."""
+        return {"model": self._init_model, "effort": request.get("effort")}
+
     def _run_cli(self, request: dict[str, Any]) -> None:
+        self._init_model = None
         workdir = self._workdir()
         config_path = workdir / f"{request['id']}.mcp.json"
         try:
@@ -662,6 +823,10 @@ class AssistantRouter:
             with contextlib.suppress(OSError):
                 os.chmod(config_path, 0o600)
             self._current_request = request["id"]
+            root_before = Path(self.session.project_root).resolve()
+            started = datetime.now().isoformat(timespec="seconds")
+            self.session.take_saved_notes()
+            notes_before = self._list_notes()
             resume = self.session.claude_session_id
             outcome = self._invoke(request, config_path, resume=resume)
             if resume and outcome.is_error and _NO_CONVERSATION.search(outcome.text):
@@ -669,14 +834,37 @@ class AssistantRouter:
                 self.session.note_request(request["id"], "Previous conversation not found; starting a new one.")
                 self.session.new_conversation()
                 outcome = self._invoke(request, config_path, resume=None)
+            if notes_before is not None and (notes_after := self._list_notes()) is not None:
+                saved_ids = self.session.take_saved_notes()
+                if Path(self.session.project_root).resolve() != root_before:
+                    # bfs_set_project moved the conversation: the project notes now listed are another
+                    # folder's. Only those bfs_remember saved during this request are its own; the old
+                    # folder's are not "removed", and the new folder's earlier ones were not "saved" by it.
+                    notes_before = [n for n in notes_before if n.scope != "project"]
+                    notes_after = [
+                        n
+                        for n in notes_after
+                        if n.scope != "project" or (n.note_id in saved_ids and n.created >= started)
+                    ]
+                self.session.record_memory(request["id"], note_changes(notes_before, notes_after))
             self._finish(request, outcome)
         except subprocess.TimeoutExpired:
             self.session.fail_request(
-                request["id"], f"Claude did not finish within {self.timeout_seconds / 60:g} minutes."
+                request["id"],
+                f"Claude did not finish within {self.timeout_seconds / 60:g} minutes.",
+                summary=self._partial_summary(request),
             )
         finally:
             self._current_request = None
             config_path.unlink(missing_ok=True)
+
+    def _list_notes(self) -> list[Note] | None:
+        """The notes now, to show under the reply what it saved; None when they cannot be read."""
+        try:
+            return list_notes(self.session.project_root)
+        except OSError as exc:
+            logger.warning("Could not read the assistant's notes: %s", exc)
+            return None
 
     def _invoke(self, request: dict[str, Any], config_path: Path, *, resume: str | None) -> CliOutcome:
         args = self._base_args(model=request.get("model"), effort=request.get("effort"))
@@ -782,6 +970,10 @@ class AssistantRouter:
 
     def _note_event(self, request_id: str, event: dict[str, Any]) -> None:
         """Turn a streamed CLI event into the progress notes the page shows."""
+        if event.get("type") == "system" and event.get("subtype") == "init" and event.get("model"):
+            # Sent before the answer, so a run that fails or is stopped still names its model.
+            self._init_model = str(event["model"])
+            return
         message = event.get("message")
         if not isinstance(message, dict):
             return
@@ -806,7 +998,7 @@ class AssistantRouter:
         final = outcome.final
         usage = final.get("modelUsage") if final else None
         summary = {
-            "model": answering_model(usage),
+            "model": answering_model(usage) or self._init_model,
             "effort": request.get("effort"),
             "num_turns": final.get("num_turns") if final else None,
             "duration_ms": final.get("duration_ms") if final else None,
@@ -844,8 +1036,10 @@ class AssistantRouter:
 
 __all__ = [
     "BLOCKED_TOOLS",
+    "CHILD_ENV_OVERRIDES",
     "EFFORT_CHOICES",
     "MODEL_CHOICES",
+    "RUN_MODE_PROMPTS",
     "SYSTEM_PROMPT",
     "AssistantRouter",
     "CliOutcome",
@@ -853,5 +1047,7 @@ __all__ = [
     "answering_model",
     "auth_failure",
     "describe_tool_call",
+    "model_display_name",
     "split_command",
+    "unavailable_hint",
 ]

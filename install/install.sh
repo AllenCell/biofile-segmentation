@@ -540,10 +540,11 @@ if [ "$INSTALL_DEV" = true ]; then
     EXTRAS="${EXTRAS},dev"
 fi
 
-# Python 3.14 / 3.14t: pre-install pylibCZIrw 6.0.1+py314.fork from the
-# derekthirstrup fork release because Zeiss/pylibCZIrw has no cp314 or
-# cp314t wheels on PyPI yet. bioio-czi will then resolve its transitive
-# dep as already satisfied. Remove once upstream ships cp314/cp314t.
+# Python 3.14 / 3.14t: pre-install pylibCZIrw (BFS_PYLIBCZIRW_CP314_VERSION,
+# generated into install/fork_wheel_pins.sh) from the derekthirstrup fork
+# release because Zeiss/pylibCZIrw has no cp314 or cp314t wheels on PyPI yet.
+# bioio-czi will then resolve its transitive dep as already satisfied. Remove
+# once upstream ships cp314/cp314t.
 #
 # Gate on the venv's *actual* interpreter, not $PYTHON_VERSIONS. uv may
 # have fallen back to a system Python when 3.14 isn't available, so the
@@ -628,8 +629,9 @@ fi
 # main resolve so uv sees them as already satisfied and doesn't source-build.
 # Linux x86_64 cp314t only; every block is non-fatal (warn + continue) and an
 # empty/unpinned SHA means skip-with-warning. Windows-only deps (pywin32,
-# PySide6, mahotas, triton-windows) are intentionally NOT ported — Linux gets
-# those from PyPI or ships a compiler.
+# mahotas, triton-windows) are intentionally NOT ported — Linux gets those from
+# PyPI or ships a compiler. PySide6 is ported (below): no Linux compiler helps
+# there, because Qt for Python publishes only abi3 wheels.
 # -----------------------------------------------------------------------------
 
 # Shared helper: download a wheel, SHA256-verify it, and uv pip install it.
@@ -637,9 +639,13 @@ fi
 install_verified_wheel() {
     local label="$1" url="$2" expected_sha="$3"
     shift 3  # remaining args are extra `uv pip install` flags (e.g. --no-deps)
-    local fname tmp_wheel actual_sha
+    local fname tmp_dir tmp_wheel actual_sha
     fname=$(basename "${url%%\?*}")
-    tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/${label}.XXXXXX.whl")
+    # Keep the real filename: uv refuses a wheel whose name does not parse
+    # ("The wheel filename ... is invalid: Must have a version"), which a
+    # mktemp-suffixed name never does.
+    tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/${label}.XXXXXX")
+    tmp_wheel="${tmp_dir}/${fname}"
     echo -e "${BLUE}  Downloading ${url}${NC}"
     if ! curl -sSfL "$url" -o "$tmp_wheel"; then
         # curl sends no credentials, so a release asset on a private or internal
@@ -662,13 +668,13 @@ install_verified_wheel() {
             rm -f "$tmp_wheel"
             if ! gh release download "$gh_tag" --repo "$gh_repo" --pattern "$fname" \
                     --output "$tmp_wheel" --clobber >/dev/null 2>&1; then
-                rm -f "$tmp_wheel"
+                rm -rf "$tmp_dir"
                 echo -e "${RED}  ${label} wheel download failed via curl and gh (url: $url)${NC}"
                 echo -e "${RED}    If this asset is on a private repo, run 'gh auth login' and retry.${NC}"
                 return 1
             fi
         else
-            rm -f "$tmp_wheel"
+            rm -rf "$tmp_dir"
             echo -e "${RED}  ${label} wheel download failed (url: $url)${NC}"
             if [ "${url#https://github.com/}" != "$url" ]; then
                 echo -e "${RED}    This asset may be on a private repo; install gh and run 'gh auth login' to retry authenticated.${NC}"
@@ -682,7 +688,7 @@ install_verified_wheel() {
         actual_sha=$(shasum -a 256 "$tmp_wheel" | awk '{print $1}')
     fi
     if [ "$actual_sha" != "$expected_sha" ]; then
-        rm -f "$tmp_wheel"
+        rm -rf "$tmp_dir"
         echo -e "${RED}  ${label} SHA256 mismatch — refusing to install.${NC}"
         echo -e "${RED}    Expected: $expected_sha${NC}"
         echo -e "${RED}    Actual:   $actual_sha${NC}"
@@ -690,11 +696,11 @@ install_verified_wheel() {
     fi
     echo -e "${GREEN}  SHA256 verified${NC}"
     if ! uv pip install "$tmp_wheel" "$@"; then
-        rm -f "$tmp_wheel"
+        rm -rf "$tmp_dir"
         echo -e "${RED}  ${label} pip install failed${NC}"
         return 1
     fi
-    rm -f "$tmp_wheel"
+    rm -rf "$tmp_dir"
     return 0
 }
 
@@ -793,26 +799,62 @@ if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_
     done
 fi
 
-# Qt stack on cp314t: PySide6 publishes abi3 wheels only (cp39-abi3), and the
-# free-threaded build cannot load them, so there is no installable Qt binding on
-# ANY platform for 3.14t — not just Windows. pyside6 and napari[pyside6] are
-# *core* dependencies, so without this the editable install below tries to
-# resolve them, finds no usable wheel, falls through to the PySide6 sdist (which
-# needs a full Qt/clang toolchain) and fails the whole install. That turns "GUI
-# unavailable, continuing headless" into "install failed".
+# PySide6 (napari's Qt binding) on cp314t Linux x86_64. Qt for Python publishes
+# only abi3 wheels, which a free-threaded interpreter cannot load (a retagged one
+# still fails on import), so this pre-installs the shiboken6 + PySide6_Essentials
+# wheels source-built for cp314t by build-freethreaded-wheels.yml
+# (build-pyside6-linux). Both are LGPL-3.0; never put PyQt6 (GPL-3.0) here. SHAs
+# from PYSIDE6_CP314T_SHA256["manylinux_2_34_x86_64"] in bfs2_installer.py.
+# Non-fatal like the blocks above: on failure the Qt stack leaves the resolve.
+qt_preinstalled=0
+if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+    pyside_version="6.11.2"
+    pyside_base="https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1"
+    pyside_tag="manylinux_2_34_x86_64"
+    echo -e "${BLUE}  Pre-installing PySide6 ${pyside_version} source-built cp314t wheels (shiboken6 + PySide6_Essentials)...${NC}"
+    # --no-deps: Essentials' shiboken6==X must not send uv to PyPI's abi3 shiboken6.
+    if install_verified_wheel "shiboken6_cp314t" \
+            "${pyside_base}/shiboken6-${pyside_version}-cp314-cp314t-${pyside_tag}.whl" \
+            "84f50a41095ec9093a0c8139b93d2e865b9d9a86371217c1cae9b0abbe8d8463" --no-deps \
+        && install_verified_wheel "pyside6_essentials_cp314t" \
+            "${pyside_base}/pyside6_essentials-${pyside_version}-cp314-cp314t-${pyside_tag}.whl" \
+            "8ec071c7161e5c79ed6e14b78e534068da8c503d100d393ad3a699b41fc4ebc1" --no-deps; then
+        qt_preinstalled=1
+    else
+        echo -e "${YELLOW}  WARNING: PySide6 cp314t pre-install failed (non-fatal); continuing headless.${NC}"
+    fi
+fi
+
+# Qt stack on cp314t. The PySide6 dist publishes abi3 wheels only, and its meta
+# wheel would also demand the abi3-only PySide6_Addons, so it always leaves the
+# resolve here. With PySide6_Essentials pre-installed, suppressing pyside6 alone
+# is enough: napari[pyside6]'s extra then adds nothing and napari resolves
+# against the pre-installed binding. Without it (another architecture, or the
+# pre-install failed), napari[pyside6] is a *core* dependency with no usable Qt
+# binding, so napari leaves the resolve too; otherwise uv falls through to the
+# PySide6 sdist (which needs a full Qt/clang toolchain) and fails the whole
+# install, turning "GUI unavailable, continuing headless" into "install failed".
 #
 # Mirrors install.ps1's $qtOverrideArgs and bfs2_installer.py's
-# _mark_unavailable("pyside6")/("napari"). This script has no explicit
-# requirement list to filter — it delegates the whole resolve to
-# `uv pip install -e .[extras]` — so it drops them with an override whose marker
-# can never be true, which makes uv omit the requirement entirely.
+# _uv_overrides_text. This script has no explicit requirement list to filter —
+# it delegates the whole resolve to `uv pip install -e .[extras]` — so it drops
+# them with an override whose marker can never be true, which makes uv omit the
+# requirement entirely.
 #
 # The CLI --overrides file MERGES with pyproject's [tool.uv] override-dependencies
 # rather than replacing it, so the `napari[pyside6]` rewrite that keeps GPL PyQt6
 # out of the tree still applies. Verified against uv, not assumed.
 qt_override_args=()
-if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
-    echo -e "${YELLOW}  Skipping Qt bindings: PySide6 publishes no free-threaded wheel.${NC}"
+if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$qt_preinstalled" = 1 ]; then
+    qt_overrides_file="$(mktemp "${TMPDIR:-/tmp}/bfs2-cp314t-qt-overrides.XXXXXX")"
+    cat > "$qt_overrides_file" <<'QT_OVERRIDES'
+# Generated by install.sh for cp314t: PySide6_Essentials is pre-installed.
+# An always-false marker removes the requirement from uv's resolve.
+pyside6 ; python_version < "0"
+QT_OVERRIDES
+    qt_override_args=(--overrides "$qt_overrides_file")
+elif [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+    echo -e "${YELLOW}  Skipping Qt bindings: no cp314t PySide6 build is installed for this platform.${NC}"
     echo -e "${YELLOW}    The napari GUI will be unavailable on this free-threaded${NC}"
     echo -e "${YELLOW}    interpreter; headless processing is unaffected.${NC}"
     # Positional template, not `mktemp -t`: BSD mktemp (macOS) reads -t as a
@@ -820,7 +862,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
     # is the one form both accept.
     qt_overrides_file="$(mktemp "${TMPDIR:-/tmp}/bfs2-no-qt-cp314t-overrides.XXXXXX")"
     cat > "$qt_overrides_file" <<'QT_OVERRIDES'
-# Generated by install.sh for cp314t, where no Qt wheel exists.
+# Generated by install.sh for cp314t, where no Qt wheel is installed.
 # An always-false marker removes the requirement from uv's resolve.
 pyside6 ; python_version < "0"
 napari ; python_version < "0"

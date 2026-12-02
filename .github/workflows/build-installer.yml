@@ -209,9 +209,9 @@ jobs:
           # Ground truth for the pin tables, and a gate. The installer refuses any
           # bundled wheel whose hash is not the pinned one, so a staged asset that
           # drifted from its pin would ship an installer that fails at install
-          # time on the user's machine. A release rebuild re-uploads ALL of that
-          # release's assets (build-freethreaded-wheels.yml does exactly this), so
-          # this is a live hazard, not a hypothetical: catch it here instead.
+          # time on the user's machine. A release rebuild can replace assets in
+          # place (build-freethreaded-wheels.yml once re-uploaded ALL of its
+          # release's assets), so this is a live hazard: catch it here instead.
           echo "--- staged wheel SHA256 ---"
           UNPINNED=0
           for whl in install/prebuilt_wheels/*.whl; do

@@ -12,8 +12,8 @@
 # Sourced by install.sh; the scalars below are consumed there, not here.
 # shellcheck disable=SC2034
 
-BFS_PYLIBCZIRW_CP314_RELEASE="https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314"
-BFS_PYLIBCZIRW_CP314_VERSION="6.0.1+py314.fork"
+BFS_PYLIBCZIRW_CP314_RELEASE="https://github.com/derekthirstrup/pylibczirw/releases/download/v6.1.0%2Bpy314"
+BFS_PYLIBCZIRW_CP314_VERSION="6.1.0+py314.fork"
 BFS_OPENCV_CP314_RELEASE="https://github.com/derekthirstrup/opencv-python/releases/download/v5.0.0.93%2Bpy314"
 BFS_OPENCV_CP314T_VERSION="5.0.0.93"
 BFS_OPENCV_CP314T_LINUX_PLATFORM_TAG="manylinux_2_38_x86_64.manylinux_2_39_x86_64"
@@ -29,12 +29,12 @@ BFS_PUBLIC_WHEEL_REPO="derekthirstrup/bfs2-wheels"
 # wheel is not published for that platform (callers skip with a warning).
 bfs_fork_sha() {
     case "$1|$2" in
-        "PYLIBCZIRW_CP314_SHA256|win_amd64") echo "d966a571b9a19bbb4a2ad1ff8a730d8264fddf315a9009ae4fbe482ef9022337" ;;
-        "PYLIBCZIRW_CP314_SHA256|manylinux_2_39_x86_64") echo "c605f3a40880cdafa7b2d3d2762e0be2065eff470918947f6fef4f536997dd5b" ;;
-        "PYLIBCZIRW_CP314_SHA256|macosx_11_0_arm64") echo "c96ce9b19d5c6ff74ff6260d8098bab49105f10cb3ffedd1e5a9cf6658372b14" ;;
-        "PYLIBCZIRW_CP314T_SHA256|win_amd64") echo "c8ab9d1a4de4af507be41b9c9b64a51c02f68af62b25df551ae59cd86ab4baf7" ;;
-        "PYLIBCZIRW_CP314T_SHA256|manylinux_2_39_x86_64") echo "1d6470cadebc747a3de371308cd27f26fcd1f7d2df0c4c84af2df44b9cae453a" ;;
-        "PYLIBCZIRW_CP314T_SHA256|macosx_11_0_arm64") echo "8ea9b1b857cd5810dc40dc820a8239dc9fdf95fbfc8aae765f57c59fefde365a" ;;
+        "PYLIBCZIRW_CP314_SHA256|win_amd64") echo "9722c4d17acd7606c7b6e3903dafee182f8697d55ee55429627429128015f3aa" ;;
+        "PYLIBCZIRW_CP314_SHA256|manylinux_2_39_x86_64") echo "b50ffd70e9ee99f2b0d5d5c6dffc66d0748c15bb3a855f021a4ed259f9df4f83" ;;
+        "PYLIBCZIRW_CP314_SHA256|macosx_11_0_arm64") echo "312746656679209662fd47b737367f6a32fa867cc08bf14f24b5f514f9c6da53" ;;
+        "PYLIBCZIRW_CP314T_SHA256|win_amd64") echo "8e26ad832edffcd2410e929e21b80bc47f68372cf0bcd823e37fb3d419c403cb" ;;
+        "PYLIBCZIRW_CP314T_SHA256|manylinux_2_39_x86_64") echo "1ff1e8a7e37f2e82844798341a53d37b47ef9c1c9ea7ea2648558c4b43e7be3f" ;;
+        "PYLIBCZIRW_CP314T_SHA256|macosx_11_0_arm64") echo "8021104e058307b1e29a19acbbb3cfa4449c3cfc5b47e9157d7b7db70d4336d0" ;;
         "OPENCV_CP314T_SHA256|win_amd64") echo "995bd4dd1757dcbdc115a8846802e8069022dc9ec19767b92d066c2cf4dc7af7" ;;
         "OPENCV_CP314T_SHA256|manylinux_2_38_x86_64.manylinux_2_39_x86_64") echo "aa1fd5be64ce66c049e7d7dc77f6e61c87677ecb058a212c2ebb3d64bfba2171" ;;
         "TENSORRT_CP314T_SHA256|linux_x86_64") echo "e575da12bf525077afcc579283ae6069ea61ddafbeef3a7dd983eb871c927ca9" ;;

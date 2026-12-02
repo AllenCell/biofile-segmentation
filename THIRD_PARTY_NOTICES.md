@@ -2,10 +2,10 @@
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
 Generated: 2026-10-08  
-Third-party packages: **261**
+Third-party packages: **259**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=261 sha256=1f5e3168299458685052bbe8f09392f189f5106c33cfa34b2849862f70d2967f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=259 sha256=e292b69db3bc732574172c34e08daec925e24862ed712a8f7943a55b0d4d0a38 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -19,12 +19,10 @@ These packages are under the GNU Lesser General Public License:
 - **fastremap** 1.20.0 — LGPL-3.0
 - **fill_voids** 2.1.2 — LGPL-3.0-or-later
 - **pylibCZIrw** 6.1.0 — GNU Lesser General Public License v3 (LGPLv3)
-- **PySide6** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Addons** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Essentials** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_Pdf** 6.12.0.140 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **PySide6_WebEngine** 6.12.0.140 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
-- **shiboken6** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Addons** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **PySide6_Essentials** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+- **shiboken6** 6.11.2 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 
 BFS2 uses each of them as a separate, unmodified, prebuilt library, loaded
 while BFS2 runs. None is modified, compiled into BFS2's own files, or copied
@@ -241,14 +239,12 @@ release, it will be provided on request.
 - fastremap 1.20.0 — declared as "LGPL-3.0" — <https://github.com/seung-lab/fastremap/>
 - pylibCZIrw 6.1.0 — declared as "GNU Lesser General Public License v3 (LGPLv3)"
 
-### LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only  (6)
+### LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only  (4)
 
-- PySide6 6.12.0 — <https://pyside.org>
-- PySide6_Addons 6.12.0 — <https://pyside.org>
-- PySide6_Essentials 6.12.0 — <https://pyside.org>
-- PySide6_Pdf 6.12.0.140 — <https://pyside.org>
-- PySide6_WebEngine 6.12.0.140 — <https://pyside.org>
-- shiboken6 6.12.0 — <https://pyside.org>
+- PySide6 6.11.2 — <https://pyside.org>
+- PySide6_Addons 6.11.2 — <https://pyside.org>
+- PySide6_Essentials 6.11.2 — <https://pyside.org>
+- shiboken6 6.11.2 — <https://pyside.org>
 
 ### LGPL-3.0-or-later  (1)
 
@@ -26415,7 +26411,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### PySide6 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -26428,7 +26424,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Addons 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Addons 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -26441,33 +26437,7 @@ For the latest licensing terms and conditions, see https://www.qt.io/terms-condi
 For further information use the contact form at https://www.qt.io/contact-us.
 ```
 
-### PySide6_Essentials 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
-
-```text
-Licensees holding valid commercial Qt licenses may use this software in
-accordance with the the terms contained in a written agreement between
-you and The Qt Company. Alternatively, the terms and conditions that were
-accepted by the licensee when buying and/or downloading the
-software do apply.
-
-For the latest licensing terms and conditions, see https://www.qt.io/terms-conditions.
-For further information use the contact form at https://www.qt.io/contact-us.
-```
-
-### PySide6_Pdf 6.12.0.140 — licenses/LicenseRef-Qt-Commercial.txt
-
-```text
-Licensees holding valid commercial Qt licenses may use this software in
-accordance with the the terms contained in a written agreement between
-you and The Qt Company. Alternatively, the terms and conditions that were
-accepted by the licensee when buying and/or downloading the
-software do apply.
-
-For the latest licensing terms and conditions, see https://www.qt.io/terms-conditions.
-For further information use the contact form at https://www.qt.io/contact-us.
-```
-
-### PySide6_WebEngine 6.12.0.140 — licenses/LicenseRef-Qt-Commercial.txt
+### PySide6_Essentials 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in
@@ -30793,7 +30763,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### shiboken6 6.12.0 — licenses/LicenseRef-Qt-Commercial.txt
+### shiboken6 6.11.2 — licenses/LicenseRef-Qt-Commercial.txt
 
 ```text
 Licensees holding valid commercial Qt licenses may use this software in

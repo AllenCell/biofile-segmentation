@@ -14,6 +14,7 @@ import pytest
 pytest.importorskip("mcp")
 tifffile = pytest.importorskip("tifffile")
 
+from bfs2.config.param_resolution import PARAM_DEPENDENCIES
 from bfs2.config.params_io import ensure_default_params, load_params_csv, update_params_in_csv
 from bfs2.ui.assistant import tools as tools_mod
 from bfs2.ui.assistant.session import AssistantSession
@@ -143,7 +144,10 @@ def test_propose_records_pending_changes_without_touching_the_csv(tools):
     assert [(p.name, p.value, p.request_id) for p in pending] == [
         ("voxel_xy_um", "0.1625", "req1"),
         ("voxel_z_um", "0.5", "req1"),
+        # Derived as Load Data derives it, and reported so the user sees it.
+        ("anisotropy_ratio", str(0.5 / 0.1625), "req1"),
     ]
+    assert [d["name"] for d in out["derived"]] == ["anisotropy_ratio"]
 
 
 def test_propose_is_all_or_nothing_and_names_every_problem(tools):
@@ -179,9 +183,9 @@ def test_auto_apply_writes_the_csv_and_logs_the_evidence(tools):
 
 def test_user_decisions_are_logged_and_cleared(tools):
     tools.bfs_propose_params([_change("voxel_xy_um", 0.2), _change("voxel_z_um", 0.5)])
-    first, second = tools.session.pending_proposals()
+    first, second, _derived_ratio = tools.session.pending_proposals()
     assert [p.name for p in tools.session.take_proposals([first.id], "rejected")] == ["voxel_xy_um"]
-    assert [p.id for p in tools.session.pending_proposals()] == [second.id]
+    assert [p.id for p in tools.session.pending_proposals()] == [second.id, _derived_ratio.id]
     assert tools.session.take_proposals(["missing"], "applied") == []
     assert '"status": "rejected"' in (tools.session.state_dir / "changes.jsonl").read_text(encoding="utf-8")
 
@@ -270,6 +274,7 @@ def test_list_params_filters_and_reports_the_owning_page(tools):
             "default": "",
             "type": "text",
             "description": "XY pixel size in micrometers",
+            "depends": PARAM_DEPENDENCIES["voxel_xy_um"],
         }
     ]
     found = tools.bfs_list_params(stage="track", query="search radius", limit=2)
@@ -429,20 +434,6 @@ def test_press_button_timing_out_on_a_tab_that_took_it_settles_it(tools, monkeyp
     assert not tools.session.finish_press(taken["id"], "pressed"), "a late click is refused"
 
 
-def test_every_pressable_button_reads_the_assistants_click():
-    """``BUTTONS`` names widget keys; each key's st.button must also read ``pressed_by_assistant``."""
-    import re
-
-    source = (Path(tools_mod.__file__).parents[1] / "streamlit_app" / "pages" / "load_data.py").read_text(
-        encoding="utf-8"
-    )
-    for page, key in tools_mod.BUTTONS.values():
-        assert page == "load_data"
-        assert re.search(rf'pressed_by_assistant\(\s*"{key}"\s*\)', source), key
-    assert set(tools_mod.BUTTONS) == set(tools_mod.Button.__args__)
-
-
-# ---------------------------------------------------------------- datasets
 def test_dataset_csv_single_path_with_trial_subset(tools):
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2", "input_mode": "Single Path"})
     frame = pd.read_csv(tools._dataset_csv(name="t", timepoints="2-3", scene="1"), dtype=str)
@@ -485,10 +476,15 @@ def fake_batch(monkeypatch, tmp_path):
         encoding="utf-8",
     )
     monkeypatch.setattr(tools_mod, "_batch_command", lambda: [sys.executable, str(script)])
+    # These tests are about the job, not the setup: the preflight gate has its own tests.
+    monkeypatch.setattr(tools_mod.AssistantTools, "preflight_gate", lambda self, stages, output_dir=None: None)
+    # Nor about the machine: the CPU sweep guard has its own tests, and CI has no GPU.
+    monkeypatch.setattr(tools_mod, "cuda_available", lambda: True)
     return script
 
 
 def test_run_pipeline_trial_runs_batch_into_a_trial_folder(tools, fake_batch):
+    tools.session.set_run_mode("background")  # these run Claude's own jobs
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     tools.bfs_propose_params([_change("voxel_xy_um", 0.2)])
     out = tools.bfs_run_pipeline(
@@ -507,6 +503,7 @@ def test_run_pipeline_trial_runs_batch_into_a_trial_folder(tools, fake_batch):
 
 
 def test_a_trial_adds_the_stages_it_needs_and_never_reuses_a_folder(tools, fake_batch):
+    tools.session.set_run_mode("background")  # these run Claude's own jobs
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     first = _finished(
         tools.bfs_run_pipeline(["track"], timepoints="1-2", trial_name="t", wait_seconds=JOB_WAIT_SECONDS)
@@ -515,8 +512,9 @@ def test_a_trial_adds_the_stages_it_needs_and_never_reuses_a_folder(tools, fake_
     assert first["added_stages"] == ["preprocess", "segment"]
     again = _finished(tools.bfs_run_pipeline(["segment"], trial_name="t", wait_seconds=JOB_WAIT_SECONDS))
     assert again["output_dir"] != first["output_dir"] and Path(again["output_dir"]).name.startswith("t_")
+    # Into the project, a stage is added only while the project has no outputs for it.
     full = _finished(tools.bfs_run_pipeline(["track"], wait_seconds=JOB_WAIT_SECONDS))
-    assert full["stages"] == ["track"] and "added_stages" not in full
+    assert full["stages"] == ["preprocess", "segment", "track"] and not full["trial"]
 
 
 def test_the_batch_command_goes_through_the_cuda_warmup_entry_point():
@@ -525,6 +523,7 @@ def test_the_batch_command_goes_through_the_cuda_warmup_entry_point():
 
 
 def test_run_pipeline_full_run_goes_into_the_project_and_reports_failure(tools, fake_batch, monkeypatch):
+    tools.session.set_run_mode("background")  # these run Claude's own jobs
     monkeypatch.setenv("FAKE_BFS_EXIT", "1")
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     out = _finished(tools.bfs_run_pipeline(["track"], force=True, gpu=False, wait_seconds=JOB_WAIT_SECONDS))
@@ -535,6 +534,7 @@ def test_run_pipeline_full_run_goes_into_the_project_and_reports_failure(tools, 
 
 
 def test_run_pipeline_refuses_while_other_work_runs_and_can_be_stopped(tools, fake_batch, monkeypatch):
+    tools.session.set_run_mode("background")  # these run Claude's own jobs
     monkeypatch.setenv("FAKE_BFS_SLEEP", "30")
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     started = tools.bfs_run_pipeline(["segment"], wait_seconds=0)
@@ -554,6 +554,7 @@ def test_run_pipeline_refuses_while_other_work_runs_and_can_be_stopped(tools, fa
 
 def test_a_trial_name_with_no_usable_characters_gets_a_timestamped_folder(tools, fake_batch):
     """ "!!!" sanitized to "", which named the assistant_trials folder itself as the trial's output."""
+    tools.session.set_run_mode("background")  # these run Claude's own jobs
     update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
     out = _finished(tools.bfs_run_pipeline(["segment"], trial_name="!!!", wait_seconds=JOB_WAIT_SECONDS))
     folder = Path(out["output_dir"])
@@ -659,7 +660,48 @@ def test_tune_grid_reports_a_failed_subset_and_stops_between_combinations(tools,
     assert tools.bfs_stop_job("autotune")["status"] == "not running"
 
 
+def test_a_cpu_sweep_runs_two_cases_states_the_measured_estimate_and_asks_before_more(tools, monkeypatch, fake_batch):
+    """Without a GPU a sweep ran case after case until the router's hour was up: it is now bounded."""
+    from bfs2.tuning import runner
+
+    update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
+    calls: list = []
+    monkeypatch.setattr(runner, "_default_stage_runner", _fake_segment_runner(calls))
+    monkeypatch.setattr(tools_mod, "cuda_available", lambda: False)
+    grid = "seg_nuclei_min_size=20,30,40,50"
+    out = _finished(tools.bfs_tune_grid(grid, wait_seconds=JOB_WAIT_SECONDS))
+    assert len(calls) == tools_mod.CPU_SWEEP_MAX_COMBOS == 2 and len(out["result"]["ranking"]) == 2
+    cpu = out["result"]["cpu"]
+    assert cpu["cases_run"] == 2 and cpu["cases_left"] == 2 and "seconds_per_case" in cpu
+    assert "estimated_minutes_for_the_rest" in cpu and "confirm_cpu=True" in out["result"]["note"]
+    # A second unconfirmed CPU sweep for the same message is not started: the user decides.
+    again = tools.bfs_tune_grid(grid, wait_seconds=JOB_WAIT_SECONDS)
+    assert not again["ok"] and again["needs_confirmation"] and "per combination" in again["error"]
+    assert len(calls) == 2
+    confirmed = _finished(tools.bfs_tune_grid(grid, confirm_cpu=True, wait_seconds=JOB_WAIT_SECONDS))
+    assert len(calls) == 6 and len(confirmed["result"]["ranking"]) == 4
+    assert confirmed["result"]["cpu"]["cases_left"] == 0 and "note" not in confirmed["result"]
+
+
+def test_gpu_false_counts_as_cpu_and_a_gpu_sweep_is_not_capped(tools, monkeypatch, fake_batch):
+    from bfs2.tuning import runner
+
+    update_params_in_csv(tools.session.params_csv, {"raw": "D:/data/a.nd2"})
+    calls: list = []
+    monkeypatch.setattr(runner, "_default_stage_runner", _fake_segment_runner(calls))
+    out = _finished(tools.bfs_tune_grid("seg_nuclei_min_size=20,30,40", wait_seconds=JOB_WAIT_SECONDS))
+    assert len(calls) == 3 and "cpu" not in out["result"]
+    _finished(tools.bfs_tune_grid("seg_nuclei_min_size=20,30,40", gpu=False, wait_seconds=JOB_WAIT_SECONDS))
+    assert len(calls) == 5
+
+
+def test_cuda_available_is_false_without_torch(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", None)
+    assert tools_mod.cuda_available() is False
+
+
 def test_auto_tune_tracking_returns_estimates_with_unit_companions(tools, monkeypatch):
+    tools.session.set_run_mode("background")  # these run Claude's own jobs
     from bfs2.tracking import auto_tuner
 
     update_params_in_csv(tools.session.params_csv, {"voxel_xy_um": "0.5", "anisotropy_ratio": "4"})

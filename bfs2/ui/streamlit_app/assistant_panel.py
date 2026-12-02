@@ -20,7 +20,9 @@ stay outside the timed fragments.
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -89,6 +91,9 @@ _SUGGESTED_PAGE_KEY = "_assistant_suggested_page"
 _FEEDBACK_KEY = "_assistant_feedback"
 _PRESS_KEY = "_assistant_press"
 _REPORT_KEY = "_assistant_problem_report"
+_RUN_MODE_KEY = "assistant_run_mode"
+#: How the run-mode picker and the meta line name each mode (``session.RUN_MODES``).
+RUN_MODE_LABELS = {"app": "Drive the app", "background": "Run in the background"}
 
 
 def is_claude_window() -> bool:
@@ -101,10 +106,16 @@ def claude_window_url(project_root: str) -> str:
 
 
 def current_router() -> Any:
-    """The router for the open project, or None before a project folder is chosen."""
+    """The router for the open project; with no project chosen, for BFS2's default folder.
+
+    Claude can start before the user picks a project: it moves the conversation to a
+    project folder for the data with ``bfs_set_project`` before it runs anything.
+    """
     project_root = get_state("project_root", "")
-    if not project_root:
-        return None
+    if not str(project_root).strip():
+        from bfs2.ui.assistant.project import default_project_root
+
+        project_root = str(default_project_root())
     from bfs2.ui.assistant import get_router
 
     # The Claude window follows whichever file the BFS tab edits instead of re-pointing Claude.
@@ -125,8 +136,9 @@ def consume_assistant_updates() -> None:
     if router is None:
         return
     session = router.session
+    session.mark_tab_polled()
     press = session.take_press()
-    page = session.take_navigation()
+    page, page_tab = session.take_navigation_with_tab()
     if press is not None:
         # Claude was asked to click: open the button's page even with following off. A press
         # kept across a page rerun (see ``app.main``) is superseded by the new one.
@@ -136,18 +148,60 @@ def consume_assistant_updates() -> None:
         set_state("current_page", press["page"])
         st.session_state.pop(_SUGGESTED_PAGE_KEY, None)
         st.session_state[_PRESS_KEY] = press
+        if press.get("tab"):
+            # Open the button's tab, so the user sees the click and the progress drawn under it.
+            tabs_key, label = press["tab"]
+            st.session_state[tabs_key] = label
     if page:
         if st.session_state.get(_FOLLOW_KEY, True):
             set_state("current_page", page)
             st.session_state.pop(_SUGGESTED_PAGE_KEY, None)
+            if page_tab:
+                # The tab drawing the settings Claude is about to change, so the user sees each one land.
+                st.session_state[page_tab[0]] = page_tab[1]
         else:
             # Not following: stay put (a half-typed value survives) and offer the page instead.
             st.session_state[_SUGGESTED_PAGE_KEY] = page
     if session.params_revision != st.session_state.get("_assistant_params_revision", 0):
         st.session_state["_assistant_params_revision"] = session.params_revision
-        before = {k: str(st.session_state.get("params", {}).get(k, "")) for k in _INPUT_KEYS}
+        old = dict(st.session_state.get("params", {}))
+        before = {k: str(old.get(k, "")) for k in _INPUT_KEYS}
         params = reload_params_from_csv()
         _reset_for_new_input(before, params)
+        # A press waiting in this run already opened its button's tab, where its progress shows: keep it.
+        if not (st.session_state.get(_PRESS_KEY) or {}).get("tab") and not page_tab:
+            _show_changed_tab({k for k in set(old) | set(params) if old.get(k) != params.get(k)})
+
+
+def _show_changed_tab(changed: set[str]) -> None:
+    """Open the tab of the current page that shows the settings Claude just saved, so none changes out of sight."""
+    from .pages.pipeline import PIPELINE_TAB_KEY, pipeline_tab_for
+    from .setting_tabs import tab_for_changes
+
+    page = get_state("current_page", "home")
+    if page == "pipeline":
+        # The steps win there: they decide what a run does.
+        label = pipeline_tab_for(changed)
+        if label is not None:
+            st.session_state[PIPELINE_TAB_KEY] = label
+        return
+    tab = tab_for_changes(changed, page)
+    if tab is not None:
+        st.session_state[tab.tabs_key] = tab.label
+
+
+def assistant_press_waiting() -> bool:
+    """True when Claude asked for a click no tab took yet; a tab blocked on a job reruns to take it.
+
+    Reads only a router that already exists (``bfs2.ui.assistant`` imported and the project's
+    router made by ``consume_assistant_updates``), so polling it never starts the assistant.
+    """
+    module = sys.modules.get("bfs2.ui.assistant")
+    project_root = get_state("project_root", "")
+    if module is None or not project_root or is_claude_window():
+        return False
+    router = module.existing_router(project_root)
+    return router is not None and router.session.press_waiting()
 
 
 def _report_press(press: dict[str, Any], status: str, detail: str = "") -> bool:
@@ -160,16 +214,21 @@ def _report_press(press: dict[str, Any], status: str, detail: str = "") -> bool:
     return router is not None and router.session.finish_press(press["id"], status, detail)
 
 
-def pressed_by_assistant(key: str) -> bool:
+def pressed_by_assistant(key: str, *, disabled: bool = False) -> bool:
     """True once when Claude asked this run to click the button with widget ``key``.
 
-    Use as ``st.button(..., key=key) or pressed_by_assistant(key)``: Streamlit cannot set a
-    button's value, so the button's own code reads the click instead.
+    Use as ``st.button(..., key=key, disabled=d) or pressed_by_assistant(key, disabled=d)``:
+    Streamlit cannot set a button's value, so the button's own code reads the click instead. A
+    disabled button is reported failed, never clicked: the user could not click it either.
     """
     press = st.session_state.get(_PRESS_KEY)
     if not press or press["key"] != key:
         return False
     del st.session_state[_PRESS_KEY]
+    if disabled:
+        hint = f" It is enabled when {press['hint']}." if press.get("hint") else ""
+        _report_press(press, "failed", f"The button is disabled on the {press['page']} page.{hint}")
+        return False
     # False when Claude already gave up on it (timed out or replaced): never click late.
     return _report_press(press, "pressed")
 
@@ -192,15 +251,23 @@ def apply_assistant_preview_scene(scene_opts: list[str]) -> None:
 
 
 def finish_assistant_press() -> None:
-    """Report a press whose button this run never drew (call after the page renders)."""
+    """Report a press whose button this run never drew, and tell Claude this BFS tab finished
+    drawing its page (call after the page renders)."""
+    try:
+        router = current_router()
+    except Exception:  # noqa: BLE001 - the assistant must never take the app down
+        router = None
+    if router is not None:
+        router.session.mark_tab_drawn(int(st.session_state.get("_assistant_params_revision", 0)))
     press = st.session_state.pop(_PRESS_KEY, None)
     if press:
-        _report_press(
-            press,
-            "not_shown",
-            f"The {press['page']} page did not draw this button: it needs its section to be open "
-            "(for example a file loaded, a channel selected, the matching input mode, or crop enabled).",
+        when = (
+            f"it is drawn when {press['hint']}."
+            if press.get("hint")
+            else "it needs its section to be open (for example a file loaded, a channel selected, the matching "
+            "input mode, or crop enabled)."
         )
+        _report_press(press, "not_shown", f"The {press['page']} page did not draw this button: {when}")
 
 
 def _reset_for_new_input(before: dict[str, str], params: dict[str, str]) -> None:
@@ -245,7 +312,7 @@ def _send(router: Any) -> None:
 
 def _submit(router: Any, text: str) -> bool:
     try:
-        router.submit(text, model=router.session.model, effort=router.session.effort)
+        router.submit(text, model=router.session.model, effort=router.session.effort, run_mode=router.session.run_mode)
     except ValueError as exc:
         st.session_state[_FEEDBACK_KEY] = ("error", str(exc))
         return False
@@ -261,6 +328,10 @@ def _save_choices(router: Any) -> None:
     router.session.set_choices(
         model=st.session_state.get("assistant_model") or None, effort=st.session_state.get("assistant_effort") or None
     )
+
+
+def _save_run_mode(router: Any) -> None:
+    router.session.set_run_mode(st.session_state.get(_RUN_MODE_KEY) or "app")
 
 
 def _check_sign_in(router: Any) -> None:
@@ -282,12 +353,37 @@ def _job_badge(status: str) -> tuple[str, BadgeKind]:
     return _JOB_BADGES.get(status, (status.capitalize(), "neutral"))
 
 
+def _model_label(request: dict[str, Any]) -> str:
+    """The model that ran, by name, with the alias that was asked for: "Sonnet 5.5 (sonnet)"."""
+    from bfs2.ui.assistant.router import model_display_name
+
+    resolved = (request.get("summary") or {}).get("model")
+    alias = request.get("model")
+    if not resolved:
+        return alias or "default model"
+    name = model_display_name(resolved)
+    return f"{name} ({alias})" if alias else name
+
+
+def last_run_model(requests: list[dict[str, Any]], alias: str | None) -> str | None:
+    """The name of the model the latest run with this alias (None: the CLI default) resolved to."""
+    from bfs2.ui.assistant.router import model_display_name
+
+    for request in reversed(requests):
+        resolved = (request.get("summary") or {}).get("model")
+        if resolved and (request.get("model") or None) == (alias or None):
+            return model_display_name(resolved)
+    return None
+
+
 def _meta_line(request: dict[str, Any]) -> str:
     summary = request.get("summary") or {}
     parts = [
-        summary.get("model") or request.get("model") or "default model",
+        _model_label(request),
         f"{summary.get('effort') or request.get('effort') or 'default'} effort",
     ]
+    if request.get("run_mode") in RUN_MODE_LABELS:
+        parts.append(RUN_MODE_LABELS[request["run_mode"]].lower())
     if summary.get("duration_ms"):
         parts.append(f"{summary['duration_ms'] / 1000:.0f} s")
     if summary.get("num_turns"):
@@ -321,6 +417,7 @@ def _render_request(request: dict[str, Any]) -> None:
         with st.container(horizontal=True, vertical_alignment="center"):
             status_badge(badge_text, badge_kind)
             st.caption(_meta_line(request))
+        _render_reply_memory(request)
 
 
 def _render_conversation(router: Any, *, limit: int, always_poll: bool, follow_navigation: bool) -> None:
@@ -328,6 +425,9 @@ def _render_conversation(router: Any, *, limit: int, always_poll: bool, follow_n
     seen = _signature(session)
 
     def body() -> None:
+        if follow_navigation:
+            # Only a BFS tab takes Claude's pages; the Claude window polling says nothing about one.
+            session.mark_tab_polled()
         for request in session.snapshot()["requests"][-limit:]:
             _render_request(request)
         _rerun_if_changed(session, seen, follow_navigation=follow_navigation)
@@ -517,13 +617,19 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
     session = router.session
     models = ["", *info["model_choices"]]
     efforts = ["", *info["effort_choices"]]
-    if st.session_state.get("assistant_model") not in models:
-        st.session_state["assistant_model"] = session.model or ""
-    if st.session_state.get("assistant_effort") not in efforts:
-        st.session_state["assistant_effort"] = session.effort or ""
-    cols = st.columns([3, 3, 2, 2, 2] if prompt_box else [2, 2, 1, 1], vertical_alignment="bottom")
+    # The session holds the choices (another tab, a reload or a restart may have changed them; the
+    # pickers' on_change saves to it first). Seeded only once, the model and effort pickers kept the
+    # "CLI default" of the default folder's session when the window then opened the project in the
+    # same browser session, whose widget state survives a reload.
+    st.session_state["assistant_model"] = session.model if session.model in models else ""
+    st.session_state["assistant_effort"] = session.effort if session.effort in efforts else ""
+    st.session_state[_RUN_MODE_KEY] = session.run_mode
+    # Only a label change: the keyed selectbox keeps its value when its label changes.
+    last_run = last_run_model(session.snapshot()["requests"], st.session_state["assistant_model"])
+    can_run = info["cli_found"] and info["available"]
+    cols = st.columns([3, 3, 3, 2, 2, 2] if prompt_box else [2, 2, 2, 1, 1], vertical_alignment="bottom")
     cols[0].selectbox(
-        "Model",
+        f"Model (last run: {last_run})" if last_run else "Model",
         models,
         key="assistant_model",
         format_func=lambda m: m or "CLI default",
@@ -538,7 +644,21 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
         on_change=_save_choices,
         args=(router,),
     )
-    rest = cols[2:]
+    cols[2].selectbox(
+        "Runs",
+        list(RUN_MODE_LABELS),
+        key=_RUN_MODE_KEY,
+        format_func=RUN_MODE_LABELS.__getitem__,
+        on_change=_save_run_mode,
+        args=(router,),
+        help=(
+            "Drive the app: Claude runs stages and the pipeline by pressing their buttons on the pages, so you "
+            "watch each run. Run in the background: Claude may also start its own runs, shown in the sidebar. They "
+            "write into this project, and the app marks each stage done; only a separate trial you ask for goes to "
+            "assistant_trials/."
+        ),
+    )
+    rest = cols[3:]
     if prompt_box:
         rest[0].button(
             "Send",
@@ -546,7 +666,7 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
             icon=":material/send:",
             key="assistant_send",
             width="stretch",
-            disabled=not info["cli_found"],
+            disabled=not can_run,
             on_click=_send,
             args=(router,),
         )
@@ -565,7 +685,7 @@ def _render_controls(router: Any, info: dict[str, Any], *, prompt_box: bool) -> 
             "Check sign-in",
             key="assistant_check",
             width="stretch",
-            disabled=not info["cli_found"],
+            disabled=not can_run,
             on_click=_check_sign_in,
             args=(router,),
         )
@@ -619,7 +739,7 @@ def render_assistant_panel() -> None:
             return
         launch_col.link_button(
             "Open Claude window",
-            claude_window_url(str(project_root)),
+            claude_window_url(str(router.session.project_root)),
             type="primary",
             icon=":material/open_in_new:",
             width="stretch",
@@ -630,13 +750,20 @@ def render_assistant_panel() -> None:
             f"{info['hint']} Claude inspects your data, sets and tests settings on a small subset, and can run "
             "the pipeline. Each setting it changes is listed on its page with Undo; its figures come from BFS2's tools."
         )
+        from bfs2.ui.assistant.project import is_default_project_root
+
+        if is_default_project_root(router.session.project_root):
+            st.caption(
+                "No project folder is chosen yet. Tell Claude where your images are: before it runs anything it "
+                "creates a project folder next to them (or where you say) and opens it here."
+            )
         requests = router.session.snapshot()["requests"]
         if len(requests) > 1:
             st.caption(f"Latest of {len(requests)} messages; the Claude window shows the whole conversation.")
         with chat_pane("home"):
             _render_conversation(router, limit=1, always_poll=False, follow_navigation=True)
         _render_proposals(router)
-        _render_jobs(router, Path(project_root))
+        _render_jobs(router, Path(router.session.project_root))
         st.caption("Examples:")
         example_cols = st.columns(len(EXAMPLE_PROMPTS))
         for col, (label, text) in zip(example_cols, EXAMPLE_PROMPTS, strict=True):
@@ -733,6 +860,129 @@ def _render_recipes() -> None:
 
 
 # ------------------------------------------------------------------ notes
+_SCOPE_LABELS = {"project": "this project", "all_projects": "all projects"}
+_EXPORT_KEY = "_assistant_memory_export"
+
+
+def memory_lines(request: dict[str, Any], live_ids: set[str]) -> list[tuple[str, str | None]]:
+    """What a reply saved to or removed from Claude's notes, one line each, with the id of a saved note
+    that still exists (it gets a Forget button) or None."""
+    memory = request.get("memory") or {}
+    lines: list[tuple[str, str | None]] = []
+    for note in memory.get("saved", []):
+        scope = _SCOPE_LABELS.get(note["scope"], note["scope"])
+        if note["note_id"] in live_ids:
+            lines.append((f"Saved to memory ({scope}): {note['text']}", note["note_id"]))
+        else:
+            lines.append((f"Saved to memory ({scope}), since deleted: {note['text']}", None))
+    for note in memory.get("removed", []):
+        lines.append((f"Removed from memory ({_SCOPE_LABELS.get(note['scope'], note['scope'])}): {note['text']}", None))
+    return lines
+
+
+def _forget_note(project_root: Path, note_id: str) -> None:
+    from bfs2.ui.assistant.notes import remove_note
+
+    with contextlib.suppress(ValueError):  # already deleted, in another tab or by Claude
+        remove_note(project_root, note_id)
+
+
+def _save_reply_feedback(session: Any, request_id: str, key: str) -> None:
+    value = st.session_state.get(key)
+    session.set_feedback(request_id, None if value is None else ("up" if value == 1 else "down"))
+
+
+def _render_reply_memory(request: dict[str, Any]) -> None:
+    """Under a finished reply: the notes it saved or removed (with Forget), and thumbs up or down.
+
+    A thumbs-down makes Claude's next message record what went wrong (``notes.learning_nudge``).
+    """
+    try:
+        router = current_router()
+    except Exception:  # noqa: BLE001 - the assistant must never take a page down
+        return
+    if router is None:
+        return
+    from bfs2.ui.assistant.notes import list_notes
+
+    project_root = Path(router.session.project_root)
+    if request.get("memory"):
+        try:
+            live = {n.note_id for n in list_notes(project_root)}
+        except OSError:
+            live = set()
+        for text, note_id in memory_lines(request, live):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.caption(f":material/bookmark: {text}")
+                if note_id:
+                    st.button(
+                        "Forget",
+                        key=f"assistant_forget_{request['id']}_{note_id}",
+                        type="tertiary",
+                        on_click=_forget_note,
+                        args=(project_root, note_id),
+                        help="Delete this note; Claude stops following it from the next message.",
+                    )
+    if request["status"] != "answered":
+        return
+    key = f"assistant_reply_feedback_{request['id']}"
+    verdict = request.get("feedback")
+    st.feedback(
+        "thumbs",
+        key=key,
+        default={"up": 1, "down": 0}.get(verdict) if verdict else None,
+        on_change=_save_reply_feedback,
+        args=(router.session, request["id"], key),
+    )
+    if verdict == "down":
+        st.caption("Say what was wrong in your next message: Claude fixes it and saves the lesson as a note.")
+
+
+def _render_memory_transfer() -> None:
+    """Where the memory that is not tied to a project lives, and moving it to another workstation."""
+    from bfs2.recipes import MEMORY_ENV, memory_root
+    from bfs2.ui.assistant.memory_bundle import export_bytes
+
+    st.markdown("**Move to another workstation**")
+    st.caption(
+        f"Notes for all projects, recipes, run logs and known-bad settings are kept in {memory_root()}. Export them "
+        f"here and merge the file on the new workstation, or point {MEMORY_ENV} at a synced folder or network share "
+        "on every workstation to share one memory automatically. This project's notes are in the project folder and "
+        "move with it."
+    )
+    export_col, download_col = st.columns(2, vertical_alignment="bottom")
+    if export_col.button("Export memory", key="assistant_memory_export", icon=":material/archive:", width="stretch"):
+        try:
+            st.session_state[_EXPORT_KEY] = export_bytes()
+        except OSError as exc:
+            st.session_state[_FEEDBACK_KEY] = ("error", f"The memory could not be exported: {exc}")
+    if st.session_state.get(_EXPORT_KEY):
+        download_col.download_button(
+            "Download memory export",
+            data=st.session_state[_EXPORT_KEY],
+            file_name=f"bfs_memory_{datetime.now():%Y%m%d}.zip",
+            mime="application/zip",
+            key="assistant_memory_download",
+            width="stretch",
+        )
+    upload = st.file_uploader("Merge a memory export", type=["zip"], key="assistant_memory_upload")
+    if st.button("Merge into this workstation's memory", key="assistant_memory_merge", icon=":material/merge:"):
+        st.session_state[_FEEDBACK_KEY] = merge_memory_upload(None if upload is None else upload.getvalue())
+        st.rerun()
+
+
+def merge_memory_upload(data: bytes | None) -> tuple[str, str]:
+    """Merge an uploaded memory export; the feedback to show (kind, message)."""
+    from bfs2.ui.assistant.memory_bundle import import_memory
+
+    if data is None:
+        return ("error", "Choose a memory export (.zip) first.")
+    try:
+        return ("success", import_memory(io.BytesIO(data)).summary())
+    except (OSError, ValueError) as exc:
+        return ("error", f"Nothing was merged: {exc}")
+
+
 def _render_notes(project_root: Path) -> None:
     """What Claude remembers between sessions: the user reads, adds and deletes notes here."""
     from bfs2.ui.assistant.notes import SCOPES, add_note, list_notes, notes_path, remove_note
@@ -745,7 +995,8 @@ def _render_notes(project_root: Path) -> None:
     with advanced_expander(f"Notes Claude keeps ({len(notes)})"):
         st.caption(
             "Claude reads these with every message, so you do not re-explain things in a new session. It saves one "
-            "when you correct it or explain how you work; add or delete them here. This project's notes: "
+            "when you correct it, answer its question or explain how you work, and each reply shows what it saved; "
+            "add or delete them here. This project's notes: "
             f"{notes_path(project_root, 'project')}; notes for all projects: {notes_path(project_root, 'all_projects')}."
         )
         if notes:
@@ -778,6 +1029,7 @@ def _render_notes(project_root: Path) -> None:
                 st.session_state[_FEEDBACK_KEY] = ("error", f"The note was not saved: {exc}")
             st.session_state.pop("assistant_note_text", None)
             st.rerun()
+        _render_memory_transfer()
 
 
 # ------------------------------------------------------------------ problem report
@@ -815,6 +1067,13 @@ def _render_problem_report(router: Any) -> None:
 def open_claude_window_project() -> None:
     """Point the Claude window's session at the project named in its URL."""
     project = st.query_params.get("project")
+    # Claude set the project folder after this window opened (bfs_set_project): follow it.
+    from .assistant_sync import assistant_moved_project
+
+    # A window opened without ?project (a typed URL) is on its session's folder: it follows a move too,
+    # or its next message would start a second conversation on the folder Claude left.
+    if moved := assistant_moved_project(project or str(get_state("project_root", "") or "")):
+        st.query_params["project"] = project = moved
     if project and Path(project).is_dir():
         st.session_state["project_root"] = project
         st.session_state["_project_root_restored"] = True
@@ -849,7 +1108,7 @@ def render_claude_window() -> None:
         )
         _render_controls(router, info, prompt_box=True)
         _feedback()
-        _render_jobs(router, Path(project_root))
+        _render_jobs(router, Path(router.session.project_root))
         changes = router.session.applied_changes()
         if changes:
             with advanced_expander(f"Settings Claude changed ({len(changes)})"):
@@ -876,6 +1135,7 @@ def render_assistant_watcher(current_page: str) -> None:
     seen = _signature(session)
 
     def body() -> None:
+        session.mark_tab_polled()
         if current_page != "home":
             now = session.snapshot()
             latest = now["requests"][-1] if now["requests"] else None
@@ -894,6 +1154,8 @@ def render_assistant_watcher(current_page: str) -> None:
                 status_badge("Request failed", "error")
             if now["proposals"]:
                 status_badge(f"{len(now['proposals'])} change(s) wait on Home", "warning")
+            if latest is not None:
+                st.caption(f"Runs: {RUN_MODE_LABELS.get(now['run_mode'], now['run_mode'])}")
         _rerun_if_changed(session, seen, follow_navigation=True)
 
     if current_page != "home":
@@ -936,7 +1198,9 @@ def render_assistant_watcher(current_page: str) -> None:
 __all__ = [
     "CLAUDE_VIEW",
     "EXAMPLE_PROMPTS",
+    "RUN_MODE_LABELS",
     "apply_proposals",
+    "assistant_press_waiting",
     "claude_window_url",
     "consume_assistant_updates",
     "current_router",

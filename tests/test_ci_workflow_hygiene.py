@@ -738,3 +738,46 @@ def test_gitleaks_allowlists_need_path_and_match_and_cover_one_rule():
         assert allowlist["condition"] == "AND", allowlist["description"]
         assert allowlist["regexTarget"] == "match", allowlist["description"]
         assert allowlist["paths"] and allowlist["regexes"], allowlist["description"]
+
+
+def _jobs_running_the_cuda_container() -> list[tuple[str, str, list[dict]]]:
+    jobs = []
+    for wf in sorted(WORKFLOW_DIR.glob("*.yml")):
+        data = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+        for name, job in (data.get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            if any("run_in_cuda_container.sh" in str(step.get("run", "")) for step in steps):
+                jobs.append((wf.name, name, steps))
+    return jobs
+
+
+def test_container_builds_hand_their_files_back_to_the_runner_user():
+    """Rootless podman on the self-hosted Linux runner left build-pyside6-linux's dist/*.whl owned
+    by sub-uid 100999, and the next job's checkout failed ("Permission denied", then "not a git
+    repository"). Every job that builds in the container must return the workspace in an always()
+    step, after the build, with `podman unshare` (inside it the runner user is uid 0)."""
+    jobs = _jobs_running_the_cuda_container()
+    assert {(wf, name) for wf, name, _ in jobs} >= {
+        ("build-freethreaded-wheels.yml", "build-pyside6-linux"),
+        ("build-tensorrt-wheels.yml", "linux"),
+    }, jobs
+    for wf, name, steps in jobs:
+        build = next(i for i, s in enumerate(steps) if "run_in_cuda_container.sh" in str(s.get("run", "")))
+        cleanup = [
+            i
+            for i, s in enumerate(steps)
+            if re.search(r"podman unshare chown -R 0:0 \"\$GITHUB_WORKSPACE\"", str(s.get("run", "")))
+        ]
+        assert cleanup and cleanup[-1] > build, f"{wf}:{name} leaves container-owned files in the workspace"
+        assert str(steps[cleanup[-1]].get("if", "")).replace(" ", "") == "${{always()}}", (
+            f"{wf}:{name}: the cleanup must run after a failed or cancelled build too"
+        )
+
+
+def test_the_container_script_chowns_to_the_repo_owner_as_the_container_sees_it():
+    """`chown $(id -u)` inside a rootless container maps the host uid to a sub-uid; the owner of
+    the read-only repo mount is the runner user's uid as the container sees it (0 when rootless)."""
+    script = (REPO_ROOT / "install" / "wheel_builds" / "run_in_cuda_container.sh").read_text(encoding="utf-8")
+    command = script[script.index('"${CUDA_IMAGE}"') :]
+    assert "stat -c %u:%g /bfs" in command and 'chown -R \\"\\${owner}\\" /dist' in command
+    assert 'chown -R \\"\\${HOST_UID}:\\${HOST_GID}\\" /dist' not in command

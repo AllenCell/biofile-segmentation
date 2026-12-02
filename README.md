@@ -220,7 +220,7 @@ More examples, including tracking and the REST service:
 |---------|--------|-------|
 | 3.13 | Recommended | Best balance of features and stability; the only version CI tests against |
 | 3.14 | Supported | Latest Python features |
-| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.14.1 ships `cp314t` wheels. Where PyPI has no `cp314t` wheel, the installer pre-installs a prebuilt one instead of source-building. On **Windows and Linux (x86-64)**: `pylibCZIrw`, `opencv-python-headless`, `centrosome`, `zstandard`, `duckdb`, `numcodecs`, and the TensorRT stack (`tensorrt`, `torch-tensorrt`). **Windows only**: `pywin32`, `mahotas`, `triton`. `cupy-cuda13x` 14.2+ ships `cp314t` wheels and installs from PyPI. **No `cp314t` PySide6 wheel exists yet**, so the napari GUI layer is unavailable on 3.14t — use 3.13 for GUI work. Some of these packages have not declared free-threading safety yet, so CPython re-enables the GIL when they are imported. |
+| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.14.1 ships `cp314t` wheels. Where PyPI has no `cp314t` wheel, the installer pre-installs a prebuilt one instead of source-building. On **Windows and Linux (x86-64)**: `pylibCZIrw`, `opencv-python-headless`, `centrosome`, `zstandard`, `duckdb`, `numcodecs`, the TensorRT stack (`tensorrt`, `torch-tensorrt`), and PySide6 6.11.2 for the napari viewer (`shiboken6` + `PySide6_Essentials`, source-built for `cp314t`, since Qt for Python publishes only abi3 wheels). **Windows only**: `pywin32`, `mahotas`, `triton`. `cupy-cuda13x` 14.2+ ships `cp314t` wheels and installs from PyPI. On other architectures the napari GUI layer is unavailable on 3.14t, so use 3.13 for GUI work there. Some of these packages have not declared free-threading safety yet, so CPython re-enables the GIL when they are imported. |
 
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
@@ -1033,7 +1033,6 @@ Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) fo
 ### Planned Features
 - PyPI publishing
 - Benchmark sweeps on a second device generation (RTX 4090) and the CUDA 13.3 driver
-- Python 3.14t GUI support, once a free-threaded PySide6 wheel is published
 
 ---
 

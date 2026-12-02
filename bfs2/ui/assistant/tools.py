@@ -12,6 +12,7 @@ Nothing here calls Streamlit: the tools run on the MCP server's worker threads.
 
 from __future__ import annotations
 
+import enum
 import functools
 import logging
 import os
@@ -23,7 +24,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -31,7 +32,10 @@ from typing import Any, Literal
 import pandas as pd
 from pydantic import BaseModel, Field
 
+from bfs2.adapters.params_adapter import PREPROCESSING_STEPS, preprocessing_steps_enabled
 from bfs2.config._default_params import DEFAULT_PARAMS
+from bfs2.config.param_resolution import PARAM_DEPENDENCIES, resolve_dependent_params, ui_metadata
+from bfs2.config.preflight import PreflightReport, cuda_available, preflight
 from bfs2.config.stages import PIPELINE_STAGES
 from bfs2.recipes import (
     RECIPE_PARAM,
@@ -47,10 +51,27 @@ from bfs2.recipes import (
     qc_failures,
     recipe_differences,
 )
-from bfs2.ui.streamlit_app.background_jobs import JobAlreadyRunning, JobState, get_job, jobs_for_project, start_job
+from bfs2.ui.streamlit_app.background_jobs import (
+    JobAlreadyRunning,
+    JobState,
+    get_job,
+    jobs_for_project,
+    pipeline_run,
+    start_job,
+)
+from bfs2.ui.streamlit_app.setting_tabs import page_tabs, setting_tab
 
 from .notes import Scope as NoteScope
 from .notes import add_note, remove_note
+from .project import (
+    PARAMS_RELPATH,
+    carry_file_list,
+    check_project_folder,
+    create_project,
+    prepared_differences,
+    project_folder_for_data,
+    project_unchosen,
+)
 from .session import AssistantSession
 
 logger = logging.getLogger(__name__)
@@ -70,20 +91,196 @@ Page = Literal[
     "pipeline",
 ]
 JobKind = Literal["run", "tune", "preprocess", "autotune"]
-Button = Literal["load_preview", "calculate_crop", "calculate_crop_all_scenes", "crop_this_file", "crop_all_files"]
+#: Jobs the pages start (``stage_jobs.JOB_PAGES``); a test keeps the two in step.
+PageJob = Literal[
+    "preprocessing",
+    "denoise_profile",
+    "segmentation",
+    "features",
+    "tracking",
+    "auto_tuning",
+    "plugins",
+    "classifier_training",
+    "classifier_prediction",
+    "zarr_conversion",
+    "network_copy",
+    "manifest_generation",
+    "postprocessing",
+    "pipeline_classify",
+    "pipeline_plugins",
+    "pipeline_postprocess",
+]
+Button = Literal[
+    "load_preview",
+    "calculate_crop",
+    "calculate_crop_all_scenes",
+    "crop_this_file",
+    "crop_all_files",
+    "run_pipeline",
+    "stop_pipeline",
+    "load_pipeline_file_list",
+    "run_preprocessing",
+    "stop_preprocessing",
+    "optimize_contrast",
+    "analyze_preprocessing_inputs",
+    "analyze_preprocessing_outputs",
+    "profile_denoise",
+    "generate_alignment_matrix",
+    "generate_label_free_stats",
+    "run_segmentation",
+    "stop_segmentation",
+    "run_structure_segmentation",
+    "run_features",
+    "stop_features",
+    "compute_feature_curve",
+    "train_classifier",
+    "evaluate_classifier",
+    "predict_cells",
+    "run_tracking",
+    "stop_tracking",
+    "auto_tune_tracking",
+    "estimate_search_radius",
+    "analyze_tracking_refinements",
+    "run_plugins",
+    "stop_plugins",
+    "convert_to_omezarr",
+    "stop_conversion",
+    "generate_manifest",
+    "run_all_postprocessing",
+    "load_visualize_preview",
+]
 
-#: Buttons Claude may press: name -> (page, widget key). Each key's ``st.button`` also reads
-#: ``pressed_by_assistant`` (``assistant_panel``); a test keeps the two in step.
+#: Buttons Claude may press: name -> (page, widget key). Each key's button also reads
+#: ``pressed_by_assistant`` (``assistant_panel``; ``ui_kit.run_bar`` does it for its Run and Stop);
+#: a test checks the binding in the page source. Buttons that only write settings (presets, "apply
+#: suggestions") are left out: Claude changes settings with bfs_propose_params, so each change is
+#: listed with its reason and Undo. So are buttons that delete, publish outside the project or
+#: rewrite outputs in place, and those that open desktop windows.
 BUTTONS: dict[str, tuple[str, str]] = {
     "load_preview": ("load_data", "load_preview_btn"),
     "calculate_crop": ("load_data", "calc_crop_btn"),
     "calculate_crop_all_scenes": ("load_data", "calc_crop_all_btn"),
     "crop_this_file": ("load_data", "csv_calc_crop_btn"),
     "crop_all_files": ("load_data", "csv_crop_all_btn"),
+    "run_pipeline": ("pipeline", "pipeline_run_btn"),
+    "stop_pipeline": ("pipeline", "pipeline_stop_btn"),
+    "load_pipeline_file_list": ("pipeline", "load_csv_paths"),
+    "run_preprocessing": ("preprocessing", "run_preproc_btn"),
+    "stop_preprocessing": ("preprocessing", "stop_preproc"),
+    "optimize_contrast": ("preprocessing", "optimize_contrast_per_plate_btn"),
+    "analyze_preprocessing_inputs": ("preprocessing", "analyze_input_btn"),
+    "analyze_preprocessing_outputs": ("preprocessing", "analyze_output_btn"),
+    "profile_denoise": ("preprocessing", "denoise_profile_run"),
+    "generate_alignment_matrix": ("preprocessing", "generate_alignment_btn"),
+    "generate_label_free_stats": ("preprocessing", "lf_generate_stats_btn"),
+    "run_segmentation": ("segmentation", "run_seg"),
+    "stop_segmentation": ("segmentation", "stop_seg"),
+    "run_structure_segmentation": ("segmentation", "run_structure_seg"),
+    "run_features": ("features", "run_feat"),
+    "stop_features": ("features", "stop_feat"),
+    "compute_feature_curve": ("classification", "cls_compute_feature_curve"),
+    "train_classifier": ("classification", "cls_train_button"),
+    "evaluate_classifier": ("classification", "cls_evaluate_button"),
+    "predict_cells": ("classification", "cls_predict_button"),
+    "run_tracking": ("tracking", "run_track"),
+    "stop_tracking": ("tracking", "stop_track"),
+    "auto_tune_tracking": ("tracking", "autotune_run_btn"),
+    "estimate_search_radius": ("tracking", "track_estimate_radius_btn"),
+    "analyze_tracking_refinements": ("tracking", "track_refine_btn"),
+    "run_plugins": ("plugins", "run_plugin_btn"),
+    "stop_plugins": ("plugins", "stop_plugin_btn"),
+    "convert_to_omezarr": ("postprocessing", "btn_convert_zarr"),
+    "stop_conversion": ("postprocessing", "btn_stop_convert_zarr"),
+    "generate_manifest": ("postprocessing", "btn_gen_manifest"),
+    "run_all_postprocessing": ("postprocessing", "btn_run_all_postproc"),
+    "load_visualize_preview": ("visualization", "viz_preview_btn"),
 }
+
+#: Buttons on a tab: name -> (the page's st.tabs key, tab label). The tab opens before the click,
+#: so the user sees the run's progress (a stage's progress is drawn where its button is).
+BUTTON_TABS: dict[str, tuple[str, str]] = {
+    "run_pipeline": ("pipeline_tab", "Run Pipeline"),
+    "stop_pipeline": ("pipeline_tab", "Run Pipeline"),
+    "load_pipeline_file_list": ("pipeline_tab", "Data Selection"),
+    "optimize_contrast": ("preprocessing_tab", "Denoise"),
+    "analyze_preprocessing_inputs": ("preprocessing_tab", "Denoise"),
+    "analyze_preprocessing_outputs": ("preprocessing_tab", "Denoise"),
+    "profile_denoise": ("preprocessing_tab", "Denoise"),
+    "generate_alignment_matrix": ("preprocessing_tab", "Denoise"),
+    "generate_label_free_stats": ("preprocessing_tab", "Label-Free Prediction"),
+    "run_structure_segmentation": ("segment_tab", "Structure Segmentation"),
+    "compute_feature_curve": ("classification_tab", "Train Model"),
+    "train_classifier": ("classification_tab", "Train Model"),
+    "evaluate_classifier": ("classification_tab", "Train Model"),
+    "predict_cells": ("classification_tab", "Predict"),
+    "estimate_search_radius": ("track_tab", "Linking"),
+    "load_visualize_preview": ("visualize_tab", "Quick Preview"),
+}
+
+#: When a page draws (and enables) each button, for the not_shown and failed reports.
+BUTTON_SHOWN_WHEN: dict[str, str] = {
+    "load_preview": "a file is loaded and a channel is selected",
+    "calculate_crop": "single-file mode with crop enabled",
+    "calculate_crop_all_scenes": "single-file mode with crop enabled and several scenes",
+    "crop_this_file": "file-list mode with crop enabled",
+    "crop_all_files": "file-list mode with crop enabled",
+    "run_pipeline": "always, once a project is open",
+    "stop_pipeline": "always, once a project is open",
+    "load_pipeline_file_list": "input_mode is 'CSV File of Paths' and csv_filepath names an existing file",
+    "run_preprocessing": "raw is set or preprocessed outputs exist; enabled when a preprocessing step is on",
+    "stop_preprocessing": "the run row is shown (raw set or preprocessed outputs exist)",
+    "optimize_contrast": "denoise is on with the Constant Rescaling recast",
+    "analyze_preprocessing_inputs": "denoise is on with the Constant Rescaling recast and its input folder exists",
+    "analyze_preprocessing_outputs": "denoise is on with the Constant Rescaling recast and denoised outputs exist",
+    "profile_denoise": "denoise is on (Denoise tab, profile section)",
+    "generate_alignment_matrix": "denoise is on with channel alignment and a bead stack set",
+    "generate_label_free_stats": "label-free prediction is on and raw is set",
+    "run_segmentation": "always, once a project is open",
+    "stop_segmentation": "always, once a project is open",
+    "run_structure_segmentation": "structure segmentation is on (Structure Segmentation tab)",
+    "run_features": "masks exist; enabled when there is something to measure",
+    "stop_features": "masks exist",
+    "compute_feature_curve": "annotated training data is loaded (Train Model tab)",
+    "train_classifier": "annotated training data is loaded (Train Model tab)",
+    "evaluate_classifier": "annotated training data is loaded (Train Model tab)",
+    "predict_cells": "a trained model and feature tables exist (Predict tab)",
+    "run_tracking": "always, once a project is open",
+    "stop_tracking": "always, once a project is open",
+    "auto_tune_tracking": "the Auto-Tune section is shown (masks exist)",
+    "estimate_search_radius": "track_masks_folder is set (Linking tab)",
+    "analyze_tracking_refinements": "a finished tracking result exists",
+    "run_plugins": "at least one plugin is selected; enabled when its settings validate",
+    "stop_plugins": "at least one plugin is selected",
+    "convert_to_omezarr": "TIFF outputs to convert exist",
+    "stop_conversion": "TIFF outputs to convert exist",
+    "generate_manifest": "outputs to package exist",
+    "run_all_postprocessing": "outputs to package exist",
+    "load_visualize_preview": "an image or mask source is available (Quick Preview tab)",
+}
+
+#: Page Run buttons that start pipeline stages: they pass the same start-of-stage checks and overwrite
+#: question as bfs_run_pipeline before Claude presses them. run_pipeline runs the ticked steps.
+RUN_BUTTON_STAGES: dict[str, tuple[str, ...]] = {
+    "run_preprocessing": ("preprocess",),
+    "run_segmentation": ("segment",),
+    "run_features": ("features",),
+    "run_tracking": ("track",),
+    "run_plugins": ("plugins",),
+    "run_all_postprocessing": ("postprocess",),
+}
+
+#: Buttons whose run can replace published OME-Zarr stores (post_overwrite) or copy outputs to
+#: post_network_base (Run All's network copy, the manifests' copy, the pipeline's postprocess stage).
+_OVERWRITING_BUTTONS = frozenset({"convert_to_omezarr", "run_all_postprocessing", "run_pipeline"})
+_NETWORK_COPY_BUTTONS = frozenset({"run_all_postprocessing", "run_pipeline", "generate_manifest"})
 
 #: How long bfs_press_button waits for a BFS tab to draw the button (the tab polls every 2 s).
 PRESS_WAIT_SECONDS = 30.0
+#: How long applying settings waits for the BFS tab to open each page and tab, and to show each change.
+TAB_WAIT_SECONDS = 5.0
+#: How long applying settings waits for the BFS tab to finish drawing a page it opened (a first
+#: metadata read on Load Data takes seconds).
+TAB_DRAW_WAIT_SECONDS = 20.0
 
 #: Background-job stage keys for work Claude starts (listed in stage_jobs.JOB_PAGES).
 JOB_STAGES: dict[str, str] = {
@@ -109,6 +306,44 @@ PARAM_STAGE_PAGES: dict[str, str] = {
     "visualization": "visualization",
     "pipeline": "pipeline",
 }
+
+
+def setting_view(name: str) -> tuple[str | None, tuple[str, str] | None]:
+    """The page that owns setting ``name`` and the tab drawing it there (``st.tabs`` key, label), if any.
+
+    The page is the registry's; the tab comes from the pages' source (``setting_tabs``) and is used
+    only when it is on that page (``raw`` is drawn on the Pipeline page too, but Load Data owns it).
+    """
+    row = _REGISTRY.get(name)
+    page = PARAM_STAGE_PAGES.get(row["Stage"]) if row else None
+    tab = setting_tab(name)
+    if tab is not None and (page is None or page == tab.page):
+        return tab.page, (tab.tabs_key, tab.label)
+    return page, None
+
+
+SettingView = tuple[str | None, tuple[str, str] | None]
+
+
+def view_groups(items: list[dict[str, str]]) -> dict[SettingView, list[dict[str, str]]]:
+    """``items`` grouped by the page and tab that draw them (``setting_view``), in pipeline order:
+    pages in ``Page`` order, tabs in the order the page draws them."""
+    order = {page: i for i, page in enumerate(Page.__args__)}  # type: ignore[attr-defined]
+    groups: dict[SettingView, list[dict[str, str]]] = {}
+    for item in items:
+        groups.setdefault(setting_view(item["name"]), []).append(item)
+
+    def rank(view: SettingView) -> tuple[int, int]:
+        page, tab = view
+        labels = page_tabs().get(tab[0], ("", ()))[1] if tab else ()
+        return (order.get(page or "", len(order)), labels.index(tab[1]) if tab and tab[1] in labels else -1)
+
+    return {view: groups[view] for view in sorted(groups, key=rank)}
+
+
+#: Combinations a segmentation sweep runs without a GPU unless the user confirms more (bfs_tune_grid confirm_cpu).
+CPU_SWEEP_MAX_COMBOS = 2
+
 
 #: Longest a tool call may block waiting for a job; the CLI's MCP timeout is set above it.
 MAX_WAIT_SECONDS = 1200
@@ -239,13 +474,6 @@ def structured_errors(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[s
     return wrapper
 
 
-def _refresh_completed_stages(job: JobState) -> None:
-    """``on_complete`` of a run: the page applies it on its script thread, so the sidebar sees the new outputs."""
-    from bfs2.ui.streamlit_app.state import restore_completed_stages_from_disk
-
-    restore_completed_stages_from_disk(job.project_root)
-
-
 #: Stages each stage needs run first in a fresh trial folder.
 _PREREQUISITES: dict[str, tuple[str, ...]] = {
     "segment": ("preprocess",),
@@ -257,15 +485,185 @@ _PREREQUISITES: dict[str, tuple[str, ...]] = {
 }
 
 
-def _with_prerequisites(stages: set[str]) -> set[str]:
+def _with_prerequisites(stages: set[str], present: frozenset[str] = frozenset()) -> set[str]:
+    """``stages`` plus the stages they need first, except those in ``present`` (outputs already there)."""
     closed = set(stages)
     pending = list(stages)
     while pending:
         for needed in _PREREQUISITES.get(pending.pop(), ()):
-            if needed not in closed:
+            if needed not in closed and needed not in present:
                 closed.add(needed)
                 pending.append(needed)
     return closed
+
+
+# ------------------------------------------------------------------ project runs and the app's stage list
+#: ``bfs batch`` prints ``Stage: <name> (...)`` as it starts each stage.
+_BATCH_STAGE_RE = re.compile(r"^Stage: (\w+)\b")
+
+#: Each run stage's skip-if-exists parameters (``stage_context.SKIP_IF_EXISTS_KEYS``, split by stage).
+_SKIP_KEYS: dict[str, tuple[str, ...]] = {
+    "preprocess": ("raw_skip_if_exists", "blackref_skip_if_exists", "zatt_skip_if_exists", "denoise_skip_if_exists"),
+    "segment": ("seg_skip_if_exists",),
+    "features": ("feat_skip_if_exists",),
+    "track": ("track_skip_existing",),
+}
+
+
+class BatchStageTracker:
+    """Follows ``bfs batch`` output to the stages it has finished.
+
+    A stage is finished when the next one starts, or when the batch exits 0, and only if it printed
+    no ``Error`` line (the per-file failure line ``bfs batch`` prints). A stage cut off by a stop or
+    a crash is not finished.
+    """
+
+    def __init__(self, stages: Sequence[str]) -> None:
+        self.stages = list(stages)
+        self.current: str | None = None
+        self.done: list[str] = []
+        self.failed: set[str] = set()
+
+    def feed(self, line: str) -> bool:
+        """Read one output line; True when it started the next stage."""
+        text = line.strip()
+        match = _BATCH_STAGE_RE.match(text)
+        if match and match.group(1) in self.stages:
+            self._close()
+            self.current = match.group(1)
+            return True
+        if self.current is not None and text.startswith("Error"):
+            self.failed.add(self.current)
+        return False
+
+    def finish(self, returncode: int) -> None:
+        if returncode == 0:
+            self._close()
+            # A clean exit ran every stage, including one that printed no header.
+            self.done = [s for s in self.stages if s in self.done or s not in self.failed]
+        self.current = None
+
+    def _close(self) -> None:
+        if self.current is not None and self.current not in self.failed and self.current not in self.done:
+            self.done.append(self.current)
+
+    def label(self) -> str:
+        """``[segment 2/3] `` while a stage runs, for the job's progress line."""
+        if self.current is None:
+            return ""
+        return f"[{self.current} {self.stages.index(self.current) + 1}/{len(self.stages)}] "
+
+
+def existing_output_notes(output_dir: Path, stages: Sequence[str], *, force: bool, params: dict[str, str]) -> list[str]:
+    """One sentence per requested stage whose outputs or checkpoints already exist in ``output_dir``:
+    what ``bfs batch`` will skip and what it will overwrite there.
+
+    ``--force`` clears a stage's checkpoints only; the skip-if-exists parameters still keep an
+    output that exists, so both are reported.
+    """
+    from bfs2.ui.streamlit_app.pages.pipeline import _STAGE_STATE_NAMES
+    from bfs2.ui.streamlit_app.state import auto_detect_completed_stages
+    from bfs2.utils.checkpoint import checkpoint_summary
+
+    detected = set(auto_detect_completed_stages(output_dir))
+    checkpoints = checkpoint_summary(output_dir)
+    notes: list[str] = []
+    for stage in stages:
+        has_outputs = _STAGE_STATE_NAMES.get(stage) in detected
+        checkpointed = checkpoints.get(stage, 0)
+        if not has_outputs and not checkpointed:
+            continue
+        parts = [f"{stage}: {output_dir} already has {stage} outputs" if has_outputs else f"{stage}: checkpoints exist"]
+        if checkpointed:
+            parts.append(
+                f"force=True clears its {checkpointed} checkpoint(s), so those files run again"
+                if force
+                else f"{checkpointed} file(s) checkpointed with the same settings are skipped (force=True runs them again)"
+            )
+        keys_on = _skip_keys_on(stage, params)
+        if keys_on:
+            parts.append(f"{', '.join(keys_on)} on, so outputs that exist are kept, not recomputed")
+        elif stage in _SKIP_KEYS:
+            parts.append("files that run overwrite their outputs")
+        notes.append("; ".join(parts) + ".")
+    return notes
+
+
+def _skip_keys_on(stage: str, params: dict[str, str]) -> list[str]:
+    return [k for k in _SKIP_KEYS.get(stage, ()) if str(params.get(k, "")).strip().lower() in _TRUE]
+
+
+def stages_that_overwrite(output_dir: Path, stages: Sequence[str], params: dict[str, str]) -> list[str]:
+    """The requested stages whose outputs already exist in ``output_dir`` with no skip-if-exists
+    setting on: running them replaces those outputs."""
+    from bfs2.ui.streamlit_app.pages.pipeline import _STAGE_STATE_NAMES
+    from bfs2.ui.streamlit_app.state import auto_detect_completed_stages
+
+    detected = set(auto_detect_completed_stages(output_dir))
+    return [s for s in stages if s in _SKIP_KEYS and _STAGE_STATE_NAMES[s] in detected and not _skip_keys_on(s, params)]
+
+
+def subset_scope_note(output_dir: Path, stages: Sequence[str]) -> str | None:
+    """Why a subset does not limit the later stages of a run into an already-preprocessed project.
+
+    ``bfs batch`` cuts ``max_files``/``timepoints``/``scene`` when it preprocesses; segmentation
+    then reads every image in the scene's ``preprocessed/`` folder, so a project preprocessed in
+    full is segmented (and measured, tracked) in full.
+    """
+    from bfs2.ui.streamlit_app.state import auto_detect_completed_stages
+
+    later = [s for s in stages if s != "preprocess"]
+    if not later or "preprocessing" not in auto_detect_completed_stages(output_dir):
+        return None
+    return (
+        f"subset: max_files, timepoints and scene cut only what preprocessing reads; {', '.join(later)} "
+        f"read every image already under {output_dir / 'preprocessed'}, including files and timepoints "
+        "outside the subset. To test a few timepoints of a project that is already preprocessed, use "
+        "separate_trial=True."
+    )
+
+
+def preprocessing_report(
+    steps_enabled: Sequence[str], stages_run: Sequence[str] | None = None, *, succeeded: bool = True
+) -> dict[str, Any]:
+    """What a preprocessing run was set to do, in words Claude cannot misread.
+
+    Seen live: a run with every step off reported ``channels_processed: []`` and ``stages_run: []``,
+    and Claude told the user preprocessing "processed no channels" and was probably the problem.
+    ``succeeded`` False (the job or run failed or was stopped) keeps the note from calling a failed
+    staging of the raw images expected.
+    """
+    report: dict[str, Any] = {"steps_enabled": list(steps_enabled)}
+    if stages_run is not None:
+        report["stages_run"] = list(stages_run)
+    if not steps_enabled:
+        report["skipped"] = True
+        steps = list(PREPROCESSING_STEPS.values())
+        off = f"({', '.join(steps[:-1])} and {steps[-1]} are all off)"
+        if succeeded:
+            report["note"] = (
+                f"Preprocessing was skipped: no preprocessing steps are enabled {off}. It only staged the raw "
+                "images, unchanged, as TIFFs in preprocessed/Raw, which segmentation reads. That is "
+                "expected with these settings, not a failure, and it says nothing about the channels."
+            )
+        else:
+            report["note"] = (
+                f"No preprocessing steps are enabled {off}, so preprocessing had only to stage the raw images, "
+                "unchanged, as TIFFs in preprocessed/Raw for segmentation. This did not finish: read the error "
+                "to see where it stopped. The settings alone are not the failure."
+            )
+    return report
+
+
+def _run_notice(*, trial: bool, outcome: str, done: Sequence[str], output_dir: Path, summary: str | None) -> str:
+    """The one line the sidebar and Home show for a finished run."""
+    finished = ", ".join(done) if done else "no stage"
+    head = (
+        f"Trial {outcome}: {finished} finished in {output_dir}"
+        if trial
+        else f"Project run {outcome}: {finished} finished"
+    )
+    return f"{head}. {summary}" if summary else f"{head}."
 
 
 def _terminate_tree(proc: subprocess.Popen[str]) -> None:
@@ -357,11 +755,78 @@ def _batch_command() -> list[str]:
     return [sys.executable, "-c", "from bfs2.cli import main; main()"]
 
 
+def json_safe(value: Any, *, depth: int = 4) -> Any:
+    """``value`` reduced to what a tool result can carry: JSON types, at most ``depth`` levels deep.
+
+    Page jobs return what their page renders (an auto-tune result object, a list of paths), which
+    the MCP response cannot serialize. Objects become their public attributes, then a short repr.
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value if not isinstance(value, str) else value[:2000]
+    if isinstance(value, Path):
+        return str(value)
+    if depth <= 0:
+        return repr(value)[:200]
+    if isinstance(value, dict):
+        return {str(k): json_safe(v, depth=depth - 1) for k, v in list(value.items())[:100]}
+    if isinstance(value, (list, tuple, set)):
+        return [json_safe(v, depth=depth - 1) for v in list(value)[:100]]
+    if isinstance(value, enum.Enum):
+        return json_safe(value.value, depth=depth - 1)
+    fields = getattr(value, "__dict__", None)
+    if isinstance(fields, dict) and fields:
+        return {k: json_safe(v, depth=depth - 1) for k, v in fields.items() if not k.startswith("_")}
+    return repr(value)[:200]
+
+
+def press_refusal(button: str, params: dict[str, str], project_root: Path) -> str | None:
+    """Why Claude must not press ``button`` now, or None.
+
+    A Pipeline-page run sequences its stages in the BFS tab's script run: pressing anything on
+    another page reruns that tab and detaches the run. Publishing runs (network copy, replacing
+    published OME-Zarr stores) are the user's own decision.
+    """
+    page = BUTTONS[button][0]
+    run = pipeline_run(project_root)
+    outcome = None if run is None else run.get("outcome")
+    if run is not None and (outcome is None or str(outcome).startswith("detached")):
+        stage = run.get("current") or "starting"
+        if button == "run_pipeline":
+            # A second press would start a second sequence beside the one in flight (or the one that resumes).
+            return (
+                f"A Pipeline-page run is already in progress (stage {stage}). Follow it with bfs_job_status, or "
+                "press stop_pipeline first if the user wants to start over."
+            )
+        if page != "pipeline":
+            return (
+                f"A Pipeline-page run is in progress (stage {stage}). Pressing a button on the {page} page would "
+                "take the tab away from the Pipeline page, which starts its remaining stages (a detached run "
+                "resumes only while the Pipeline page is open). Wait for it (bfs_job_status) or press "
+                "stop_pipeline first."
+            )
+    if button == "run_pipeline" and str(params.get("pipeline_run_postprocess", "")).strip().lower() not in _TRUE:
+        return None
+    reasons = []
+    if button in _OVERWRITING_BUTTONS and str(params.get("post_overwrite", "")).strip().lower() in _TRUE:
+        reasons.append("post_overwrite is on, so it would replace published OME-Zarr stores")
+    if button in _NETWORK_COPY_BUTTONS and str(params.get("post_network_base", "")).strip():
+        reasons.append(f"post_network_base is set, so it would copy outputs to {params['post_network_base']}")
+    if not reasons:
+        return None
+    return (
+        "Not pressed: "
+        + "; ".join(reasons)
+        + ". Publishing is the user's decision: explain this and ask them to press it themselves, or turn those "
+        "settings off first."
+    )
+
+
 class AssistantTools:
     """Tool methods registered on the MCP server; ``session`` supplies the project and its params CSV."""
 
     TOOL_NAMES = (
         "bfs_status",
+        "bfs_set_project",
         "bfs_inspect_data",
         "bfs_make_file_list",
         "bfs_list_params",
@@ -390,15 +855,40 @@ class AssistantTools:
         self.request_id = request_id
         self._procs: dict[str, subprocess.Popen[str]] = {}
         self._procs_lock = threading.Lock()
+        #: Load Data's metadata dict per input path, for the parameter rules (header reads only).
+        self._metadata_cache: dict[str, dict[str, Any] | None] = {}
+        #: The instrument fields of each raw input, for the tracking profile (one header read each).
+        self._profile_metadata_cache: dict[str | None, dict[str, str]] = {}
+        #: User messages that already ran an unconfirmed CPU sweep, and the last CPU sweep's seconds per case.
+        self._cpu_sweep_requests: set[str | None] = set()
+        self._cpu_seconds_per_case: float | None = None
 
     @property
     def project_root(self) -> Path:
         return self.session.project_root
 
+    def run_mode(self) -> str:
+        """The run mode of the request being answered ("app" or "background")."""
+        return self.session.request_run_mode(self.request_id())
+
+    def _app_mode_refusal(self, tool: str, instead: str) -> dict[str, Any] | None:
+        """The refusal a background-run tool returns while the user has Claude drive the app."""
+        if self.run_mode() != "app":
+            return None
+        return {
+            "ok": False,
+            "status": "refused",
+            "run_mode": "app",
+            "error": (
+                f"{tool} runs in the background, and the user chose 'Drive the app' (Runs, next to the model "
+                f"picker). {instead} Or ask the user to switch Runs to 'Run in the background'."
+            ),
+        }
+
     # ------------------------------------------------------------------ inspect
     @structured_errors
     def bfs_status(self) -> dict[str, Any]:
-        """Project overview: input path and mode, channel and calibration settings, which stages have outputs on disk, which stages the Pipeline page runs, pending proposals and background jobs. Call this first."""
+        """Project overview: input path and mode, channel and calibration settings, which stages have outputs on disk, which stages the Pipeline page runs, pending proposals, the run mode the user chose, the Pipeline page's run and every background job (yours and the pages'). Call this first."""
         from bfs2.ui.streamlit_app.state import auto_detect_completed_stages
 
         params = self.session.current_params()
@@ -415,9 +905,10 @@ class AssistantTools:
             "num_timepoints",
         )
         pipeline = {k.removeprefix("pipeline_run_"): params.get(k, "") for k in params if k.startswith("pipeline_run_")}
-        return {
+        status: dict[str, Any] = {
             "ok": True,
             "project_root": str(self.project_root),
+            "project_is_default": self._project_is_default(),
             "params_csv": str(self.session.params_csv),
             "input": {k: params.get(k, "") for k in keys},
             "stages_with_outputs": auto_detect_completed_stages(self.project_root),
@@ -426,8 +917,16 @@ class AssistantTools:
                 {"name": p.name, "current": p.current, "value": p.value} for p in self.session.pending_proposals()
             ],
             "auto_apply": self.session.auto_apply,
+            "run_mode": self.run_mode(),
+            "pipeline_run": self._pipeline_view(),
             "jobs": [self._job_view(job, log_lines=3) for job in jobs_for_project(self.project_root)],
         }
+        if status["project_is_default"]:
+            status["note"] = (
+                "No project folder is chosen (BFS2's default folder). Once you know the input, set one with "
+                "bfs_set_project before running anything; it keeps the settings made so far."
+            )
+        return status
 
     @structured_errors
     def bfs_inspect_data(self, path: str | None = None, scene: int | None = None) -> dict[str, Any]:
@@ -499,7 +998,7 @@ class AssistantTools:
     def bfs_list_params(
         self, stage: str | None = None, query: str | None = None, names: list[str] | None = None, limit: int = 60
     ) -> dict[str, Any]:
-        """Look up processing parameters: name, registry stage, owning GUI page, current value, default, type and description. Filter by registry stage (io, metadata, preprocessing, denoise, segment, features, classification, track, plugins, postprocess, visualization, pipeline), a text query over names and descriptions, or exact names. Without filters returns the stage list."""
+        """Look up processing parameters: name, registry stage, owning GUI page, current value, default, type, description and, for settings BFS2 derives or a stage requires, depends (when it is set automatically, when it is required). Filter by registry stage (io, metadata, preprocessing, denoise, segment, features, classification, track, plugins, postprocess, visualization, pipeline), a text query over names and descriptions, or exact names. Without filters returns the stage list."""
         params = self.session.current_params()
         rows = list(DEFAULT_PARAMS)
         if names:
@@ -529,6 +1028,7 @@ class AssistantTools:
                     "default": r["Value"],
                     "type": param_kind(r["Value"]) if r["Value"] else "text",
                     "description": r["Description"],
+                    **({"depends": PARAM_DEPENDENCIES[r["Parameter"]]} if r["Parameter"] in PARAM_DEPENDENCIES else {}),
                 }
                 for r in rows[:limit]
             ],
@@ -537,7 +1037,7 @@ class AssistantTools:
     # ------------------------------------------------------------------ configure
     @structured_errors
     def bfs_propose_params(self, changes: list[ParamChange]) -> dict[str, Any]:
-        """Change parameters. With the user's default setting they are saved at once (status "applied") and shown on their page with the reason and an Undo button; if the user switched that off they wait on Home for Apply or Reject. Every change needs a reason and evidence. Checks names, true/false and numeric values and listed choices (types are inferred from the defaults, so notes flag doubtful cases); nothing is proposed if any change is invalid."""
+        """Change parameters. With the user's default setting they are saved at once (status "applied") and shown on their page with the reason and an Undo button; if the user switched that off they wait on Home for Apply or Reject. Every change needs a reason and evidence. Checks names, true/false and numeric values and listed choices (types are inferred from the defaults, so notes flag doubtful cases); nothing is proposed if any change is invalid. Propose only what the user's goal needs: BFS2 then sets the settings that follow from them and from the input's metadata (channel count and names, voxel sizes, anisotropy ratio, label-free channel indices) the way the GUI pages do, and lists them under derived with reasons; tell the user about those too. For lattice light-sheet data it also applies the lattice tracking profile once, as the Track page does, and reports it under tracking_profile (the settings it set and the user's own values it kept)."""
         if not changes:
             raise ValueError("No changes given.")
         errors: list[str] = []
@@ -565,14 +1065,120 @@ class AssistantTools:
             )
         if errors:
             return {"ok": False, "error": "No changes were proposed. Fix these and call again: " + " | ".join(errors)}
-        created = self.session.propose(prepared, request_id=self.request_id())
+        derived, metadata_note = self._derived_changes(prepared)
+        merged = {**self.session.current_params(), **{c["name"]: c["value"] for c in prepared + derived}}
+        profile, profile_report = self._tracking_profile_changes(merged, {c["name"] for c in prepared})
+        created, kept = self._propose_visibly(prepared + derived + profile)
         applied = self.session.auto_apply
-        return {
+        result: dict[str, Any] = {
             "ok": True,
             "notes": notes,
             "status": "applied" if applied else "awaiting user approval on the Home page",
             "proposals": [{"name": p.name, "current": p.current, "value": p.value} for p in created],
+            **kept,
         }
+        if derived:
+            # Tell the user: these were not asked for, and each says why it follows.
+            # The voxel provenance records (``*_from_file``) are bookkeeping, not settings to explain.
+            result["derived"] = [
+                {"name": d["name"], "value": d["value"], "reason": d["reason"]}
+                for d in derived
+                if not d["name"].endswith("_from_file")
+            ]
+        if metadata_note:
+            result["metadata_note"] = metadata_note
+        if profile_report:
+            result["tracking_profile"] = profile_report
+        return result
+
+    def _propose_visibly(self, items: list[dict[str, str]]) -> tuple[list[Any], dict[str, Any]]:
+        """Propose ``items``, opening each setting's page and tab in the BFS tab first, one tab at a time.
+
+        A setting changed on a tab the page is not showing changes out of the user's sight (a
+        label-free setting while Preprocessing shows Black Reference). With auto-apply on, the
+        changes are grouped by the page and tab that draw them (``setting_tabs``, read from the pages'
+        source) and applied group by group: the tab opens the group's page and tab, then the group is
+        applied, and the next group waits until the tab has shown it. With no BFS tab listening the
+        groups go through without waiting; with auto-apply off they wait on Home as before. Returns the
+        proposals and what :meth:`_keep_applied` reports.
+        """
+        if not items:
+            return [], {}
+        if not self.session.auto_apply:
+            return self.session.propose(items, request_id=self.request_id()), {}
+        groups = view_groups(items)
+        created: list[Any] = []
+        views = list(groups)
+        for index, view in enumerate(views):
+            page, tab = view
+            if page is not None:
+                self.session.request_navigation(page, tab)
+                self._wait_for_tab(lambda: not self.session.navigation_waiting())
+                # The change lands only once the page is drawn: written while the tab is still drawing it,
+                # the page's widgets mount with the old values and their callbacks write those back
+                # (seen live: Load Data put the old input back over Claude's).
+                self._wait_for_tab(self.session.opened_page_drawn, TAB_DRAW_WAIT_SECONDS)
+            created.extend(self.session.propose(groups[view], request_id=self.request_id()))
+            if index < len(views) - 1:
+                # The tab must finish drawing this group's change before it is sent to the next tab. A
+                # poll is not enough: the watcher fragment polls before the rerun that draws the change.
+                self._wait_for_tab(
+                    functools.partial(self._tab_drew, self.session.params_revision), TAB_DRAW_WAIT_SECONDS
+                )
+        return created, self._keep_applied(created)
+
+    def _keep_applied(self, created: list[Any]) -> dict[str, Any]:
+        """Re-apply, once, any applied setting the open BFS tab wrote back over.
+
+        A page's widget can resend the value it showed before Claude's change when the tab reruns
+        (seen live: the Pipeline page's input box put the old input back a second after Claude set
+        it, and the tool had already said "applied"). Waits for the tab to draw the last change,
+        compares the saved values, and applies the reverted ones again. Returns ``{}`` when every
+        change held, else ``reapplied`` and, for any reverted twice, ``not_kept``.
+        """
+        if not created or not self.session.tab_listening():
+            return {}
+        self._wait_for_tab(functools.partial(self._tab_drew, self.session.params_revision), TAB_DRAW_WAIT_SECONDS)
+        reverted = self._reverted(created)
+        if not reverted:
+            return {}
+        logger.warning("The BFS tab wrote back %s over Claude's change; applying it again", [p.name for p in reverted])
+        again = self.session.propose(
+            [
+                {"name": p.name, "stage": p.stage, "value": p.value, "reason": p.reason, "evidence": p.evidence}
+                for p in reverted
+            ],
+            request_id=self.request_id(),
+        )
+        self._wait_for_tab(functools.partial(self._tab_drew, self.session.params_revision), TAB_DRAW_WAIT_SECONDS)
+        still = [p.name for p in self._reverted(again)]
+        report: dict[str, Any] = {"reapplied": [p.name for p in reverted if p.name not in still]}
+        if still:
+            report["not_kept"] = still
+            report["kept_note"] = (
+                f"The user's BFS2 tab wrote back the previous value of {', '.join(still)} twice. Tell the user, "
+                "and ask them to check the setting on its page."
+            )
+        return report
+
+    def _reverted(self, proposals: list[Any]) -> list[Any]:
+        """The applied proposals whose saved value is no longer the one applied."""
+        saved = self.session.current_params()
+        return [
+            p
+            for p in proposals
+            if p.status == "applied" and str(saved.get(p.name, "")).strip().lower() != str(p.value).strip().lower()
+        ]
+
+    def _tab_drew(self, revision: int) -> bool:
+        return self.session.drawn_revision() >= revision
+
+    def _wait_for_tab(self, done: Callable[[], bool], seconds: float | None = None) -> None:
+        """Wait (at most ``seconds``, default TAB_WAIT_SECONDS) for a listening BFS tab to reach ``done``;
+        no tab, no wait."""
+        deadline = time.monotonic() + (TAB_WAIT_SECONDS if seconds is None else seconds)
+        while self.session.tab_listening() and not done() and time.monotonic() < deadline:
+            time.sleep(0.1)
 
     @structured_errors
     def bfs_focus_page(self, page: Page) -> dict[str, Any]:
@@ -580,9 +1186,67 @@ class AssistantTools:
         self.session.request_navigation(page)
         return {"ok": True, "page": page}
 
+    def _run_press_stages(self, button: str, params: dict[str, str]) -> list[str] | None:
+        """The pipeline stages a Run button starts (the Pipeline page's own rule for run_pipeline), or None."""
+        if button == "run_pipeline":
+            from bfs2.ui.streamlit_app.pages.pipeline import _compute_enabled_stages, _filter_stages_from_continue
+
+            continue_from = str(params.get("pipeline_continue_from", "") or "beginning")
+            return _filter_stages_from_continue(_compute_enabled_stages(params), continue_from)
+        stages = RUN_BUTTON_STAGES.get(button)
+        return list(stages) if stages is not None else None
+
+    def _run_press_refusal(self, button: str, page: str, confirm_overwrite: bool) -> dict[str, Any] | None:
+        """Why a Run button must not be pressed yet: a stage would fail at start, or it would replace
+        existing outputs the user has not agreed to replace. None for other buttons, or when it may run."""
+        params = self.session.current_params()
+        stages = self._run_press_stages(button, params)
+        if not stages:
+            return None
+        gate = self.preflight_gate(stages)
+        if gate is not None:
+            return {**gate, "button": button, "page": page, "status": "refused", "detail": gate["error"]}
+        if confirm_overwrite:
+            return None
+        effective = params
+        if button == "run_pipeline" and str(params.get("pipeline_force_rerun", "")).strip().lower() in _TRUE:
+            # Force Rerun All overrides every stage's skip-if-exists for the run.
+            effective = {**params, **{k: "False" for keys in _SKIP_KEYS.values() for k in keys}}
+        overwrites = stages_that_overwrite(self.project_root, stages, effective)
+        if not overwrites:
+            return None
+        detail = (
+            f"Not pressed: this run would replace the project's existing {', '.join(overwrites)} outputs in "
+            f"{self.project_root}. Tell the user what would be replaced and ask them; press again with "
+            "confirm_overwrite=True only once they agree (or they can turn on the stage's skip-if-exists setting)."
+        )
+        return {
+            "ok": False,
+            "button": button,
+            "page": page,
+            "status": "refused",
+            "started": False,
+            "would_overwrite": overwrites,
+            "existing_outputs": existing_output_notes(self.project_root, stages, force=False, params=effective),
+            "detail": detail,
+            "error": detail,
+        }
+
     @structured_errors
-    def bfs_press_button(self, button: Button, scene: int | None = None) -> dict[str, Any]:
-        """Click a button in the user's BFS2 tab, as if they clicked it; the tab opens the button's page first. Buttons (Load Data page): load_preview (Load Preview: shows one scene at the chosen timepoint, Z and channels; scene picks which, 0-based, so press again with the next scene to show another), calculate_crop and calculate_crop_all_scenes (single-file mode), crop_this_file and crop_all_files (file-list mode). Settings the button reads must be saved first with bfs_propose_params. Returns status pressed (the click ran; its work continues in the page), not_shown (the page did not draw the button, e.g. no channel selected, the other input mode or crop off; detail says what is known), failed (e.g. no such scene) or no_tab (no BFS2 tab took it: the user must open one). You cannot see the result: ask the user what it shows."""
+    def bfs_press_button(
+        self, button: Button, scene: int | None = None, confirm_overwrite: bool = False
+    ) -> dict[str, Any]:
+        """Click a button in the user's BFS2 tab, as if they clicked it: the tab opens the button's page (and tab) first, so the user watches the click and its result. Settings the button reads must be saved first with bfs_propose_params; stage runs use the saved settings and show their progress on the page.
+        Load Data: load_preview (one scene at the chosen timepoint, Z and channels; scene picks which, 0-based), calculate_crop and calculate_crop_all_scenes (single-file mode), crop_this_file and crop_all_files (file-list mode).
+        Pipeline: run_pipeline (Save & Run Pipeline: runs the stages ticked by pipeline_run_*, from pipeline_continue_from, with pipeline_force_rerun / pipeline_dry_run / pipeline_use_gpu / pipeline_continue_on_error; refused while a pipeline run is in progress), stop_pipeline (stops the run: the running stage stops at its next item and no later stage starts), load_pipeline_file_list (loads csv_filepath for 'CSV File of Paths' mode).
+        Preprocessing: run_preprocessing / stop_preprocessing (the enabled steps: blackref_enabled, zatt_enabled, denoise_enabled, label_free_enabled); Denoise tab: optimize_contrast (computes the const_ch recast from denoise float-stats and SAVES it itself: const_ch*_raw_max/out_min/out_max and denoise_method, or per-position columns in the file list; these changes get no Undo in the Claude panel, so tell the user first), analyze_preprocessing_inputs and analyze_preprocessing_outputs (intensity histograms), profile_denoise (denoise_profile_* on a sample), generate_alignment_matrix (bead stack -> channel alignment; replaces configs/channel_alignment.json); Label-Free tab: generate_label_free_stats (one timepoint).
+        Segmentation: run_segmentation / stop_segmentation (seg_* settings), run_structure_segmentation.
+        Features: run_features / stop_features (feat_* settings).
+        Classification: compute_feature_curve, train_classifier, evaluate_classifier (cls_* settings, annotated data), predict_cells.
+        Tracking: run_tracking / stop_tracking (track_* settings), auto_tune_tracking (estimates from track_masks_folder; read them with bfs_job_status('auto_tuning') and set them with bfs_propose_params), estimate_search_radius, analyze_tracking_refinements.
+        Plugins: run_plugins / stop_plugins. Postprocessing: convert_to_omezarr / stop_conversion, generate_manifest, run_all_postprocessing (post_* settings). Visualize: load_visualize_preview.
+        Run buttons that start stages (run_pipeline, run_preprocessing, run_segmentation, run_features, run_tracking, run_plugins, run_all_postprocessing) first pass the same checks as bfs_run_pipeline: no project chosen or a stage that would fail at start is refused with ready=false and the fixes (apply them with bfs_check_setup); a run that would replace a stage's existing outputs (no skip-if-exists setting on, or pipeline_force_rerun) is refused with would_overwrite: ask the user, and press again with confirm_overwrite=True only once they agree.
+        Returns status pressed (the click ran; the run continues on the page: follow it with bfs_job_status), not_shown (the page did not draw the button; detail says when it does), failed (e.g. no such scene, or the button is disabled), refused (not pressed, detail says why) or no_tab (no BFS2 tab took it)."""
         if button not in BUTTONS:
             return {"ok": False, "error": f"Unknown button {button!r}. Choose one of: {', '.join(BUTTONS)}"}
         if scene is not None and button != "load_preview":
@@ -590,7 +1254,14 @@ class AssistantTools:
         if scene is not None and scene < 0:
             return {"ok": False, "error": "scene is 0-based and cannot be negative"}
         page, key = BUTTONS[button]
-        press_id = self.session.request_press(page, key, scene=scene)
+        refusal = press_refusal(button, self.session.current_params(), self.project_root)
+        if refusal is not None:
+            return {"ok": False, "button": button, "page": page, "status": "refused", "detail": refusal}
+        if (run_refusal := self._run_press_refusal(button, page, confirm_overwrite)) is not None:
+            return run_refusal
+        press_id = self.session.request_press(
+            page, key, scene=scene, tab=BUTTON_TABS.get(button), hint=BUTTON_SHOWN_WHEN.get(button, "")
+        )
         deadline = time.monotonic() + PRESS_WAIT_SECONDS
         while (result := self.session.press_result(press_id)) is None and time.monotonic() < deadline:
             time.sleep(0.25)
@@ -613,22 +1284,61 @@ class AssistantTools:
 
     # ------------------------------------------------------------------ check and optimize
     @structured_errors
-    def bfs_check_setup(self, stages: list[Stage] | None = None) -> dict[str, Any]:
-        """Check the saved parameters before a run: required values that are empty, metadata mismatches (anisotropy, channel indices out of range) and red flags in existing outputs (masks with zero objects, empty feature tables)."""
+    def bfs_check_setup(self, stages: list[Stage] | None = None, apply_fixes: bool = True) -> dict[str, Any]:
+        """Check the saved parameters before a run, without running anything: every check the chosen stages make when they start (required values, channel indices, Z calibration, label-free models), a simulated stage chain (the folders and channels each stage will write, so a stage reading an input no earlier stage makes is caught), metadata mismatches and red flags in existing outputs. stages defaults to the stages the Pipeline page runs. With apply_fixes (default) the fixes BFS2 can derive (from the data or other settings) are applied through the same path as bfs_propose_params and listed under applied_fixes; what is left needs a choice from you or the user. For lattice light-sheet data the lattice tracking profile is applied with them, once, and reported under tracking_profile. ready=true means the run can start."""
         from bfs2.tuning.analyze import analyze_params
 
-        chosen = list(stages or ["preprocess", "segment", "features", "track"])
+        chosen = list(stages or self._enabled_stages())
+        report = self._preflight(chosen)
+        applied: list[dict[str, str]] = []
+        kept: dict[str, Any] = {}
+        fix_items = [
+            {
+                "name": f.key,
+                "stage": _REGISTRY[f.key]["Stage"],
+                "value": f.value,
+                "reason": f.reason,
+                "evidence": "bfs_check_setup: derived by BFS2 (same rule as the GUI)",
+            }
+            for f in report.fixes()
+            if f.key in _REGISTRY
+        ]
+        # Read against the input the fixes leave behind (a fix can point raw at a TIFF's folder).
+        profile, profile_report = self._tracking_profile_changes(
+            {**self.session.current_params(), **{i["name"]: i["value"] for i in fix_items}}
+        )
+        proposed = apply_fixes and bool(fix_items or profile)
+        if proposed:
+            created, kept = self._propose_visibly(fix_items + profile)
+            profile_names = {i["name"] for i in profile}
+            applied = [
+                {"name": p.name, "value": p.value, "reason": p.reason} for p in created if p.name not in profile_names
+            ]
+            if self.session.auto_apply:
+                report = self._preflight(chosen)
         dataset = self._dataset_csv(name="check", max_files=1)
         findings = analyze_params(
             self.session.params_csv, stages=chosen, dataset_csv=dataset, project_root=self.project_root
         )
-        return {
+        result = {
             "ok": True,
-            "stages": chosen,
+            **report.to_dict(),
             "findings": [
                 {"severity": f.severity, "category": f.category, "message": f.message, "fix": f.fix} for f in findings
             ],
         }
+        status = "applied" if self.session.auto_apply else "awaiting user approval on the Home page"
+        if applied:
+            result["applied_fixes"] = applied
+        if proposed:
+            result.update(kept)
+            result["applied_status"] = status
+        if profile_report:
+            result["tracking_profile"] = {
+                **profile_report,
+                "status": status if proposed else "not applied: apply_fixes is off",
+            }
+        return result
 
     @structured_errors
     def bfs_tune_grid(
@@ -641,10 +1351,15 @@ class AssistantTools:
         max_combos: int = 12,
         gpu: bool = True,
         wait_seconds: int = 900,
+        confirm_cpu: bool = False,
     ) -> dict[str, Any]:
-        """Grid-sweep segmentation parameters on a small subset and rank the combinations by an output count (num_objects = mean objects per mask, total_objects, num_masks). grid uses 'name=v1,v2; other=v3,v4'. The subset (max_files, timepoints '1-2', 1-based) is preprocessed once with the saved parameters, then each combination segments it. Runs as a background job; returns the ranking when it finishes within wait_seconds, otherwise poll bfs_job_status('tune'). A count is not a quality score: explain what it does and does not show."""
+        """Grid-sweep segmentation parameters on a small subset and rank the combinations by an output count (num_objects = mean objects per mask, total_objects, num_masks). grid uses 'name=v1,v2; other=v3,v4'. The subset (max_files, timepoints '1-2', 1-based) is preprocessed once with the saved parameters, then each combination segments it. Runs as a background job in tuning/ (not the project's outputs), in either run mode: tell the user before starting it. Returns the ranking when it finishes within wait_seconds, otherwise poll bfs_job_status('tune'). A count is not a quality score: explain what it does and does not show. Without a GPU (no CUDA, or gpu=False) segmentation is slow: unless confirm_cpu, a sweep runs only its first 2 combinations, at most once per user message, and its result states the measured seconds per case and the estimated time for the rest; ask the user before calling again with confirm_cpu=True."""
         from bfs2.tuning.grid import expand_grid, parse_grid_spec
         from bfs2.tuning.runner import _default_stage_runner, rank_results, results_to_rows, run_grid
+
+        # Its scratch outputs go under the project folder, never BFS2's default one.
+        if (refusal := self._no_project_refusal()) is not None:
+            return refusal
 
         max_combos = max(1, min(int(max_combos), 48))
         combos = expand_grid(parse_grid_spec(grid))
@@ -652,6 +1367,26 @@ class AssistantTools:
             raise ValueError(
                 f"The grid has {len(combos)} combinations but max_combos is {max_combos} (at most 48); narrow the grid."
             )
+        on_cpu = not gpu or not cuda_available()
+        grid_size = len(combos)
+        if on_cpu and not confirm_cpu:
+            if self.request_id() in self._cpu_sweep_requests:
+                measured = (
+                    f" The last CPU sweep took {self._cpu_seconds_per_case:.0f} s per combination, so these "
+                    f"{grid_size} would take about {grid_size * self._cpu_seconds_per_case / 60:.0f} min."
+                    if self._cpu_seconds_per_case
+                    else ""
+                )
+                return {
+                    "ok": False,
+                    "needs_confirmation": True,
+                    "cpu": True,
+                    "error": "Not started: no GPU, and a CPU sweep already ran for this message." + measured + " "
+                    "Ask the user whether to spend that time (then call again with confirm_cpu=True), or stop "
+                    "here and report what the sweep showed.",
+                }
+            self._cpu_sweep_requests.add(self.request_id())
+            combos = combos[:CPU_SWEEP_MAX_COMBOS]
         dataset = self._dataset_csv(name="tune", max_files=max_files, timepoints=timepoints)
         scratch = self.project_root / "tuning" / f"assistant_segment_{time.strftime('%Y%m%d_%H%M%S')}"
         subset = scratch / "_subset"
@@ -667,6 +1402,8 @@ class AssistantTools:
             str(subset),
             f"--gpu={gpu}",
         ]
+
+        case_seconds: list[float] = []
 
         def work(job: JobState) -> dict[str, Any]:
             job.update(total=len(combos) + 1, completed=0, current="Preprocessing the subset")
@@ -688,7 +1425,9 @@ class AssistantTools:
                     return False, "stopped by request"
                 # A copy, not a link: directory symlinks need extra rights on Windows.
                 shutil.copytree(subset / "preprocessed", Path(output_dir) / "preprocessed", dirs_exist_ok=True)
+                started = time.monotonic()
                 ok, tail = runner(params_csv, dataset_csv, stage, output_dir, use_gpu)
+                case_seconds.append(time.monotonic() - started)
                 job.update(completed=job.completed + 1, current=f"combination {job.completed}/{len(combos)} done")
                 return ok, tail
 
@@ -705,12 +1444,29 @@ class AssistantTools:
             )
             rows = results_to_rows(rank_results(results, maximize=maximize))
             pd.DataFrame(rows).to_csv(scratch / "ranking.csv", index=False)
-            return {
+            report: dict[str, Any] = {
                 "ok": any(r.ok for r in results),
                 "stopped": job.stop_requested,
                 "ranking": rows,
                 "scratch_dir": str(scratch),
             }
+            if on_cpu and case_seconds:
+                per_case = sum(case_seconds) / len(case_seconds)
+                self._cpu_seconds_per_case = per_case
+                left = grid_size - len(combos)
+                report["cpu"] = {
+                    "seconds_per_case": round(per_case),
+                    "cases_run": len(case_seconds),
+                    "cases_left": left,
+                    "estimated_minutes_for_the_rest": round(left * per_case / 60),
+                }
+                if left:
+                    report["note"] = (
+                        f"No GPU: ran {len(combos)} of {grid_size} combinations ({per_case:.0f} s each, measured). "
+                        f"The other {left} would take about {left * per_case / 60:.0f} min; ask the user before "
+                        "running them with confirm_cpu=True."
+                    )
+            return report
 
         job = self._start("tune", work)
         return self._wait_and_report(job, wait_seconds)
@@ -725,9 +1481,13 @@ class AssistantTools:
         gpu: bool = True,
         wait_seconds: int = 900,
     ) -> dict[str, Any]:
-        """Measure preprocessing contrast (up to 6 stacks per step and channel, 16 evenly spaced Z planes each) on a small subset, optionally sweeping preprocessing/denoise parameters (grid 'selfcal_black_k=2,3,4; selfcal_headroom=0.2,0.4'). Each combination preprocesses the subset (max_files, timepoints '1-2', 1-based) and reports, per output step and channel: the fraction of pixels saturated at 65535 (clipped bright nuclei), the fraction at 0 (clipped background), P1/P50/P99.9 and the share of the uint16 range between P1 and P99.9. When denoise wrote float-stats sidecars it also returns the batch-norm Constant Rescaling recast (const_ch raw_max/out_min/out_max) this subset implies. Nothing is ranked: explain the trade-off (a higher black point clips dim background and dim nuclei; more headroom avoids saturating bright nuclei but compresses the rest). Runs as a background job; poll bfs_job_status('preprocess')."""
+        """Measure preprocessing contrast (up to 6 stacks per step and channel, 16 evenly spaced Z planes each) on a small subset, optionally sweeping preprocessing/denoise parameters (grid 'selfcal_black_k=2,3,4; selfcal_headroom=0.2,0.4'). Each combination preprocesses the subset (max_files, timepoints '1-2', 1-based) and reports, per output step and channel: the fraction of pixels saturated at 65535 (clipped bright nuclei), the fraction at 0 (clipped background), P1/P50/P99.9 and the share of the uint16 range between P1 and P99.9. When denoise wrote float-stats sidecars it also returns the batch-norm Constant Rescaling recast (const_ch raw_max/out_min/out_max) this subset implies. Nothing is ranked: explain the trade-off (a higher black point clips dim background and dim nuclei; more headroom avoids saturating bright nuclei but compresses the rest). Runs as a background job in tuning/ (not the project's outputs), in either run mode: tell the user before starting it. Poll bfs_job_status('preprocess')."""
         from bfs2.tuning.grid import expand_grid, parse_grid_spec
         from bfs2.tuning.runner import derive_params_csv
+
+        # Its scratch outputs go under the project folder, never BFS2's default one.
+        if (refusal := self._no_project_refusal()) is not None:
+            return refusal
 
         max_combos = max(1, min(int(max_combos), 12))
         combos = expand_grid(parse_grid_spec(grid)) if grid else [{}]
@@ -792,9 +1552,17 @@ class AssistantTools:
     def bfs_auto_tune_tracking(
         self, mask_dir: str | None = None, profile: str = "auto", run_dynamic: bool = True, wait_seconds: int = 600
     ) -> dict[str, Any]:
-        """Estimate tracking parameters from segmentation masks (object sizes, spacing and, with run_dynamic, a first-pass tracking of motion). Returns each estimate with its confidence and rationale, the detected data profile and a quality score. mask_dir defaults to the track_masks_folder parameter, or segmented/ under the project."""
+        """Estimate tracking parameters from segmentation masks (object sizes, spacing and, with run_dynamic, a first-pass tracking of motion). Returns each estimate with its confidence and rationale, the detected data profile and a quality score. mask_dir defaults to the track_masks_folder parameter, or segmented/ under the project. Background run mode only: when the user has Claude drive the app, press auto_tune_tracking on the Track page instead."""
         from bfs2.tracking.auto_tuner import run_auto_tuning
 
+        refused = self._app_mode_refusal(
+            "bfs_auto_tune_tracking",
+            "The Track page has its own Auto-Tune: press it with bfs_press_button('auto_tune_tracking') (it reads "
+            "track_masks_folder), read "
+            "the estimates with bfs_job_status('auto_tuning') and set the ones to keep with bfs_propose_params.",
+        )
+        if refused is not None:
+            return refused
         params = self.session.current_params()
         folder = mask_dir or params.get("track_masks_folder") or "segmented"
         masks = Path(folder) if Path(folder).is_absolute() else self.project_root / folder
@@ -853,33 +1621,73 @@ class AssistantTools:
         timepoints: str | None = None,
         scene: str | None = None,
         trial_name: str | None = None,
+        separate_trial: bool = False,
         force: bool = False,
         gpu: bool = True,
         wait_seconds: int = 0,
     ) -> dict[str, Any]:
-        """Run pipeline stages headless with the SAVED parameters (proposals the user has not applied are not used). Every run is logged: its result carries run_id and outcome (ok, failed, qc_fail or stopped) with the QC metrics and any threshold it missed. With max_files, timepoints ('1-3', 1-based inclusive), scene or trial_name it is a trial: outputs go to a fresh assistant_trials/<name>/ so the project's own outputs are untouched, and the stages each requested stage needs are added (a segment trial also preprocesses, since the subset is cut at preprocessing). Without them it processes the whole input into the project. Runs as a background job visible in the sidebar; returns at once (or after wait_seconds). force re-runs stages whose outputs exist."""
+        """Run pipeline stages headless with the SAVED parameters (proposals the user has not applied are not used), into the PROJECT folder, the same layout a run from the app writes, so the app marks each stage done as it finishes. max_files, timepoints ('1-3', 1-based inclusive) and scene cut the input down to a subset, still written into the project; without them the run uses the input exactly as Load Data saved it (its selected files, timepoint range and scenes). A stage another needs is added when the project has no outputs for it yet (added_stages). existing_outputs says, per stage, what the project already holds and what this run will skip or overwrite there; tell the user. A run that would replace a stage's existing outputs (no skip-if-exists setting on) does not start: it returns started false with would_overwrite, and runs once you pass force=True. A subset only cuts preprocessing: in a project already preprocessed, segmentation and later stages read every preprocessed image (existing_outputs says so). Only for a side-by-side comparison that must leave the project untouched, pass separate_trial=True (or a trial_name): outputs then go to a fresh assistant_trials/<name>/ with every needed stage added, and the app shows it as a finished trial without marking project stages. Every run is logged: its result carries run_id and outcome (ok, failed, qc_fail or stopped) with the QC metrics and any threshold it missed. Runs as a background job shown in the sidebar with its current stage; returns at once (or after wait_seconds). force confirms replacing existing outputs and clears the stages' checkpoints so checkpointed files run again (the skip-if-exists settings still keep outputs that exist). It first runs the same checks as bfs_check_setup and refuses (ready=false, with the fixes) when a stage would fail at start; it also refuses while no project folder is chosen (set one with bfs_set_project). Background run mode only: when the user has Claude drive the app it is refused; run stages with bfs_press_button instead."""
+        refused = self._app_mode_refusal(
+            "bfs_run_pipeline",
+            "Run it on the page with bfs_press_button: save the steps (pipeline_run_*) with bfs_propose_params and "
+            "press run_pipeline, or press a stage page's run button (run_segmentation, ...), then follow it with "
+            "bfs_job_status.",
+        )
+        if refused is not None:
+            return refused
         unknown = [s for s in stages if s not in PIPELINE_STAGES]
         if not stages or unknown:
             raise ValueError(f"Choose stages from {', '.join(PIPELINE_STAGES)}.")
+        if (refusal := self._no_project_refusal()) is not None:
+            return refusal
         busy = [job.stage for job in jobs_for_project(self.project_root) if job.is_active]
         if busy:
             raise JobAlreadyRunning(
                 f"Background work is still running for this project ({', '.join(busy)}); wait for it or stop it first."
             )
-        trial = bool(max_files or timepoints or scene or trial_name)
+        trial = bool(separate_trial or trial_name)
         name = re.sub(r"[^A-Za-z0-9_-]+", "_", trial_name or "").strip("_") or time.strftime("trial_%Y%m%d_%H%M%S")
         output_dir = self.project_root / "assistant_trials" / name if trial else self.project_root
         if trial and output_dir.exists():
             # Reusing a name must not score outputs a previous trial left behind.
             name = f"{name}_{time.strftime('%Y%m%d_%H%M%S')}"
             output_dir = output_dir.with_name(name)
+        params = self.session.current_params()
+        if trial:
+            requested = _with_prerequisites(set(stages))
+        else:
+            from bfs2.ui.streamlit_app.pages.pipeline import _STAGE_STATE_NAMES
+            from bfs2.ui.streamlit_app.state import auto_detect_completed_stages
+
+            detected = set(auto_detect_completed_stages(output_dir))
+            present = frozenset(s for s, state in _STAGE_STATE_NAMES.items() if state in detected)
+            requested = _with_prerequisites(set(stages), present)
+        ordered = [s for s in PIPELINE_STAGES if s in requested]
+        refusal = self.preflight_gate(ordered, output_dir=output_dir)
+        if refusal is not None:
+            return refusal
+        existing = [] if trial else existing_output_notes(output_dir, ordered, force=force, params=params)
+        if not trial and (max_files or timepoints or scene):
+            scope = subset_scope_note(output_dir, ordered)
+            if scope:
+                existing.append(scope)
+        overwrites = [] if trial or force else stages_that_overwrite(output_dir, ordered, params)
+        if overwrites:
+            # Nothing has started: the user hears what would be replaced before it is.
+            return {
+                "ok": False,
+                "started": False,
+                "would_overwrite": overwrites,
+                "existing_outputs": existing,
+                "error": (
+                    f"Not started: this run would replace the project's existing {', '.join(overwrites)} outputs in "
+                    f"{output_dir}. Tell the user, then run again with force=True to replace them, or with "
+                    "separate_trial=True to leave them untouched."
+                ),
+            }
         dataset = self._dataset_csv(
             name=f"run_{name}" if trial else "run", max_files=max_files, timepoints=timepoints, scene=scene
         )
-        requested: set[str] = set(stages)
-        if trial:
-            requested = _with_prerequisites(requested)
-        ordered = [s for s in PIPELINE_STAGES if s in requested]
         argv = [
             *_batch_command(),
             "batch",
@@ -897,16 +1705,19 @@ class AssistantTools:
         log_path = self.session.state_dir / f"run_{time.strftime('%Y%m%d_%H%M%S')}.log"
 
         def work(job: JobState) -> dict[str, Any]:
+            # Published first: the app marks project stages from these as they finish.
+            job.set_details(output_dir=str(output_dir), project_run=not trial, stages=ordered, stages_done=[])
             job.update(total=len(ordered), completed=0, current=f"bfs batch --stages {','.join(ordered)}")
             run, params_text = self._begin_run(
                 stages=ordered, trial=trial, output_dir=output_dir, dataset=dataset, scene=scene
             )
             files_text = dataset.read_text(encoding="utf-8")
             code = self._run_subprocess(job, argv, log_path, stages=ordered, env_extra={RUN_ID_ENV: run["run_id"]})
-            result = {
+            result: dict[str, Any] = {
                 "ok": code == 0,
                 "returncode": code,
                 "stopped": job.stop_requested,
+                "trial": trial,
                 "output_dir": str(output_dir),
                 "log": str(log_path),
             }
@@ -921,6 +1732,15 @@ class AssistantTools:
                     log_path=log_path,
                 )
             )
+            done = list(job.details.get("stages_done", []))
+            result["stages_done"] = done
+            result["notice"] = _run_notice(
+                trial=trial,
+                outcome=result["outcome"],
+                done=done,
+                output_dir=output_dir,
+                summary=result.get("summary_line"),
+            )
             return result
 
         job = self._start("run", work)
@@ -929,6 +1749,8 @@ class AssistantTools:
         added = [s for s in ordered if s not in stages]
         if added:
             report["added_stages"] = added
+        if existing:
+            report["existing_outputs"] = existing
         if pending:
             report["warning"] = (
                 f"{len(pending)} proposed change(s) are not applied yet and are NOT used by this run: "
@@ -937,11 +1759,20 @@ class AssistantTools:
         return report
 
     @structured_errors
-    def bfs_job_status(self, job: JobKind | None = None, wait_seconds: int = 0, log_lines: int = 30) -> dict[str, Any]:
-        """Status of a job Claude started ('run', 'tune', 'preprocess' or 'autotune'), or of every background job in the project. wait_seconds blocks until it finishes or the time is up. Includes the result when finished and the last log lines."""
+    def bfs_job_status(
+        self, job: JobKind | PageJob | None = None, wait_seconds: int = 0, log_lines: int = 30
+    ) -> dict[str, Any]:
+        """Read-only status of background work in this project: a job you started ('run', 'tune', 'preprocess', 'autotune'), or a stage the pages run, including the ones you started with bfs_press_button ('preprocessing', 'segmentation', 'features', 'tracking', 'auto_tuning', 'plugins', 'classifier_training', 'classifier_prediction', 'zarr_conversion', 'manifest_generation', 'postprocessing', 'denoise_profile', and 'pipeline_classify' / 'pipeline_plugins' / 'pipeline_postprocess' for those Pipeline-page stages). With no job: every job plus the Pipeline page's run (its stages, the stage running and how it ended). Each job has status, progress, the current step, elapsed time, the last log lines, and when finished its result or error; a finished preprocessing job (and a run that included preprocess) also has preprocessing: the steps it was set to do, and a note when none was enabled and it was skipped. wait_seconds blocks until it finishes or the time is up."""
         if job is None:
-            return {"ok": True, "jobs": [self._job_view(j, log_lines=5) for j in jobs_for_project(self.project_root)]}
-        state = get_job(JOB_STAGES[job], self.project_root)
+            return {
+                "ok": True,
+                "pipeline_run": self._pipeline_view(),
+                "jobs": [self._job_view(j, log_lines=5) for j in jobs_for_project(self.project_root)],
+            }
+        if job not in JOB_STAGES and job not in PageJob.__args__:  # type: ignore[attr-defined]
+            choices = [*JOB_STAGES, *PageJob.__args__]  # type: ignore[attr-defined]
+            return {"ok": False, "error": f"Unknown job {job!r}. Choose one of: {', '.join(choices)}"}
+        state = get_job(JOB_STAGES.get(job, job), self.project_root)
         if state is None:
             return {"ok": True, "job": job, "status": "never started"}
         return self._wait_and_report(state, wait_seconds, log_lines=log_lines)
@@ -1052,7 +1883,7 @@ class AssistantTools:
 
     @structured_errors
     def bfs_apply_recipe(self, recipe_id: str) -> dict[str, Any]:
-        """Set the current parameters to a recipe's processing settings: cropping method, preprocessing, denoise, segmentation, features, classification and tracking. The input, channel roles, calibration, crop box and pipeline toggles stay as they are. The changes go through the same path as bfs_propose_params (listed on their pages with Undo, or awaiting approval). Later runs record that they used this recipe, and which settings were changed since."""
+        """Set the current parameters to a recipe's processing settings: cropping method, preprocessing, denoise, segmentation, features, classification and tracking. The input, channel roles, calibration, crop box and pipeline toggles stay as they are. The changes go through the same path as bfs_propose_params (listed on their pages with Undo, or awaiting approval). With auto-apply on they are applied group by group in pipeline order, each page and tab opened in the user's BFS2 tab before its settings change, and groups lists them in that order; awaiting approval, they wait on Home together. Later runs record that they used this recipe, and which settings were changed since."""
         store = MemoryStore()
         recipe = store.get_recipe(recipe_id)
         if recipe.get("status") == "retired":
@@ -1061,31 +1892,48 @@ class AssistantTools:
         changes = env_changes(stats.pop("last_ok_env") or {})
         current = self.session.current_params()
         differences = recipe_differences(store.recipe_params(recipe_id), current)
-        updates = {name: value for name, (value, _now) in differences.items()}
+        reason = f"Recipe {recipe_id} ({recipe.get('status')}; {stats['n_runs_ok']} run(s) ok)."
+        evidence = f"recipe {recipe_id}, saved from run {recipe.get('source_run')}"
+        items = [
+            {"name": name, "stage": _REGISTRY[name]["Stage"], "value": value, "reason": reason, "evidence": evidence}
+            for name, (value, _now) in differences.items()
+        ]
+        groups = view_groups(items)
+        # Group by group in pipeline order, each page and tab opened first, as bfs_propose_params does.
+        created, kept = self._propose_visibly(items)
         if current.get(RECIPE_PARAM, "") != recipe_id:
             # Recorded with the settings, so every later run (GUI, CLI or Claude) names the recipe.
-            updates[RECIPE_PARAM] = recipe_id
-        created = []
-        if updates:
-            created = self.session.propose(
+            # Bookkeeping, not a setting the user needs to watch: no page is opened for it.
+            self.session.propose(
                 [
                     {
-                        "name": name,
-                        "stage": _REGISTRY[name]["Stage"],
-                        "value": value,
-                        "reason": f"Recipe {recipe_id} ({recipe.get('status')}; {stats['n_runs_ok']} run(s) ok).",
-                        "evidence": f"recipe {recipe_id}, saved from run {recipe.get('source_run')}",
+                        "name": RECIPE_PARAM,
+                        "stage": _REGISTRY[RECIPE_PARAM]["Stage"],
+                        "value": recipe_id,
+                        "reason": reason,
+                        "evidence": evidence,
                     }
-                    for name, value in updates.items()
                 ],
                 request_id=self.request_id(),
             )
+        applied = self.session.auto_apply
         return {
             "ok": True,
             "recipe_id": recipe_id,
             "recipe_status": recipe.get("status"),
-            "status": "applied" if self.session.auto_apply else "awaiting user approval on the Home page",
-            "changed": [p.name for p in created if p.name != RECIPE_PARAM],
+            "status": "applied" if applied else "awaiting user approval on the Home page",
+            "changed": [p.name for p in created],
+            **(
+                {
+                    "groups": [
+                        {"page": page, "tab": tab[1] if tab else None, "settings": [i["name"] for i in group]}
+                        for (page, tab), group in groups.items()
+                    ]
+                }
+                if applied and items
+                else {}
+            ),
+            **kept,
             "validation": stats,
             "warning": env_warning(changes),
             "note": (
@@ -1117,6 +1965,7 @@ class AssistantTools:
     def bfs_remember(self, note: str, scope: NoteScope = "project") -> dict[str, Any]:
         """Save a note that every later message (and session) carries, so the user need not explain it again. One or two self-contained sentences (at most 500 characters) that make sense without this conversation: name the setting, file or step. scope project: facts about this project's data or setup; all_projects: how the user works, in any project. Never store passwords, tokens or signed URLs."""
         saved = add_note(self.project_root, note, scope, by="claude")
+        self.session.note_saved(saved.note_id)
         return {"ok": True, "note_id": saved.note_id, "scope": saved.scope, "text": saved.text}
 
     @structured_errors
@@ -1125,14 +1974,274 @@ class AssistantTools:
         removed = remove_note(self.project_root, note_id)
         return {"ok": True, "removed": removed.text}
 
+    # ------------------------------------------------------------------ project folder and preflight
+    @structured_errors
+    def bfs_set_project(
+        self,
+        project_root: str | None = None,
+        data_path: str | None = None,
+        reuse_existing: bool = False,
+        on_existing: Literal["keep", "merge"] | None = None,
+    ) -> dict[str, Any]:
+        """Choose the project folder (where settings and every output go), as the sidebar's Project Root does. Only while no project is chosen (bfs_status: project_is_default true; BFS2's default folder with no pipeline outputs); once a project is set only the user changes it, in the sidebar. Call it once you know the input. With no project_root, the folder goes next to the data (data_path, or the project's input) and is named after it: D:/data/exp1.nd2 -> D:/data/exp1_BFS. project_root names the folder yourself (absolute; created if missing). The settings made so far, the conversation and notes move with it, and the user's BFS2 tab opens it. A folder that already has a parameters file is never changed silently: the first call returns needs_choice with that file and the settings you prepared that differ from it. Ask the user whether to keep the folder's settings or merge in the prepared ones, then call again with on_existing='keep' or 'merge' (only the conversation moves in; the folder keeps its own notes). A folder of other files (no parameters file) is refused unless reuse_existing (ask the user first). Tell the user which folder you chose and why."""
+        from bfs2.config.params_io import load_params_csv, update_params_in_csv
+        from bfs2.ui.streamlit_app.state import save_last_project_root
+
+        from . import move_router
+
+        busy = [job.stage for job in jobs_for_project(self.project_root) if job.is_active]
+        if busy:
+            raise JobAlreadyRunning(f"Background work is still running ({', '.join(busy)}); wait for it first.")
+        params = self.session.current_params()
+        if project_root:
+            target, why = Path(project_root).expanduser(), "the folder you named"
+        else:
+            data = data_path or self._first_input()
+            if not data:
+                raise ValueError("No input yet: pass data_path (the images) or project_root (the project folder).")
+            target, why = project_folder_for_data(data), f"next to the input data ({data}), named after it"
+        if not target.is_absolute():
+            raise ValueError(f"{target} is not an absolute path.")
+        old_root = self.project_root
+        if target.resolve() == old_root.resolve():
+            return {"ok": True, "project_root": str(target), "status": "already the project folder"}
+        if not self._project_is_default():
+            raise ValueError(
+                f"The project folder is already {self.project_root}; only the user changes it, in the sidebar."
+            )
+        if target.exists() and not target.is_dir():
+            raise ValueError(f"{target} is a file, not a folder.")
+        assistant_dir = self.session.state_dir.resolve()
+        if target.resolve() == assistant_dir or assistant_dir in target.resolve().parents:
+            # The move empties that folder afterwards, which would delete the new project with it.
+            raise ValueError(f"{target} is inside BFS2's own assistant folder {assistant_dir}; choose another folder.")
+        check = check_project_folder(target, params)
+        csv = target / PARAMS_RELPATH
+        merged: list[str] = []
+        differing: list[dict[str, str]] = []
+        if check.kind == "new" or (check.kind == "not_a_project" and not csv.is_file()):
+            if check.kind == "not_a_project" and not reuse_existing:
+                return {
+                    "ok": False,
+                    "error": f"{check.detail} Nothing was changed. Ask the user whether to use it anyway "
+                    "(reuse_existing=true) or choose another folder (project_root=...).",
+                }
+            carried = self.session.params_csv.is_file()
+            csv = create_project(target, self.session.params_csv)
+            status = "created" if check.kind == "new" else "opened existing"
+            settings = (
+                "carried over from the scratch folder"
+                if carried
+                else "the defaults: nothing had been saved in the scratch folder"
+            )
+        else:
+            differing = prepared_differences(params, load_params_csv(csv))
+            if differing and on_existing is None:
+                return {
+                    "ok": False,
+                    "needs_choice": True,
+                    "project_root": str(target),
+                    "existing_params_csv": str(csv),
+                    "folder": check.detail,
+                    "differing_settings": differing,
+                    "error": f"{target} already has a parameters file ({csv}), and {len(differing)} setting(s) you "
+                    "prepared differ from it. Nothing was changed. Ask the user: keep this folder's settings "
+                    f"(on_existing='keep'), or merge in the {len(differing)} prepared setting(s) "
+                    "(on_existing='merge'); then call bfs_set_project again with their choice.",
+                }
+            if on_existing == "merge" and differing:
+                merged = [d["name"] for d in differing]
+            status = "opened existing"
+            settings = (
+                f"the folder's parameters file with the {len(merged)} prepared setting(s) merged in"
+                if merged
+                else "the folder's own parameters file is kept; settings prepared in the scratch folder are not in it"
+                if differing
+                else "the folder's own parameters file is kept; it already matches the settings prepared"
+            )
+        backups: list[Path] = []
+
+        def relocate() -> None:
+            if (backup := self.session.relocate(target, csv)) is not None:
+                backups.append(backup)
+
+        # The session's files move before the router is re-keyed: a failed copy leaves both where they were.
+        move_router(old_root, target, relocate=relocate)
+        # The folder's own file changes only once the move succeeded: a refused or failed move leaves it as it was.
+        updates = {d["name"]: d["prepared"] for d in differing if d["name"] in merged} if merged else {}
+        file_list_note = None
+        if "file_list_csv" in updates:
+            # A file list kept in the folder BFS2 started on goes with the settings, as create_project does.
+            try:
+                listing = carry_file_list(updates["file_list_csv"], old_root, target)
+            except OSError as exc:
+                # The move is done: finish the merge and say so, rather than stop half way.
+                listing = None
+                file_list_note = f"The file list {updates['file_list_csv']} could not be copied into {target} ({exc})."
+            if listing is not None:
+                updates["file_list_csv"] = listing
+        if load_params_csv(csv).get("project_root", "") != str(target):
+            updates["project_root"] = str(target)
+        if updates:
+            update_params_in_csv(csv, updates)
+        save_last_project_root(str(target))
+        self._metadata_cache.clear()
+        if backups:
+            status += f" (its earlier assistant state is kept in {backups[0]})"
+        out: dict[str, Any] = {
+            "ok": True,
+            "project_root": str(target),
+            "status": status,
+            "created": check.kind == "new",
+            "params_csv": str(csv),
+            "settings": settings,
+            "why": why,
+            "previous": str(old_root),
+            "note": "The user's BFS2 tab opens this folder on its next refresh. Tell the user the folder and why.",
+        }
+        if merged:
+            out["merged_settings"] = merged
+        if file_list_note:
+            out["file_list_note"] = file_list_note
+        return out
+
+    def preflight_gate(self, stages: Sequence[str], *, output_dir: Path | None = None) -> dict[str, Any] | None:
+        """The refusal to return instead of starting ``stages``, or None when they may start.
+
+        Every path that starts stages for Claude goes through this: bfs_run_pipeline now, and a
+        page's Run button pressed for Claude (bfs_press_button) when it starts a stage.
+        """
+        if (refusal := self._no_project_refusal()) is not None:
+            return refusal
+        report = self._preflight(stages, output_dir=output_dir)
+        if report.ok:
+            return None
+        return {
+            "ok": False,
+            **report.to_dict(),
+            "error": "Not started: a stage would fail at start. Apply the fixes with bfs_check_setup "
+            "(it applies those BFS2 can derive) and settle the rest, then run again.",
+        }
+
+    def _no_project_refusal(self) -> dict[str, Any] | None:
+        """The refusal for any tool that writes outputs while no project folder is chosen, else None."""
+        if not self._project_is_default():
+            return None
+        return {
+            "ok": False,
+            "ready": False,
+            "error": "No project folder is chosen yet (this is BFS2's default folder). Call bfs_set_project "
+            "first, so the outputs go to a folder for this data.",
+        }
+
+    def _preflight(self, stages: Sequence[str], *, output_dir: Path | None = None) -> PreflightReport:
+        params = self.session.current_params()
+        metadata, _note = self._input_metadata(params)
+        root = output_dir if output_dir is not None else self.project_root
+        return preflight(params, stages, project_root=root, metadata=metadata)
+
+    def _enabled_stages(self) -> list[str]:
+        params = self.session.current_params()
+        enabled = [s for s in PIPELINE_STAGES if params.get(f"pipeline_run_{s}", "").lower() in _TRUE]
+        return enabled or ["preprocess", "segment"]
+
+    def _input_metadata(self, params: dict[str, str]) -> tuple[dict[str, Any] | None, str | None]:
+        """Load Data's metadata dict for the input ``params`` name, or (None, why not)."""
+        from bfs2.io.metadata_extractor import extract_metadata
+
+        try:
+            target, listing = self._metadata_target(None, params)
+        except ValueError:
+            return None, None
+        if listing == []:
+            return None, f"No supported image files in {target}."
+        if target not in self._metadata_cache:
+            try:
+                self._metadata_cache[target] = ui_metadata(extract_metadata(target))
+            except Exception as exc:  # noqa: BLE001 - the rules that need the file are skipped, and said so
+                logger.info("Could not read metadata of %s for the parameter rules: %s", target, exc)
+                self._metadata_cache[target] = None
+        meta = self._metadata_cache[target]
+        return meta, None if meta else f"Could not read the metadata of {target}; channel and voxel rules skipped."
+
+    def _derived_changes(self, prepared: list[dict[str, str]]) -> tuple[list[dict[str, str]], str | None]:
+        """The settings the GUI would derive from ``prepared`` and the input, as proposals (explicit ones win)."""
+        explicit = {c["name"] for c in prepared}
+        merged = {**self.session.current_params(), **{c["name"]: c["value"] for c in prepared}}
+        metadata, note = self._input_metadata(merged)
+        return [
+            {
+                "name": d.key,
+                "stage": _REGISTRY[d.key]["Stage"],
+                "value": d.value,
+                "reason": d.reason,
+                "evidence": "derived by BFS2 (same rule as the GUI)",
+            }
+            for d in resolve_dependent_params(merged, metadata)
+            if d.key not in explicit and d.key in _REGISTRY
+        ], note
+
+    def _tracking_profile_changes(
+        self,
+        params: dict[str, str],
+        explicit: Collection[str] = (),
+    ) -> tuple[list[dict[str, str]], dict[str, Any] | None]:
+        """The tracking profile the input's instrument calls for, as proposals, and what to tell Claude.
+
+        The same decision the Track page and ``bfs batch`` make (:func:`tracking_profile_setup`): only
+        while ``track_profile`` is auto, and only settings still at their registry default, so a value
+        the user set is kept and reported, never overwritten. ``explicit`` names settings this call
+        already sets, which win. Returns no report when no profile applies.
+        """
+        from bfs2.tracking.profiles import raw_input_for_profile, read_profile_metadata, tracking_profile_setup
+
+        raw = raw_input_for_profile(params)
+        if raw not in self._profile_metadata_cache:
+            self._profile_metadata_cache[raw] = read_profile_metadata(raw)
+        setup = tracking_profile_setup(self._profile_metadata_cache[raw], params)
+        if not setup.profile or not setup.updates:
+            return [], None
+        reason = (
+            f"Lattice light-sheet data ({setup.reason}): the '{setup.profile}' tracking profile (the Figure 5 "
+            "settings), applied once while track_profile is auto, as the Track page does. Settings already "
+            "changed from their defaults are kept."
+        )
+        items = [
+            {
+                "name": key,
+                "stage": _REGISTRY[key]["Stage"],
+                "value": coerce_param_value(key, value)[0],
+                "reason": reason,
+                "evidence": "derived by BFS2 from the input's instrument metadata (same rule as the Track page)",
+            }
+            for key, value in setup.updates.items()
+            if key in _REGISTRY and key not in explicit
+        ]
+        report = {
+            "profile": setup.profile,
+            "reason": setup.reason,
+            "settings": [i["name"] for i in items if i["name"] != "track_profile"],
+            "kept": {k: str(v) for k, v in setup.kept.items()},
+            "note": "Tell the user the tracking profile was applied for their lattice light-sheet data, which "
+            "settings it set, and which of their own values it kept. It turns off with track_profile=none "
+            "(the Track page's 'Use the lattice tracking profile' box). The bead filter (track_bead_filter) is "
+            "not part of it: ask the user whether the dataset has fiducial beads.",
+        }
+        return items, report
+
     # ------------------------------------------------------------------ helpers
-    def _metadata_target(self, path: str | None) -> tuple[str, list[str] | None]:
+    def _project_is_default(self) -> bool:
+        """True while no project folder is chosen (see :func:`project_unchosen`)."""
+        return project_unchosen(self.project_root)
+
+    def _metadata_target(self, path: str | None, params: dict[str, str] | None = None) -> tuple[str, list[str] | None]:
         """What to read metadata from, and the supported files when ``path`` is a folder of them
-        (an empty list when it holds none). A TIFF folder is read as one dataset."""
+        (an empty list when it holds none). A TIFF folder is read as one dataset. Without
+        ``path``, the input ``params`` (default: the saved ones) name."""
         from bfs2.io.formats import is_supported_image_path
         from bfs2.io.metadata_extractor import is_zarr_directory
 
-        target = path or self._first_input()
+        target = path or self._first_input(params)
         if not target:
             raise ValueError("No path given and the project has no input yet. Ask the user where the images are.")
         candidate = Path(target)
@@ -1179,6 +2288,8 @@ class AssistantTools:
             "env": current_env(params),
             "recipe": self._recipe_use(params),
         }
+        if "preprocess" in stages:
+            run["preprocessing_steps"] = preprocessing_steps_enabled(params)
         try:
             run["fingerprint"] = self._fingerprint(scene=int(scene) if scene and str(scene).isdigit() else None)
         except Exception as exc:  # noqa: BLE001 - the run goes ahead; the log says why it has no fingerprint
@@ -1231,12 +2342,19 @@ class AssistantTools:
             run["qc_failures"] = qc_failures(metrics, run["stages"], store.config()["qc"])
             run["outcome"] = "qc_fail" if run["qc_failures"] else "ok"
         report: dict[str, Any] = {"run_id": run["run_id"], "outcome": run["outcome"]}
+        if run.get("summary_line"):
+            report["summary_line"] = run["summary_line"]
         if run.get("qc"):
             report["qc_metrics"] = run["qc"]["metrics"]
         if run.get("qc_failures"):
             report["qc_failures"] = run["qc_failures"]
         if run.get("recipe"):
             report["recipe"] = run["recipe"]
+        if "preprocessing_steps" in run:
+            # qc_fail ran every stage to the end; only the output fell short of the thresholds.
+            report["preprocessing"] = preprocessing_report(
+                run["preprocessing_steps"], succeeded=run["outcome"] in ("ok", "qc_fail")
+            )
         try:
             store.record_run(run, params_text, files_text)
         except OSError as exc:
@@ -1244,8 +2362,8 @@ class AssistantTools:
             report["memory_error"] = f"The run was not logged ({exc}); it cannot become a recipe."
         return report
 
-    def _first_input(self) -> str | None:
-        params = self.session.current_params()
+    def _first_input(self, params: dict[str, str] | None = None) -> str | None:
+        params = params if params is not None else self.session.current_params()
         if params.get("input_mode") == "CSV File of Paths":
             source = params.get("file_list_csv") or params.get("raw")
             if source and Path(source).is_file():
@@ -1295,8 +2413,17 @@ class AssistantTools:
         return out
 
     def _start(self, kind: str, work: Callable[[JobState], dict[str, Any]]) -> JobState:
+        if kind != "run":
+            return start_job(JOB_STAGES[kind], self.project_root, work)
+        # Page-side hooks, run on a script thread once the run has finished (never here).
+        from bfs2.ui.streamlit_app.assistant_sync import complete_assistant_run, render_assistant_run_summary
+
         return start_job(
-            JOB_STAGES[kind], self.project_root, work, on_complete=_refresh_completed_stages if kind == "run" else None
+            JOB_STAGES[kind],
+            self.project_root,
+            work,
+            on_complete=complete_assistant_run,
+            render_summary=render_assistant_run_summary,
         )
 
     def _run_subprocess(
@@ -1312,6 +2439,7 @@ class AssistantTools:
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", **(env_extra or {})}
         if job.stop_requested:
             return -1
+        tracker = BatchStageTracker(stages) if stages else None
         with open(log_path, "w", encoding="utf-8") as log:
             log.write(" ".join(argv) + "\n")
             proc = subprocess.Popen(
@@ -1341,12 +2469,18 @@ class AssistantTools:
                     text = line.rstrip()
                     if not text:
                         continue
-                    job.update(current=text[:200])
+                    if tracker is not None and tracker.feed(text):
+                        job.update(completed=len(tracker.done))
+                        job.set_details(stage=tracker.current, stages_done=list(tracker.done))
+                    job.update(current=((tracker.label() if tracker else "") + text)[:200])
                     job.log("error" if "error" in text.lower() else "info", text[:300])
                 code = proc.wait()
             finally:
                 with self._procs_lock:
                     self._procs.pop(job.key, None)
+        if tracker is not None:
+            tracker.finish(code)
+            job.set_details(stage=None, stages_done=list(tracker.done))
         if code == 0:
             job.update(completed=len(stages))
         return code
@@ -1357,21 +2491,66 @@ class AssistantTools:
             time.sleep(1.0)
         return {"ok": True, **self._job_view(job, log_lines=log_lines)}
 
+    def _pipeline_view(self) -> dict[str, Any] | None:
+        run = pipeline_run(self.project_root)
+        if run is None:
+            return None
+        end = run.get("finished_at") or time.time()
+        return {
+            "stages": run.get("stages"),
+            "current_stage": run.get("current"),
+            "status": run.get("outcome") or "running",
+            "elapsed_seconds": round(end - run["started_at"]),
+        }
+
     @staticmethod
     def _job_view(job: JobState, *, log_lines: int) -> dict[str, Any]:
+        from bfs2.ui.streamlit_app.stage_jobs import JOB_PAGES
+
+        own = next((k for k, v in JOB_STAGES.items() if v == job.stage), None)
+        page, label = JOB_PAGES.get(job.stage, ("home", job.stage))
         view: dict[str, Any] = {
-            "job": next((k for k, v in JOB_STAGES.items() if v == job.stage), job.stage),
+            "job": own or job.stage,
+            "started_by": "claude (background)" if own else "page",
+            "page": page,
+            "label": label,
             "status": job.status,
             "progress": f"{job.completed}/{job.total}",
             "current": job.current,
             "elapsed_seconds": round(job.elapsed()),
             "log_tail": [m.text for m in job.messages()[-max(0, log_lines) :]],
         }
+        if job.stop_requested and job.is_active:
+            view["stop_requested"] = True
         if not job.is_active:
-            view["result"] = job.result
+            view["result"] = json_safe(job.result)
+            result = view["result"] if isinstance(view["result"], dict) else {}
+            if "steps_enabled" in result:  # a preprocessing page job
+                inner = result.get("result")
+                if isinstance(inner, dict) and inner.get("channels_processed") == []:
+                    # Never filled by the orchestrator, so it always read as "processed no channels".
+                    inner.pop("channels_processed")
+                metrics = result.get("summary_metrics") or {}
+                view["preprocessing"] = preprocessing_report(
+                    result["steps_enabled"],
+                    metrics.get("stages_run"),
+                    succeeded=job.status == "completed" and bool(result.get("success")),
+                )
             if job.error:
                 view["error"] = job.error
+            if job.traceback:
+                view["traceback_tail"] = job.traceback.strip().splitlines()[-6:]
         return view
 
 
-__all__ = ["JOB_STAGES", "PARAM_STAGE_PAGES", "AssistantTools", "ParamChange", "coerce_param_value", "param_kind"]
+__all__ = [
+    "BUTTONS",
+    "JOB_STAGES",
+    "PARAM_STAGE_PAGES",
+    "AssistantTools",
+    "ParamChange",
+    "coerce_param_value",
+    "json_safe",
+    "param_kind",
+    "press_refusal",
+]

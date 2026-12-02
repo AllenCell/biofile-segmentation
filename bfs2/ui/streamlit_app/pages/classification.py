@@ -37,6 +37,7 @@ from .._analytics_pool import (
 from .._analytics_pool import (
     safe_multiselect_default as _safe_multiselect_default,
 )
+from ..assistant_panel import pressed_by_assistant
 from ..background_jobs import JobState
 from ..model_discovery import (
     build_classification_model_options,
@@ -637,7 +638,10 @@ def render_classification_page():
             "Pool Projects",
             "Predict",
             "Model Management",
-        ]
+        ],
+        # Keyed, so the Claude assistant can open the tab of a button it presses.
+        key="classification_tab",
+        on_change="rerun",
     )
 
     # ==================== ANNOTATION TEMPLATE ====================
@@ -1724,7 +1728,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             "Compute Feature Curve",
             key="cls_compute_feature_curve",
             help="Compute CV accuracy vs number of features to find optimal feature count",
-        )
+        ) or pressed_by_assistant("cls_compute_feature_curve")
 
     # Class weight balancing
     sm.checkbox(
@@ -1764,7 +1768,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
     with col2:
         evaluate_button = st.button(
             "Evaluate Model", key="cls_evaluate_button", help="Show ROC curves, confusion matrix, and detailed metrics"
-        )
+        ) or pressed_by_assistant("cls_evaluate_button")
 
     with col3:
         generate_report = st.checkbox(

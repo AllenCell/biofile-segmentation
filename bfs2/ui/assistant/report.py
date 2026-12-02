@@ -48,7 +48,7 @@ def build_problem_report(session: AssistantSession, description: str) -> Path:
     out = session.state_dir / "reports" / f"problem_{stamp}.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    transcripts = transcript_dir(session.state_dir / "cli")
+    transcripts = transcript_dir(session.cli_workdir)
     found = list(transcripts.glob("*.jsonl")) if transcripts.is_dir() else []
     logs = list((root / "logs").glob("*.jsonl")) if (root / "logs").is_dir() else []
     included: list[tuple[Path, str]] = [

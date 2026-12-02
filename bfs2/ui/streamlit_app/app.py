@@ -16,6 +16,7 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import NamedTuple
 
@@ -31,6 +32,7 @@ from .assistant_panel import (
     render_claude_window,
     render_page_changes,
 )
+from .assistant_sync import follow_assistant_project, render_assistant_sync, sync_assistant_work
 from .examples import DOCS_BASE_URL, render_examples_page
 from .params import get_param, get_params, set_param
 from .params import load_params_csv_simple as load_params_csv
@@ -42,9 +44,7 @@ from .state import (
     get_state,
     init_state,
     is_stage_completed,
-    reset_project_state,
     restore_completed_stages_from_disk,
-    save_last_project_root,
     set_state,
     sync_widget_state_from_params,
 )
@@ -211,30 +211,9 @@ def render_sidebar():
                     icon=":material/warning:",
                 )
         if project_root != current_project:
-            set_state("project_root", project_root)
-            save_last_project_root(project_root)
-            st.session_state.pop("_missing_last_project_root", None)
-            # Capture the loaded file list BEFORE reset_project_state() clears
-            # csv_filepath. Reading it afterwards always yields None, so the new
-            # project's CSV was written with an empty file_list_csv and the Load
-            # Data page -- which only auto-loads when that value is set -- came up
-            # blank even though a file list was open a moment earlier.
-            carried_file_list = get_state("csv_filepath")
-            # Clear all project-specific state from previous project
-            reset_project_state()
-            # Reinitialize params from the new project location
-            # This updates params dict, params_csv_path, and params_project_root
-            from .params import ensure_project_dir_synced, init_params, set_param
+            from .project_switch import open_project
 
-            # Ensure the new project's CSV exists and has the correct
-            # project_root BEFORE init_params() reads it, so a stale
-            # project_root row in a copied CSV cannot mislead the app.
-            ensure_project_dir_synced(project_root, file_list_csv=carried_file_list)
-            init_params()
-            # Save project_root to params
-            set_param("project_root", project_root, save=True)
-            # Auto-detect completed stages from the new project directory
-            restore_completed_stages_from_disk(project_root)
+            open_project(project_root)
             # sync_widget_state_from_params runs later in main() (line ~627)
             # so widget state will be updated before pages render.
             # Do NOT call st.rerun() here — it causes a rerun loop that
@@ -267,23 +246,9 @@ def render_sidebar():
                 set_state("_pending_project_root", str(browse_dir))
                 # Also update non-widget project_root state now so init_params
                 # reads the new CSV location (not the previous project's).
-                set_state("project_root", str(browse_dir))
-                save_last_project_root(str(browse_dir))
-                st.session_state.pop("_missing_last_project_root", None)
-                # Capture before the reset clears it — see the typed-input flow.
-                carried_file_list = get_state("csv_filepath")
-                # Clear all project-specific state from previous project
-                reset_project_state()
-                # Reinitialize params from the new project location
-                from .params import ensure_project_dir_synced, init_params, set_param
+                from .project_switch import open_project
 
-                # Pre-empt stale project_root rows in the target CSV,
-                # mirroring the typed-input flow above.
-                ensure_project_dir_synced(str(browse_dir), file_list_csv=carried_file_list)
-                init_params()
-                set_param("project_root", str(browse_dir), save=True)
-                # Auto-detect completed stages from the new project directory
-                restore_completed_stages_from_disk(str(browse_dir))
+                open_project(str(browse_dir))
                 # Force sync so widget state matches the new project's CSV values
                 fresh_params = get_params()
                 sync_widget_state_from_params(fresh_params)
@@ -440,6 +405,7 @@ def render_sidebar():
 
         if project_root:
             render_sidebar_jobs(Path(project_root), current_page=current_page)
+            render_assistant_sync(str(project_root))
             render_assistant_watcher(current_page)
 
         st.divider()
@@ -845,8 +811,17 @@ def main():
     # Auto-reload debug settings if enabled
     auto_reload_debug_settings()
 
-    # A page Claude opened, or parameters it saved, must land before any widget renders.
+    # A project folder Claude set, a page it opened, or parameters it saved, must land before any widget renders.
+    try:
+        follow_assistant_project()
+    except Exception:  # noqa: BLE001 - the assistant must never take the app down
+        logging.getLogger(__name__).exception("Could not open the project folder Claude set")
     consume_assistant_updates()
+    # Claude's background runs advance the stage list as a page run would; a project folder it set is opened.
+    try:
+        sync_assistant_work()
+    except Exception:  # noqa: BLE001 - the assistant must never take the app down
+        logging.getLogger(__name__).exception("Could not bring the app up to date with Claude's background work")
 
     # Hydrate widget state from processing_parameters.csv BEFORE any widgets
     # render. This must happen before render_sidebar() and render_current_page()

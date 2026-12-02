@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import gc
 import hashlib
-import json
 import logging
 import os
 import sys
@@ -24,11 +23,11 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from bfs2.config.param_resolution import channel_metadata_updates, label_free_channel_indices, voxel_param_updates
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.config.voxel_sampling import (
     FILE_REPORTED_NO_VALUE,
     VOXEL_FILE_RECORD_SUFFIX,
-    voxel_file_updates,
     voxel_follows_file,
 )
 from bfs2.io.formats import (
@@ -532,21 +531,9 @@ def sync_metadata_to_params(*, include_voxels: bool = True, clear_unknown: bool 
     if not meta:
         return
 
-    channels = meta.get("channels", [])
-    num_channels = meta.get("num_channels", len(channels))
-
-    if num_channels > 0:
-        set_param("channel_count", str(num_channels))
-        # Build channel name map for BR matching (C0 -> "488", C1 -> "640", etc.)
-        channel_name_map = {}
-        for i, ch_name in enumerate(channels):
-            set_param(f"ch{i}_name", ch_name)
-            channel_name_map[f"C{i}"] = ch_name
-        # Store channel name map as JSON for BR batch processing
-        set_param("channel_name_map", json.dumps(channel_name_map))
-        # Clear extra channel names beyond current file's count
-        for i in range(num_channels, 4):
-            set_param(f"ch{i}_name", "")
+    # Channel count, names and the C<i> -> name map BR matching reads.
+    for key, value in channel_metadata_updates(meta).items():
+        set_param(key, value)
 
     # Sync num_timepoints so features page has current value
     if "num_timepoints" in meta:
@@ -827,12 +814,19 @@ def get_cached_metadata(
     if not BIOIO_AVAILABLE:
         return None
     try:
+        from bfs2.io.metadata_extractor import bioimage_channel_names
         from bfs2.io.remote_file_utils import get_bioimage_kwargs
 
         remote_kwargs = get_bioimage_kwargs(file_path)
         reader = BioImage(file_path, **remote_kwargs)
         num_scenes = len(reader.scenes) if hasattr(reader, "scenes") else 1
         scene_list = list(reader.scenes) if hasattr(reader, "scenes") else []
+        num_channels = reader.dims.C if hasattr(reader.dims, "C") else 1
+        # The names extract_metadata (and so Claude) reports: read raw, a TIFF's "Channel:0:0"
+        # placeholder fought the assistant's "Channel_0" every time the input changed.
+        local_tiff = None if is_url_path(file_path) else Path(file_path)
+        if local_tiff is not None and not local_tiff.name.lower().endswith((".tif", ".tiff")):
+            local_tiff = None
         meta = {
             "dims": str(reader.dims),
             "shape": list(reader.shape),
@@ -840,9 +834,9 @@ def get_cached_metadata(
             "scenes": scene_list,
             "scene_names": scene_list if scene_list else [f"Scene {i}" for i in range(num_scenes)],
             "num_timepoints": reader.dims.T if hasattr(reader.dims, "T") else 1,
-            "num_channels": reader.dims.C if hasattr(reader.dims, "C") else 1,
+            "num_channels": num_channels,
             "num_z": reader.dims.Z if hasattr(reader.dims, "Z") else 1,
-            "channels": list(reader.channel_names) if hasattr(reader, "channel_names") else [],
+            "channels": bioimage_channel_names(reader, num_channels, local_tiff),
         }
         if hasattr(reader, "physical_pixel_sizes"):
             pps = reader.physical_pixel_sizes
@@ -2267,65 +2261,6 @@ def render_single_file_mode(file_path: str, params: dict):
         st.success("Parameters saved and Load Data stage marked complete")
 
 
-def resolved_voxel_sizes(meta: dict | None, params: dict) -> tuple[float | None, float | None]:
-    """Return the (xy, z) voxel sizes in µm the run will actually use.
-
-    A value saved in the params wins over the file's own metadata — that is what
-    an override is for — and anything non-positive or unparseable is treated as
-    absent rather than as a number.
-    """
-
-    def pick(param_key: str, meta_key: str) -> float | None:
-        for source in (get_param(params, param_key, ""), (meta or {}).get(meta_key)):
-            try:
-                value = float(str(source).strip())
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                return value
-        return None
-
-    return pick("voxel_xy_um", "voxel_size_x_um"), pick("voxel_z_um", "voxel_size_z_um")
-
-
-def voxel_param_updates(
-    meta: dict | None,
-    params: dict,
-    *,
-    include_voxels: bool = True,
-    clear_unknown: bool = True,
-    legacy_follows: bool = False,
-) -> dict[str, str]:
-    """Return the voxel / anisotropy params that should change for this file.
-
-    ``voxel_xy_um`` and ``voxel_z_um`` follow the file's metadata unless they
-    hold a user override, which always survives -- see
-    :func:`bfs2.config.voxel_sampling.voxel_file_updates` for the rule,
-    ``clear_unknown`` and ``legacy_follows``.
-
-    ``anisotropy_ratio`` is different: it is *derived* (z / xy), never typed, and
-    was previously written only when blank. That froze whatever a project first
-    saw — a project seeded from the old 0.5 / 0.16 defaults kept ``3.077`` after
-    its voxels were corrected to an isotropic 0.145, and Cellpose was handed a
-    threefold anisotropy for a cubic voxel. It is recomputed from the resolved
-    voxel sizes every time, and cleared when they are unknown so a stale ratio
-    cannot outlive the numbers it came from. Deliberate overrides live in
-    ``seg_anisotropy_override`` / ``seg_anisotropy_override_value``.
-    """
-    updates: dict[str, str] = {}
-    if include_voxels:
-        updates = voxel_file_updates(meta, params, clear_unknown=clear_unknown, legacy_follows=legacy_follows)
-
-    # Resolve against the updates just staged, not only what is already saved:
-    # on the first load both voxels arrive together and the ratio must follow.
-    merged = {**params, **updates}
-    voxel_xy, voxel_z = resolved_voxel_sizes(meta, merged)
-    ratio = str(voxel_z / voxel_xy) if voxel_xy and voxel_z else ""
-    if str(get_param(params, "anisotropy_ratio", "") or "") != ratio:
-        updates["anisotropy_ratio"] = ratio
-    return updates
-
-
 def interval_min_from_metadata(meta: dict | None) -> float | None:
     """Timelapse interval in minutes/frame from extracted metadata, or ``None``.
 
@@ -2458,21 +2393,8 @@ def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
         set_param(key, value)
 
     # Always update channel count and names from current file's metadata
-    channels = meta.get("channels", [])
-    num_channels = meta.get("num_channels", len(channels))
-    if num_channels > 0:
-        set_param("channel_count", str(num_channels))
-        # Build channel name map for BR matching (C0 -> "488", C1 -> "640", etc.)
-        channel_name_map = {}
-        # Always overwrite channel names from metadata
-        for i, ch_name in enumerate(channels):
-            set_param(f"ch{i}_name", ch_name)
-            channel_name_map[f"C{i}"] = ch_name
-        # Store channel name map as JSON for BR batch processing
-        set_param("channel_name_map", json.dumps(channel_name_map))
-        # Clear extra channel names beyond current file's count
-        for i in range(num_channels, 4):
-            set_param(f"ch{i}_name", "")
+    for key, value in channel_metadata_updates(meta).items():
+        set_param(key, value)
 
     # Pixel sizes
     voxel_x = meta.get("voxel_size_x_um")
@@ -3997,11 +3919,11 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         if crop_use_lf:
             # Set ROI to LF nuclei virtual channel (prediction will run on BF internally)
             # and disable BR subtraction (not needed for predicted fluorescence)
-            _n_real = int(get_param(params, "channel_count", 1))
-            set_param("lf_nuclei_channel_index", str(_n_real), save=True)
-            set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
-            set_param("crop_roi_channel", str(_n_real))
-            set_param("crop_z_detect_channels", str(_n_real))
+            _lf_nuclei, _lf_cell = label_free_channel_indices(int(get_param(params, "channel_count", 1)))
+            set_param("lf_nuclei_channel_index", str(_lf_nuclei), save=True)
+            set_param("lf_cell_channel_index", str(_lf_cell), save=True)
+            set_param("crop_roi_channel", str(_lf_nuclei))
+            set_param("crop_z_detect_channels", str(_lf_nuclei))
             set_param("crop_apply_br", "false")
         else:
             # Restore FL defaults: nuclei channel for ROI, enable BR subtraction
@@ -4019,12 +3941,12 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     # Ensure LF channel indices are set when LF crop is enabled
     # (they may have been cleared by clear_dataset_state on dataset switch)
     if crop_use_lf:
-        _n_real = int(get_param(params, "channel_count", 1))
+        _lf_nuclei, _lf_cell = label_free_channel_indices(int(get_param(params, "channel_count", 1)))
         if get_param(params, "lf_nuclei_channel_index", None) is None:
-            set_param("lf_nuclei_channel_index", str(_n_real), save=True)
-            set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
+            set_param("lf_nuclei_channel_index", str(_lf_nuclei), save=True)
+            set_param("lf_cell_channel_index", str(_lf_cell), save=True)
         if get_param(params, "crop_roi_channel", None) is None:
-            set_param("crop_roi_channel", str(_n_real))
+            set_param("crop_roi_channel", str(_lf_nuclei))
 
     col1, col2 = st.columns(2)
     with col1:
@@ -4770,11 +4692,11 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
         if crop_use_lf:
             # Set ROI to LF nuclei virtual channel (prediction will run on BF internally)
             # and disable BR subtraction (not needed for predicted fluorescence)
-            _n_real = int(get_param(params, "channel_count", 1))
-            set_param("lf_nuclei_channel_index", str(_n_real), save=True)
-            set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
-            set_param("crop_roi_channel", str(_n_real))
-            set_param("crop_z_detect_channels", str(_n_real))
+            _lf_nuclei, _lf_cell = label_free_channel_indices(int(get_param(params, "channel_count", 1)))
+            set_param("lf_nuclei_channel_index", str(_lf_nuclei), save=True)
+            set_param("lf_cell_channel_index", str(_lf_cell), save=True)
+            set_param("crop_roi_channel", str(_lf_nuclei))
+            set_param("crop_z_detect_channels", str(_lf_nuclei))
             set_param("crop_apply_br", "false")
         else:
             _nuc_ch = int(get_param(params, "nuclei_channel_index", 0))
@@ -4789,12 +4711,12 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     # Ensure LF channel indices are set when LF crop is enabled
     # (they may have been cleared by clear_dataset_state on dataset switch)
     if crop_use_lf:
-        _n_real = int(get_param(params, "channel_count", 1))
+        _lf_nuclei, _lf_cell = label_free_channel_indices(int(get_param(params, "channel_count", 1)))
         if get_param(params, "lf_nuclei_channel_index", None) is None:
-            set_param("lf_nuclei_channel_index", str(_n_real), save=True)
-            set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
+            set_param("lf_nuclei_channel_index", str(_lf_nuclei), save=True)
+            set_param("lf_cell_channel_index", str(_lf_cell), save=True)
         if get_param(params, "crop_roi_channel", None) is None:
-            set_param("crop_roi_channel", str(_n_real))
+            set_param("crop_roi_channel", str(_lf_nuclei))
 
     col1, col2 = st.columns(2)
     with col1:
@@ -6954,25 +6876,12 @@ def render_file_table(df: pd.DataFrame, params: dict):
                     # called set_param(save=True), firing one CSV write each on
                     # *every* rerun even when nothing changed — redundant disk
                     # I/O plus spurious save callbacks.
-                    channels = meta.get("channels", [])
-                    num_channels = meta.get("num_channels", len(channels))
-                    meta_updates: dict[str, str] = {}
-                    if num_channels > 0:
-                        meta_updates["channel_count"] = str(num_channels)
-                        # Update label-free virtual channel indices to match new channel count
-                        if get_param(params, "lf_nuclei_channel_index", None) is not None:
-                            meta_updates["lf_nuclei_channel_index"] = str(num_channels)
-                            meta_updates["lf_cell_channel_index"] = str(num_channels + 1)
-                        # Build channel name map for BR matching
-                        channel_name_map = {}
-                        for i, ch_name in enumerate(channels):
-                            meta_updates[f"ch{i}_name"] = ch_name
-                            channel_name_map[f"C{i}"] = ch_name
-                        # Store channel name map as JSON for BR batch processing
-                        meta_updates["channel_name_map"] = json.dumps(channel_name_map)
-                        # Clear extra channel names beyond current file's count
-                        for i in range(num_channels, 4):
-                            meta_updates[f"ch{i}_name"] = ""
+                    meta_updates: dict[str, str] = channel_metadata_updates(meta)
+                    # Label-free virtual channel indices follow the new channel count.
+                    if meta_updates and get_param(params, "lf_nuclei_channel_index", None) is not None:
+                        _lf_nuclei, _lf_cell = label_free_channel_indices(int(meta_updates["channel_count"]))
+                        meta_updates["lf_nuclei_channel_index"] = str(_lf_nuclei)
+                        meta_updates["lf_cell_channel_index"] = str(_lf_cell)
 
                     # Voxel sizes follow the inspected row unless overridden. A row
                     # with no Z (a 2-D file) leaves Z alone: the project's 3-D files

@@ -461,3 +461,16 @@ class TestFeatureAdapterRuntimeFields:
         assert r.compartments == ["nuclei"]
         assert r.input_source == ""
         assert r.selected_scene_keys is None
+
+
+@pytest.mark.unit
+def test_preprocessing_steps_enabled_counts_a_dual_nuclei_merge_as_a_step():
+    """A run with only the dual nuclei merge on writes a merged channel; Claude must not hear "skipped"."""
+    from bfs2.adapters.params_adapter import preprocessing_steps_enabled
+    from bfs2.ui.assistant.tools import preprocessing_report
+
+    steps = preprocessing_steps_enabled({"nuclei_merge_enabled": "True"})
+    assert steps == ["dual nuclei merge"]
+    assert "skipped" not in preprocessing_report(steps)
+    note = preprocessing_report(preprocessing_steps_enabled({}))["note"]
+    assert "dual nuclei merge" in note, "the note names every step that was off"

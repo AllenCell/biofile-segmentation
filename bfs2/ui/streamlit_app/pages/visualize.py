@@ -35,6 +35,7 @@ from bfs2.types.requests import (
 )
 from bfs2.types.results import VisualizationExportResult
 
+from ..assistant_panel import pressed_by_assistant
 from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, quick_preview_bounds
 from ..state import get_state
@@ -644,7 +645,8 @@ def render_visualize_page():
         return
 
     # Create tabs
-    tabs = st.tabs(["Napari Viewer", "Quick Preview", "Export", "Figures"])
+    # Keyed, so the Claude assistant can open the tab of a button it presses.
+    tabs = st.tabs(["Napari Viewer", "Quick Preview", "Export", "Figures"], key="visualize_tab", on_change="rerun")
 
     # ==================== NAPARI VIEWER ====================
     with tabs[0]:
@@ -1393,7 +1395,7 @@ def render_preview_tab(params: dict, project_root: Path):
             sm.checkbox("Log Scale", "preview_log", default=False)
             use_log_scale = sm.get("preview_log")
 
-        if st.button("Load Preview", width="stretch"):
+        if st.button("Load Preview", key="viz_preview_btn", width="stretch") or pressed_by_assistant("viz_preview_btn"):
             render_preview_image(source_path, source_type, z_slice, channel, timepoint, show_colorbar, use_log_scale)
         else:
             last_preview = st.session_state.get(_PREVIEW_STATE_KEY)

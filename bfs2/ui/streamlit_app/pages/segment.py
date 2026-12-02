@@ -18,6 +18,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from bfs2.config.param_resolution import label_free_channel_indices
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.segmentation.channel_utils import nuclei_mask_stem
 from bfs2.types.requests import TILE_GRIDS
@@ -32,6 +33,7 @@ from bfs2.utils.folder_naming import (
 from bfs2.utils.scene_selection import get_selected_scene_keys
 from bfs2.utils.stop_flag import is_stop_requested
 
+from ..assistant_panel import pressed_by_assistant
 from ..background_jobs import JobState
 from ..model_discovery import (
     add_builtin_model_options,
@@ -379,7 +381,10 @@ def render_segment_page():
             "Filtering",
             "Structure Segmentation",
             "Performance",
-        ]
+        ],
+        # Keyed, so the Claude assistant can open the tab of a button it presses.
+        key="segment_tab",
+        on_change="rerun",
     )
 
     # ==================== INPUT & MODEL ====================
@@ -490,13 +495,13 @@ def render_input_model_settings(params: dict):
         # Auto-populate channel indices whenever either is missing
         # Indices are deterministic: nuclei = channel_count, cell = channel_count + 1
         if _lf_folders_exist and (not _lf_nuclei_available or not _lf_cell_available):
-            _n_real = int(get_param(params, "channel_count", 1))
+            _lf_nuclei, _lf_cell = label_free_channel_indices(int(get_param(params, "channel_count", 1)))
             if not _lf_nuclei_available:
-                set_param("lf_nuclei_channel_index", str(_n_real), save=True)
-                _lf_nuclei_available = str(_n_real)
+                set_param("lf_nuclei_channel_index", str(_lf_nuclei), save=True)
+                _lf_nuclei_available = str(_lf_nuclei)
             if not _lf_cell_available:
-                set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
-                _lf_cell_available = str(_n_real + 1)
+                set_param("lf_cell_channel_index", str(_lf_cell), save=True)
+                _lf_cell_available = str(_lf_cell)
 
     # "auto" (the registered default) follows the preprocessing this project has enabled.
     input_sources.insert(0, AUTO_INPUT_SOURCE)
@@ -2021,7 +2026,9 @@ def render_structure_segmentation_settings(params: dict):
             "FL channel they were segmented from. The features step measures them within each "
             "cell and nucleus, and writes one row per structure object to a separate table."
         )
-        if st.button("Run Structure Segmentation", key="run_structure_seg", type="primary"):
+        if st.button("Run Structure Segmentation", key="run_structure_seg", type="primary") or pressed_by_assistant(
+            "run_structure_seg"
+        ):
             from bfs2.utils.stop_flag import clear_stop
 
             from ..params import batch_update_params
@@ -2348,7 +2355,9 @@ def render_structure_segmentation_settings(params: dict):
         "Use label min radius and threshold controls to suppress false positives, and network radius controls only if branch outputs look over- or under-connected."
     )
 
-    if st.button("Run Structure Segmentation", key="run_structure_seg", type="primary"):
+    if st.button("Run Structure Segmentation", key="run_structure_seg", type="primary") or pressed_by_assistant(
+        "run_structure_seg"
+    ):
         from bfs2.utils.stop_flag import clear_stop
 
         from ..params import batch_update_params
@@ -2684,11 +2693,11 @@ def run_segmentation_action(params: dict):
         _lf_n_check = get_param(params, "lf_nuclei_channel_index", None)
         _lf_c_check = get_param(params, "lf_cell_channel_index", None)
         if not _lf_n_check or not _lf_c_check:
-            _n_real = int(get_param(params, "channel_count", 1))
+            _lf_nuclei, _lf_cell = label_free_channel_indices(int(get_param(params, "channel_count", 1)))
             if not _lf_n_check:
-                set_param("lf_nuclei_channel_index", str(_n_real), save=True)
+                set_param("lf_nuclei_channel_index", str(_lf_nuclei), save=True)
             if not _lf_c_check:
-                set_param("lf_cell_channel_index", str(_n_real + 1), save=True)
+                set_param("lf_cell_channel_index", str(_lf_cell), save=True)
             # Reload params after auto-populating
             params = get_params()
 

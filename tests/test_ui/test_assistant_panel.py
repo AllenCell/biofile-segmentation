@@ -33,6 +33,9 @@ if is_claude_window():
     open_claude_window_project()
     render_claude_window()
 else:
+    from bfs2.ui.streamlit_app.assistant_sync import follow_assistant_project
+
+    follow_assistant_project()  # app.main's order: a project Claude set opens before its updates are read
     consume_assistant_updates()
     page = st.session_state.get("current_page", "home")
     render_page_changes(page)
@@ -48,22 +51,26 @@ class StubRouter:
     def __init__(self, session: AssistantSession) -> None:
         self.session = session
         self.submitted: list[tuple[str, str | None, str | None]] = []
+        self.run_modes: list[str | None] = []
         self.cancelled = False
+        self.unavailable: str | None = None
 
     def describe(self) -> dict:
         return {
-            "hint": "Uses your local Claude Code.",
+            "hint": self.unavailable or "Uses your local Claude Code.",
             "cli_found": True,
-            "usable": True,
+            "available": self.unavailable is None,
+            "usable": self.unavailable is None,
             "model_choices": list(MODEL_CHOICES),
             "effort_choices": list(EFFORT_CHOICES),
         }
 
-    def submit(self, text, *, model=None, effort=None):
+    def submit(self, text, *, model=None, effort=None, run_mode=None):
         if text == "fail":
             raise ValueError("Claude Code is installed but not signed in.")
         self.submitted.append((text, model, effort))
-        return self.session.submit_request(text, model=model, effort=effort)
+        self.run_modes.append(run_mode)
+        return self.session.submit_request(text, model=model, effort=effort, run_mode=run_mode)
 
     def verify(self, *, model=None):
         return {"ok": True, "message": f"Signed in: {model or 'Claude'} answered in 1 s."}
@@ -116,6 +123,34 @@ def test_the_panel_offers_models_efforts_examples_and_a_prompt(setup):
     assert "nuclei segmentation" in at.text_area(key="assistant_prompt").value
 
 
+def test_the_chosen_model_and_effort_survive_a_restart(setup):
+    """Seen live: after each app restart the pickers read "CLI default" again while the run mode held.
+    The Claude window first opened on BFS2's default folder (no choice there), then on the project in
+    the same browser session, whose state survives the reload; once seeded the pickers never looked at
+    the session again."""
+    at, router, csv = setup
+    at.run()
+    at.selectbox(key="assistant_model").select("haiku").run()
+    at.selectbox(key="assistant_effort").select("low").run()
+    restarted = AssistantSession(router.session.project_root, csv)
+    assert (restarted.model, restarted.effort) == ("haiku", "low"), "kept in the assistant state"
+
+    router.session = restarted
+    restarted.set_choices(model=None, effort=None)  # the default folder's session: no choice
+    fresh = AppTest.from_string(PANEL_APP, default_timeout=30)
+    for key in ("project_root", "params_csv_path", "params_project_root", "params"):
+        fresh.session_state[key] = at.session_state[key]
+    fresh.run()
+    assert fresh.selectbox(key="assistant_model").value == ""
+    restarted.set_choices(model="haiku", effort="low")  # then the project's, as it saved them
+    fresh.run()
+    assert not fresh.exception
+    assert (fresh.selectbox(key="assistant_model").value, fresh.selectbox(key="assistant_effort").value) == (
+        "haiku",
+        "low",
+    )
+
+
 def test_send_passes_the_chosen_model_and_effort_and_clears_the_box(setup):
     at, router, _csv = setup
     at.run()
@@ -166,7 +201,7 @@ def test_answers_show_their_steps_and_what_answered(setup):
     at.run()
     assert not at.exception
     assert any(md.value == "All set." for md in at.markdown)
-    assert any("claude-sonnet-5, low effort, 4 s, 3 turns" == c.value for c in at.caption)
+    assert any("Sonnet 5 (sonnet), low effort, drive the app, 4 s, 3 turns" == c.value for c in at.caption)
     at.query_params["view"] = "claude"
     at.run()
     assert any("exited with code 1" in e.value for e in at.error)
@@ -275,12 +310,55 @@ def test_the_sidebar_follows_claude_on_other_pages(setup):
     assert any("1 change(s) wait on Home" in md.value and "orange-badge" in md.value for md in at.markdown)
 
 
-def test_without_a_project_the_panel_asks_for_one():
-    at = AppTest.from_string(PANEL_APP, default_timeout=30)
-    at.session_state["project_root"] = ""
-    at.run()
-    assert not at.exception
-    assert any("Choose a project folder" in i.value for i in at.info)
+def test_without_a_project_claude_starts_in_the_default_folder_and_says_it_will_choose_one(tmp_path, monkeypatch):
+    """A fresh BFS2 has no project; Claude must still be usable there (it sets one with bfs_set_project)."""
+    monkeypatch.chdir(tmp_path)
+    default = tmp_path / "project"
+    csv = default / "configs" / "processing_parameters.csv"
+    csv.parent.mkdir(parents=True)
+    ensure_default_params(csv)
+    router = StubRouter(AssistantSession(default, csv))
+    key = str(default.resolve())
+    assistant._routers[key] = router  # type: ignore[assignment]
+    try:
+        at = AppTest.from_string(PANEL_APP, default_timeout=30)
+        at.session_state["project_root"] = ""
+        at.run()
+        assert not at.exception
+        assert at.text_area(key="assistant_prompt") is not None
+        assert any("No project folder is chosen yet" in c.value for c in at.caption)
+    finally:
+        assistant._routers.pop(key, None)
+
+
+def test_without_a_project_home_lists_claudes_jobs_in_the_default_folder(tmp_path, monkeypatch):
+    """Claude's jobs are keyed on the folder its session works in, not on the blank sidebar value."""
+    import threading
+
+    from bfs2.ui.streamlit_app import background_jobs
+
+    monkeypatch.chdir(tmp_path)
+    default = tmp_path / "project"
+    csv = default / "configs" / "processing_parameters.csv"
+    csv.parent.mkdir(parents=True)
+    ensure_default_params(csv)
+    router = StubRouter(AssistantSession(default, csv))
+    key = str(default.resolve())
+    assistant._routers[key] = router  # type: ignore[assignment]
+    release = threading.Event()
+    background_jobs.start_job("assistant_autotune", default, lambda job: release.wait(30) and None)
+    try:
+        at = AppTest.from_string(PANEL_APP, default_timeout=30)
+        at.session_state["project_root"] = ""
+        at.run()
+        assert not at.exception
+        assert any(h.value == "Claude's jobs" for h in at.header)
+    finally:
+        release.set()
+        assistant._routers.pop(key, None)
+        with background_jobs._registry_lock:
+            for job_key in [k for k in background_jobs._registry if str(tmp_path) in k]:
+                del background_jobs._registry[job_key]
 
 
 @pytest.mark.parametrize("this_tabs_csv", [True, False], ids=["this-tabs-csv", "another-csv"])
@@ -445,6 +523,34 @@ def test_manual_apply_is_recorded_for_undo(setup):
     at.button(key="assistant_apply").click().run()
     [change] = router.session.applied_changes()
     assert (change["name"], change["old"], change["new"], change["by"]) == ("voxel_xy_um", "", "0.1625", "user")
+
+
+def test_only_a_bfs_tab_counts_as_listening_and_as_drawing_claudes_settings(setup):
+    """Claude applies settings one tab at a time, waiting for a BFS tab to draw each group: the
+    Claude window polls too, and must not stand in for the BFS tab."""
+    at, router, _csv = setup
+    session = router.session
+    session.set_auto_apply(True)
+    session.submit_request("hello", model=None, effort=None)
+    at.query_params["view"] = "claude"
+    at.query_params["project"] = str(_csv.parent.parent)
+    at.run()
+    assert not at.exception, at.exception
+    assert not session.tab_listening(), "the Claude window is not a BFS tab"
+    _propose(router)
+    window_revision = session.params_revision
+    at.run()
+    assert session.drawn_revision() < window_revision, "the Claude window does not draw the pages"
+    end_of_run = (
+        "\nfrom bfs2.ui.streamlit_app.assistant_panel import finish_assistant_press\nfinish_assistant_press()\n"
+    )
+    bfs = AppTest.from_string(PANEL_APP + end_of_run, default_timeout=30)
+    for key in ("project_root", "params_csv_path", "params_project_root", "params"):
+        bfs.session_state[key] = at.session_state[key]
+    bfs.run()
+    assert not bfs.exception, bfs.exception
+    assert session.tab_listening()
+    assert session.drawn_revision() == session.params_revision, "the BFS tab reloaded and drew the change"
 
 
 def test_the_claude_window_shows_the_whole_conversation_and_takes_no_navigation(setup):
@@ -728,3 +834,218 @@ def test_a_press_claude_gave_up_on_is_never_clicked_late(press_setup):
     at.run()
     assert "previewed" not in at.session_state
     assert session.press_result(press_id)["detail"] == "timed out", "Claude's report stands"
+
+
+def test_a_run_that_failed_after_naming_its_model_shows_the_version(setup):
+    """The CLI's init event names the model before any answer, so a failed run still says which one ran."""
+    at, router, _csv = setup
+    session = router.session
+    request = session.submit_request("hello", model="sonnet", effort=None)
+    session.claim_next_request()
+    session.fail_request(request["id"], "API Error: 529 overloaded", summary={"model": "claude-sonnet-5-5"})
+    at.run()
+    assert not at.exception
+    assert any(c.value == "Sonnet 5.5 (sonnet), default effort, drive the app" for c in at.caption)
+
+
+def test_the_model_picker_shows_what_its_alias_last_ran_as(setup):
+    at, router, _csv = setup
+    session = router.session
+    for alias, resolved in (("sonnet", "claude-sonnet-5-5"), ("opus", "claude-opus-5-5"), (None, "claude-opus-5-5")):
+        request = session.submit_request("hello", model=alias, effort=None)
+        session.claim_next_request()
+        session.answer_request(request["id"], "Done.", summary={"model": resolved})
+    at.run()
+    assert at.selectbox(key="assistant_model").label == "Model (last run: Opus 5.5)"
+    at.selectbox(key="assistant_model").select("sonnet").run()
+    assert at.selectbox(key="assistant_model").label == "Model (last run: Sonnet 5.5)"
+    assert at.selectbox(key="assistant_model").value == "sonnet"
+    at.selectbox(key="assistant_model").select("haiku").run()
+    assert at.selectbox(key="assistant_model").label == "Model"
+
+
+def test_an_assistant_that_cannot_start_disables_send_and_check_sign_in(setup):
+    at, router, _csv = setup
+    router.unavailable = "The Claude assistant needs pywin32, which failed to load on this free-threaded Python."
+    at.run()
+    assert not at.exception
+    assert at.button(key="assistant_send").disabled and at.button(key="assistant_check").disabled
+    assert any("needs pywin32" in c.value for c in at.caption)
+
+
+def test_a_reply_shows_what_it_saved_to_memory_and_forget_deletes_it(setup, tmp_path, monkeypatch):
+    from bfs2.ui.assistant.notes import add_note, list_notes, note_changes
+
+    monkeypatch.setenv("BFS_MEMORY_DIR", str(tmp_path / "memory"))
+    at, router, root = _open_window(setup)
+    session = router.session
+    request = session.submit_request("My nuclei are channel 1, remember it.", model=None, effort=None)
+    session.claim_next_request()
+    before = list_notes(root)
+    saved = add_note(root, "Nuclei are always channel 1.", "all_projects", by="claude")
+    session.record_memory(request["id"], note_changes(before, list_notes(root)))
+    session.answer_request(request["id"], "Saved a note.")
+    at.run()
+    assert not at.exception
+    assert any("Saved to memory (all projects): Nuclei are always channel 1." in c.value for c in at.caption)
+    at.button(key=f"assistant_forget_{request['id']}_{saved.note_id}").click().run()
+    assert list_notes(root) == []
+    assert any("since deleted: Nuclei are always channel 1." in c.value for c in at.caption)
+    assert not [b for b in at.button if b.key and b.key.startswith("assistant_forget_")]
+
+
+def test_a_thumbs_down_is_kept_and_tells_the_user_what_happens_next(setup):
+    at, router, _root = _open_window(setup)
+    session = router.session
+    request = session.submit_request("Which diameter?", model=None, effort=None)
+    session.claim_next_request()
+    session.answer_request(request["id"], "Use 30 px.")
+    at.run()
+    at.feedback(key=f"assistant_reply_feedback_{request['id']}").set_value(0).run()
+    assert not at.exception
+    assert session.snapshot()["requests"][-1]["feedback"] == "down"
+    assert any("Claude fixes it and saves the lesson" in c.value for c in at.caption)
+    at.feedback(key=f"assistant_reply_feedback_{request['id']}").set_value(1).run()
+    assert session.snapshot()["requests"][-1]["feedback"] == "up"
+
+
+def test_memory_lines_name_the_scope_and_offer_forget_only_for_live_notes():
+    from bfs2.ui.streamlit_app.assistant_panel import memory_lines
+
+    request = {
+        "memory": {
+            "saved": [
+                {"note_id": "a1", "scope": "project", "text": "Crop from the file list."},
+                {"note_id": "b2", "scope": "all_projects", "text": "Preview two scenes."},
+            ],
+            "removed": [{"note_id": "c3", "scope": "all_projects", "text": "Old habit."}],
+        }
+    }
+    assert memory_lines(request, {"a1"}) == [
+        ("Saved to memory (this project): Crop from the file list.", "a1"),
+        ("Saved to memory (all projects), since deleted: Preview two scenes.", None),
+        ("Removed from memory (all projects): Old habit.", None),
+    ]
+    assert memory_lines({}, set()) == []
+
+
+def test_the_claude_window_exports_memory_and_merges_an_export(setup, tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    from bfs2.ui.assistant.notes import add_note, list_notes
+    from bfs2.ui.streamlit_app.assistant_panel import merge_memory_upload
+
+    monkeypatch.setenv("BFS_MEMORY_DIR", str(tmp_path / "memory"))
+    at, _router, root = _open_window(setup)
+    add_note(root, "Nuclei are always channel 1.", "all_projects", by="claude")
+    at.run()
+    assert any(str(tmp_path / "memory") in c.value and "BFS_MEMORY_DIR" in c.value for c in at.caption)
+    assert not at.get("download_button") or all(b.key != "assistant_memory_download" for b in at.get("download_button"))
+    at.button(key="assistant_memory_export").click().run()
+    assert not at.exception
+    data = at.session_state["_assistant_memory_export"]
+    assert [b.key for b in at.get("download_button") if b.key == "assistant_memory_download"]
+    assert "assistant_notes.jsonl" in zipfile.ZipFile(io.BytesIO(data)).namelist()
+
+    at.button(key="assistant_memory_merge").click().run()
+    assert any("Choose a memory export" in e.value for e in at.error)
+    monkeypatch.setenv("BFS_MEMORY_DIR", str(tmp_path / "new_memory"))
+    kind, message = merge_memory_upload(data)
+    assert kind == "success" and message.startswith("Imported memory: 1 added")
+    assert [n.text for n in list_notes(tmp_path / "other")] == ["Nuclei are always channel 1."]
+    assert merge_memory_upload(b"not a zip")[0] == "error"
+    assert merge_memory_upload(None) == ("error", "Choose a memory export (.zip) first.")
+
+
+def test_the_run_mode_picker_sits_by_the_model_saves_the_choice_and_sends_it(setup):
+    at, router, _csv = setup
+    at.run()
+    picker = at.selectbox(key="assistant_run_mode")
+    assert picker.label == "Runs" and picker.value == "app", "Claude drives the app unless the user says otherwise"
+    assert picker.options == ["Drive the app", "Run in the background"]
+    assert "write into this project" in picker.help and "separate trial" in picker.help
+    picker.select("background").run()
+    assert router.session.run_mode == "background"
+    at.text_area(key="assistant_prompt").input("Try a trial on one file").run()
+    at.button(key="assistant_send").click().run()
+    assert router.run_modes == ["background"]
+    assert router.session.snapshot()["requests"][-1]["run_mode"] == "background"
+    at.query_params["view"] = "claude"
+    at.query_params["project"] = str(_csv.parent.parent)
+    at.run()
+    assert at.selectbox(key="assistant_run_mode").value == "background", "the window shows the same choice"
+
+
+def test_the_sidebar_says_which_run_mode_applies_on_other_pages(setup):
+    at, router, _csv = setup
+    request = router.session.submit_request("go", model=None, effort=None)
+    router.session.claim_next_request()
+    router.session.answer_request(request["id"], "done")
+    at.session_state["current_page"] = "segmentation"
+    at.run()
+    assert any(c.value == "Runs: Drive the app" for c in at.caption)
+
+
+# ---------------------------------------------------------------- the project folder Claude chose
+def test_the_bfs_tab_opens_the_project_folder_claude_chose_like_the_sidebar(setup, tmp_path, monkeypatch):
+    from bfs2.ui.streamlit_app import state
+    from bfs2.ui.streamlit_app.assistant_sync import _FOLLOWED_KEY
+
+    monkeypatch.setattr(state, "_LAST_PROJECT_FILE", tmp_path / ".last_project_root")
+    monkeypatch.setattr(assistant, "_moved", {})
+    at, router, _csv = setup
+    target = tmp_path / "exp_BFS"
+    new_csv = target / "configs" / "processing_parameters.csv"
+    ensure_default_params(new_csv)
+    assistant.move_router(tmp_path, target, relocate=lambda: router.session.relocate(target, new_csv))
+    try:
+        at.run()
+        assert not at.exception
+        assert at.session_state["project_root"] == str(target)
+        assert at.session_state["_pending_project_root"] == str(target)  # the sidebar box adopts it
+        assert Path(at.session_state["params_csv_path"]) == new_csv
+        assert load_params_csv(new_csv)["project_root"] == str(target)
+        assert (tmp_path / ".last_project_root").read_text() == str(target)
+        assert str(tmp_path.resolve()) in at.session_state[_FOLLOWED_KEY]  # opened once
+    finally:
+        assistant._routers.pop(str(target.resolve()), None)
+
+
+def test_a_claude_window_opened_before_the_move_follows_the_conversation(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(assistant, "_moved", {})
+    at, router, csv = setup
+    target = tmp_path / "exp_BFS"
+    target.mkdir()
+    new_csv = target / "configs" / "processing_parameters.csv"
+    assistant.move_router(csv.parent.parent, target, relocate=lambda: router.session.relocate(target, new_csv))
+    at.query_params["view"] = "claude"
+    at.query_params["project"] = str(csv.parent.parent)
+    try:
+        at.run()
+        assert at.session_state["project_root"] == str(target)
+    finally:
+        assistant._routers.pop(str(target.resolve()), None)
+
+
+def test_a_claude_window_opened_without_a_project_in_its_url_follows_the_move_too(setup, tmp_path, monkeypatch):
+    """Seen live: a window opened at ?view=claude stayed on the folder Claude left, and its next
+    message started a second conversation there, which set up a second project."""
+    monkeypatch.setattr(assistant, "_moved", {})
+    at, router, csv = setup
+    at.query_params["view"] = "claude"
+    at.run()
+    assert at.session_state["project_root"] == str(tmp_path)
+    target = tmp_path / "exp_BFS"
+    target.mkdir()
+    new_csv = target / "configs" / "processing_parameters.csv"
+    assistant.move_router(csv.parent.parent, target, relocate=lambda: router.session.relocate(target, new_csv))
+    try:
+        at.run()
+        assert not at.exception, at.exception
+        assert at.session_state["project_root"] == str(target)
+        # AppTest reports a URL parameter set once as a one-item list up to Streamlit 1.64 and as the
+        # bare string from 1.65 (CI's pin); the app reads it through st.query_params either way.
+        assert at.query_params["project"] in ([str(target)], str(target))
+    finally:
+        assistant._routers.pop(str(target.resolve()), None)

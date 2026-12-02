@@ -160,8 +160,12 @@ def run_bar(
 
     One row: Save (when ``save_key`` is given), Run (the only primary button) and Stop (when
     ``stop_key`` is given). Widget keys are passed in, never derived, so a page keeps its existing
-    keys. Returns which buttons were clicked this run.
+    keys. Returns which buttons were clicked this run. Run and Stop also take a click the Claude
+    assistant asked for (``pressed_by_assistant``), so every run bar is pressable by its key.
     """
+    # Lazy: assistant_panel imports this module.
+    from .assistant_panel import pressed_by_assistant
+
     with st.container(horizontal=True):
         save = (
             st.button(save_label, key=save_key, icon=":material/save:", help=save_help)
@@ -175,9 +179,10 @@ def run_bar(
             icon=":material/play_arrow:",
             disabled=run_disabled,
             help=run_help,
-        )
+        ) or pressed_by_assistant(run_key, disabled=run_disabled)
         stop = (
             st.button(stop_label, key=stop_key, icon=":material/stop:", disabled=stop_disabled, help=stop_help)
+            or pressed_by_assistant(stop_key, disabled=stop_disabled)
             if stop_key is not None
             else False
         )

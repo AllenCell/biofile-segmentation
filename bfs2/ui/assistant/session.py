@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import threading
 import time
 import uuid
@@ -38,6 +39,19 @@ MAX_NOTES = 60
 MAX_APPLIED = 200
 
 STATE_DIRNAME = ".bfs_assistant"
+
+#: How Claude runs stages, chosen by the user next to the model picker: "app" presses the page
+#: buttons so the run happens where the user watches; "background" may also start its own jobs.
+RUN_MODES = ("app", "background")
+DEFAULT_RUN_MODE = "app"
+
+
+def _inside(path: Path, folder: Path | None) -> bool:
+    """True when ``path`` is ``folder`` or lies under it."""
+    if folder is None:
+        return False
+    resolved, base = path.resolve(), folder.resolve()
+    return resolved == base or base in resolved.parents
 
 
 @dataclass
@@ -65,10 +79,23 @@ class AssistantSession:
         self._requests: list[dict[str, Any]] = []
         self._proposals: list[Proposal] = []
         self._navigation: str | None = None
+        self._navigation_tab: tuple[str, str] | None = None
+        #: When a BFS tab last read Claude's updates (``time.monotonic``; 0 = never).
+        self._tab_polled_at = 0.0
+        #: BFS-tab script runs that finished drawing, the newest params_revision one of them drew,
+        #: and how many had finished when the pending page change was taken.
+        self._runs_drawn = 0
+        #: Notes bfs_remember saved during the running request, by id.
+        self._saved_note_ids: set[str] = set()
+        self._drawn_revision = 0
+        self._navigation_taken_at = 0
         #: A button click Claude asked for, until a BFS tab takes it, and each click's outcome by id.
         self._press: dict[str, Any] | None = None
         self._press_results: dict[str, dict[str, str]] = {}
         self.claude_session_id: str | None = None
+        #: Where Claude Code runs once :meth:`relocate` moved the project mid-conversation: the CLI
+        #: files its conversations by working folder, so ``--resume`` only finds one from there.
+        self.cli_dir: str | None = None
         #: On by default: the user watches Claude change each page, with a banner and Undo there.
         self.auto_apply = True
         #: Changes written to the params CSV (by auto-apply or the user's Apply), newest last, for the
@@ -77,6 +104,7 @@ class AssistantSession:
         #: The Home page's model and effort choices, kept across page reloads (None = CLI default).
         self.model: str | None = None
         self.effort: str | None = None
+        self.run_mode = DEFAULT_RUN_MODE
         self.revision = 0
         #: Bumped whenever this module wrote the parameters CSV, so the page reloads its params dict.
         self.params_revision = 0
@@ -104,10 +132,12 @@ class AssistantSession:
 
     def _restore(self, data: dict[str, Any]) -> None:
         self.claude_session_id = data.get("claude_session_id") or None
+        self.cli_dir = data.get("cli_dir") or None
         self.auto_apply = bool(data.get("auto_apply", True))
         self._applied = [dict(c) for c in data.get("applied", [])]
         self.model = data.get("model") or None
         self.effort = data.get("effort") or None
+        self.run_mode = data.get("run_mode") if data.get("run_mode") in RUN_MODES else DEFAULT_RUN_MODE
         # A request the previous process was running died with it.
         for request in data.get("requests", []):
             if request.get("status") in ("queued", "routing"):
@@ -121,9 +151,11 @@ class AssistantSession:
         """Persist under the lock; a failure is logged, never raised into a tool call."""
         payload = {
             "claude_session_id": self.claude_session_id,
+            "cli_dir": self.cli_dir,
             "auto_apply": self.auto_apply,
             "model": self.model,
             "effort": self.effort,
+            "run_mode": self.run_mode,
             "requests": self._requests[-KEEP_FINISHED:],
             "proposals": [asdict(p) for p in self._proposals if p.status == "pending"][-200:],
             "applied": self._applied[-MAX_APPLIED:],
@@ -140,9 +172,87 @@ class AssistantSession:
         self.revision += 1
         self._save()
 
+    @property
+    def cli_workdir(self) -> Path:
+        """The folder Claude Code runs in for this conversation."""
+        return Path(self.cli_dir) if self.cli_dir else self.state_dir / "cli"
+
+    def relocate(self, project_root: Path | str, params_csv: Path | str) -> Path | None:
+        """Move this assistant to another project folder (``bfs_set_project``); return the backup of the
+        folder's own assistant state, if it had one.
+
+        The conversation, proposals and every file under the old ``.bfs_assistant`` go with it, and
+        the old copy is removed so a later session on the scratch folder does not resume this
+        conversation. A conversation the new folder already held is kept beside it as
+        ``state.<time>.json.bak``; files it already holds (its notes, run logs) are kept as they are.
+        Claude Code's own folder stays where it is while this conversation lasts (see ``cli_dir``).
+        BFS tabs follow the move through ``bfs2.ui.assistant.moved_project``.
+        """
+        from .project import back_up_assistant_state
+
+        with self._lock:
+            old_dir = self.state_dir
+            cli_dir = self.cli_dir
+            if self.claude_session_id and not cli_dir:
+                cli_dir = str((old_dir / "cli").resolve())
+            pinned = Path(cli_dir).resolve() if cli_dir else None
+            new_root = Path(project_root)
+            new_dir = new_root / STATE_DIRNAME
+            moving = old_dir.resolve() != new_dir.resolve()
+            kept: Path | None = None
+            if moving:
+                # Copy everything before the session switches folders: a failed copy (permissions, a
+                # full disk) raises with the session, and the folder's own conversation, as they were.
+                theirs = new_dir / "state.json"
+                # Reserved exclusively, so two sessions moving in at once never share one backup.
+                kept = back_up_assistant_state(new_root, STATE_DIRNAME)
+                if kept is not None:
+                    theirs.unlink()
+                copied: list[Path] = []
+                try:
+                    for source in old_dir.rglob("*") if old_dir.is_dir() else ():
+                        dest = new_dir / source.relative_to(old_dir)
+                        if source.is_file() and not dest.exists() and not _inside(source, pinned):
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(source, dest)
+                            copied.append(dest)
+                except OSError:
+                    # A retry must copy every file afresh, so none of this attempt's copies stay behind.
+                    for dest in copied:
+                        dest.unlink(missing_ok=True)
+                    if kept is not None:
+                        kept.replace(theirs)
+                    raise
+            self.cli_dir = cli_dir
+            self.project_root = new_root
+            self.params_csv = Path(params_csv)
+            self.state_dir = new_dir
+            if moving:
+                # Best effort: everything is already in the new folder, so a file the OS will not let go
+                # of (Windows keeps open files locked) must not undo a finished move.
+                for child in list(old_dir.iterdir()) if old_dir.is_dir() else ():
+                    if pinned is not None and (child.resolve() == pinned or _inside(pinned, child)):
+                        continue
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                        continue
+                    try:
+                        child.unlink(missing_ok=True)
+                    except OSError as exc:
+                        logger.warning("Could not remove %s after moving the assistant: %s", child, exc)
+            self.params_revision += 1
+            self._changed()
+            return kept
+
     # ------------------------------------------------------------------ requests
-    def submit_request(self, text: str, *, model: str | None, effort: str | None) -> dict[str, Any]:
+    def submit_request(
+        self, text: str, *, model: str | None, effort: str | None, run_mode: str | None = None
+    ) -> dict[str, Any]:
+        """Queue a message; ``run_mode`` (default: the session's) is the one Claude's tools enforce for it."""
         text = text.strip()
+        run_mode = run_mode or self.run_mode
+        if run_mode not in RUN_MODES:
+            raise ValueError(f"Unknown run mode '{run_mode}'. Choose one of {', '.join(RUN_MODES)}.")
         if not text:
             raise ValueError("Type a question or instruction for Claude first.")
         if len(text) > 4000:
@@ -157,6 +267,7 @@ class AssistantSession:
                 "status": "queued",
                 "model": model,
                 "effort": effort,
+                "run_mode": run_mode,
                 "created_at": time.time(),
                 "notes": [],
                 "answer": None,
@@ -212,6 +323,43 @@ class AssistantSession:
             request.update(status="failed", error=error, summary=summary, finished_at=time.time())
             self._changed()
 
+    def note_saved(self, note_id: str) -> None:
+        """bfs_remember saved (or found) ``note_id`` during the request that is running."""
+        with self._lock:
+            self._saved_note_ids.add(note_id)
+
+    def take_saved_notes(self) -> set[str]:
+        """The note ids bfs_remember returned since the last call (the router clears them per request)."""
+        with self._lock:
+            taken, self._saved_note_ids = self._saved_note_ids, set()
+            return taken
+
+    def record_memory(self, request_id: str, changes: dict[str, list[dict[str, str]]]) -> None:
+        """Keep the notes a request saved and removed (``notes.note_changes``), shown under its reply."""
+        if not any(changes.values()):
+            return
+        with self._lock:
+            try:
+                request = self._find(request_id)
+            except KeyError:
+                return
+            request["memory"] = changes
+            self._changed()
+
+    def set_feedback(self, request_id: str, value: str | None) -> None:
+        """The user's verdict on a reply: ``up``, ``down`` or None (cleared). A ``down`` makes the
+        next message ask Claude to record the lesson (``notes.learning_nudge``)."""
+        if value not in ("up", "down", None):
+            raise ValueError("feedback must be up, down or None")
+        with self._lock:
+            try:
+                request = self._find(request_id)
+            except KeyError:
+                return
+            if request.get("feedback") != value:
+                request["feedback"] = value
+                self._changed()
+
     def remember_claude_session(self, session_id: str | None) -> None:
         with self._lock:
             if session_id and session_id != self.claude_session_id:
@@ -222,7 +370,17 @@ class AssistantSession:
         """Forget the Claude conversation; pending proposals and history stay for review."""
         with self._lock:
             self.claude_session_id = None
+            self.cli_dir = None
             self._changed()
+
+    def request_run_mode(self, request_id: str | None) -> str:
+        """The run mode a request was sent with; the session's for a call outside a request."""
+        with self._lock:
+            if request_id is not None:
+                for request in self._requests:
+                    if request["id"] == request_id and request.get("run_mode") in RUN_MODES:
+                        return str(request["run_mode"])
+            return self.run_mode
 
     def busy(self) -> bool:
         with self._lock:
@@ -406,27 +564,76 @@ class AssistantSession:
             logger.warning("Could not append to the assistant change log: %s", exc)
 
     # ------------------------------------------------------------------ navigation
-    def request_navigation(self, page: str) -> None:
+    def request_navigation(self, page: str, tab: tuple[str, str] | None = None) -> None:
+        """Ask the BFS tab to open ``page`` (and ``tab``: its ``st.tabs`` key and label)."""
         with self._lock:
             self._navigation = page
+            self._navigation_tab = tab
             self.revision += 1
 
     def take_navigation(self) -> str | None:
+        return self.take_navigation_with_tab()[0]
+
+    def take_navigation_with_tab(self) -> tuple[str | None, tuple[str, str] | None]:
         with self._lock:
-            page, self._navigation = self._navigation, None
-            return page
+            page, tab = self._navigation, self._navigation_tab
+            if page is not None:
+                self._navigation_taken_at = self._runs_drawn
+            self._navigation, self._navigation_tab = None, None
+            return page, tab
+
+    def navigation_waiting(self) -> bool:
+        """True while a page Claude opened waits for a BFS tab to take it."""
+        with self._lock:
+            return self._navigation is not None
+
+    def mark_tab_polled(self) -> None:
+        """A BFS tab looked for Claude's updates just now (each script run, and its 2 s watcher)."""
+        with self._lock:
+            self._tab_polled_at = time.monotonic()
+
+    def mark_tab_drawn(self, revision: int) -> None:
+        """A BFS tab's script run finished drawing its page, with the settings as of ``revision``."""
+        with self._lock:
+            self._runs_drawn += 1
+            self._drawn_revision = max(self._drawn_revision, revision)
+
+    def drawn_revision(self) -> int:
+        """The newest ``params_revision`` a BFS tab finished drawing (the Claude window never counts)."""
+        with self._lock:
+            return self._drawn_revision
+
+    def opened_page_drawn(self) -> bool:
+        """True once the BFS tab finished drawing the page it last took from ``request_navigation``."""
+        with self._lock:
+            return self._runs_drawn > self._navigation_taken_at
+
+    def tab_listening(self, within: float = 6.0) -> bool:
+        """True when a BFS tab polled within ``within`` seconds, so a page Claude opens is shown."""
+        with self._lock:
+            return self._tab_polled_at > 0 and time.monotonic() - self._tab_polled_at < within
 
     # ------------------------------------------------------------------ button presses
-    def request_press(self, page: str, key: str, *, scene: int | None = None) -> str:
+    def request_press(
+        self,
+        page: str,
+        key: str,
+        *,
+        scene: int | None = None,
+        tab: tuple[str, str] | None = None,
+        hint: str = "",
+    ) -> str:
         """Queue a click on the button with widget ``key``; the BFS tab opens ``page`` to draw it.
 
+        ``tab`` is ``(tabs widget key, tab label)`` when the button sits on a tab the page must show;
+        ``hint`` says when the page draws the button, for the not_shown report.
         Only the latest request waits: an earlier one still queued is reported as replaced.
         """
         with self._lock:
             if self._press is not None:
                 self._press_results[self._press["id"]] = {"status": "replaced", "detail": "A newer press replaced it."}
             press_id = uuid.uuid4().hex[:12]
-            self._press = {"id": press_id, "page": page, "key": key, "scene": scene}
+            self._press = {"id": press_id, "page": page, "key": key, "scene": scene, "tab": tab, "hint": hint}
             self._navigation = page
             self.revision += 1
             return press_id
@@ -435,6 +642,11 @@ class AssistantSession:
         with self._lock:
             press, self._press = self._press, None
             return press
+
+    def press_waiting(self) -> bool:
+        """True while a press waits for a BFS tab to take it (a tab blocked on a job reruns for it)."""
+        with self._lock:
+            return self._press is not None
 
     def withdraw_press(self, press_id: str) -> bool:
         """Drop press ``press_id`` if no tab took it yet; a newer press stays queued."""
@@ -470,6 +682,7 @@ class AssistantSession:
                 "proposals": [asdict(p) for p in self._proposals if p.status == "pending"],
                 "claude_session_id": self.claude_session_id,
                 "auto_apply": self.auto_apply,
+                "run_mode": self.run_mode,
                 "navigation": self._navigation,
             }
 
@@ -479,6 +692,14 @@ class AssistantSession:
                 self.model, self.effort = model or None, effort or None
                 self._changed()
 
+    def set_run_mode(self, run_mode: str) -> None:
+        if run_mode not in RUN_MODES:
+            raise ValueError(f"Unknown run mode '{run_mode}'. Choose one of {', '.join(RUN_MODES)}.")
+        with self._lock:
+            if self.run_mode != run_mode:
+                self.run_mode = run_mode
+                self._changed()
+
     def set_auto_apply(self, enabled: bool) -> None:
         with self._lock:
             if self.auto_apply != enabled:
@@ -486,4 +707,12 @@ class AssistantSession:
                 self._changed()
 
 
-__all__ = ["KEEP_FINISHED", "MAX_WAITING", "STATE_DIRNAME", "AssistantSession", "Proposal"]
+__all__ = [
+    "DEFAULT_RUN_MODE",
+    "KEEP_FINISHED",
+    "MAX_WAITING",
+    "RUN_MODES",
+    "STATE_DIRNAME",
+    "AssistantSession",
+    "Proposal",
+]
