@@ -3184,6 +3184,30 @@ class BFS2CLI:
 
         return 0 if failures == 0 else 1
 
+    def review_membranes(self, manifest: str, annotations_file: str = "", validate: bool = False) -> int:
+        """Annotate one shared membrane boundary for raw/restored mask comparisons.
+
+        Opens a portable review manifest in napari. N / Shift+N move through CSV
+        cases; Alt+N / Alt+Shift+N move between cells in perimeter reviews.
+        F2 swaps raw/restored, F3 toggles outlines, F5 toggles the selected cell.
+        Points and notes save atomically. Images and masks are never modified.
+
+        Example: bfs review-membranes manifest.json --annotations-file ANNOTATE_PERIMETERS.csv
+        Use --validate to check the package and initialize the CSV without Qt.
+        """
+        from pathlib import Path
+
+        from bfs2.visualization.membrane_review_launch import (
+            MembraneReviewRequest,
+            launch_review,
+            validate_review,
+        )
+
+        request = MembraneReviewRequest(Path(manifest), Path(annotations_file) if annotations_file else None)
+        result = validate_review(request) if validate else launch_review(request)
+        print(f"{result.cases} review cases: {result.annotations_file}")
+        return 0
+
     def review_sheets(
         self,
         index_csv: str,

@@ -1330,3 +1330,11 @@ is saved in `processing_parameters.csv`, or pass the file list positionally to `
 | One stage using GUI config | `bfs segment --params-csv params.csv ...` etc. |
 | CSV-free scripted run | `bfs pipeline --input-path input.nd2 --seg-model-nuc /models/.../weights.pth ...` |
 | Debug one stage from explicit args | `bfs segment --input-path ... --channel ... --seg-roi-enable true` |
+
+### Membrane boundary annotation
+
+`bfs review-membranes manifest.json --annotations-file ANNOTATE_PERIMETERS.csv`
+opens a shared raw/restored membrane-point review in napari. Use `--validate`
+to verify crops and initialize the sheet without Qt. See
+[the membrane review guide](membrane-boundary-review.md) for the portable package
+format, tutorial example, keyboard navigation and atomic CSV saving.

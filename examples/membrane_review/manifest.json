@@ -1,0 +1,2791 @@
+{
+  "version": 3,
+  "annotation_mode": "shared",
+  "review_geometry": "perimeter",
+  "cases": [
+    {
+      "case_id": "SYNTHETIC_1_A000",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        40.0,
+        58.25
+      ],
+      "direction_zyx": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 0.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        40.0,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A015",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        44.98226661822353,
+        58.59407215606456
+      ],
+      "direction_zyx": [
+        0.0,
+        0.25881904510252074,
+        0.9659258262890683
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 15.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        50.450018504813784,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A030",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        49.625,
+        56.67098902285045
+      ],
+      "direction_zyx": [
+        0.0,
+        0.49999999999999994,
+        0.8660254037844387
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 30.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        62.5166604983954,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A045",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        53.611805537841036,
+        53.61180553784104
+      ],
+      "direction_zyx": [
+        0.0,
+        0.7071067811865475,
+        0.7071067811865476
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 45.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A060",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        56.67098902285044,
+        49.625
+      ],
+      "direction_zyx": [
+        0.0,
+        0.8660254037844386,
+        0.5000000000000001
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 60.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        62.51666049839541
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A075",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        58.59407215606456,
+        44.98226661822353
+      ],
+      "direction_zyx": [
+        0.0,
+        0.9659258262890683,
+        0.25881904510252074
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 75.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        50.450018504813784
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A090",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        58.25,
+        40.0
+      ],
+      "direction_zyx": [
+        0.0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 90.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        40.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A105",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        58.59407215606456,
+        35.01773338177647
+      ],
+      "direction_zyx": [
+        0.0,
+        0.9659258262890683,
+        -0.25881904510252085
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 105.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        29.54998149518621
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A120",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        56.67098902285045,
+        30.375000000000007
+      ],
+      "direction_zyx": [
+        0.0,
+        0.8660254037844387,
+        -0.4999999999999998
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 120.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        17.483339501604608
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A135",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        53.61180553784104,
+        26.388194462158964
+      ],
+      "direction_zyx": [
+        0.0,
+        0.7071067811865476,
+        -0.7071067811865475
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 135.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        1.000000000000007
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A150",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        49.625,
+        23.329010977149554
+      ],
+      "direction_zyx": [
+        0.0,
+        0.49999999999999994,
+        -0.8660254037844387
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 150.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        63.094010767585026,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A165",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        44.98226661822353,
+        21.405927843935437
+      ],
+      "direction_zyx": [
+        0.0,
+        0.258819045102521,
+        -0.9659258262890682
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 165.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        50.717967697244916,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A180",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        40.0,
+        21.25
+      ],
+      "direction_zyx": [
+        0.0,
+        1.2246467991473532e-16,
+        -1.0
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 180.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        40.00000000000001,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A195",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        35.01773338177647,
+        21.405927843935437
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.2588190451025208,
+        -0.9659258262890683
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 195.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        29.28203230275509,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A210",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        30.375,
+        23.329010977149558
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.5000000000000001,
+        -0.8660254037844386
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 210.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        16.905989232414964,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A225",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        26.388194462158964,
+        26.388194462158957
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.7071067811865475,
+        -0.7071067811865477
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 225.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        1.4210854715202004e-14,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A240",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        23.329010977149565,
+        30.374999999999993
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.8660254037844384,
+        -0.5000000000000004
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 240.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        16.90598923241494
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A255",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        21.405927843935437,
+        35.01773338177648
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.9659258262890683,
+        -0.25881904510252063
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 255.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        29.2820323027551
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A270",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        21.25,
+        40.0
+      ],
+      "direction_zyx": [
+        0.0,
+        -1.0,
+        -1.8369701987210297e-16
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 270.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        39.99999999999999
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A285",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        21.405927843935434,
+        44.98226661822351
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.9659258262890684,
+        0.2588190451025203
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 285.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        50.71796769724489
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A300",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        23.329010977149558,
+        49.625
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.8660254037844386,
+        0.5000000000000001
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 300.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        63.09401076758503
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A315",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        26.388194462158957,
+        53.611805537841036
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.7071067811865477,
+        0.7071067811865474
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 315.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.9999999999999858,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A330",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        30.374999999999993,
+        56.670989022850435
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.5000000000000004,
+        0.8660254037844384
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 330.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        17.48333950160457,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_1_A345",
+      "stack": "demo_1",
+      "depth_band": "example",
+      "cell_depth_um": 25,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        0,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        35.01773338177648,
+        58.59407215606456
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.2588190451025207,
+        0.9659258262890683
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_1",
+      "angle_deg": 345.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        29.549981495186216,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A000",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        40.0,
+        58.25
+      ],
+      "direction_zyx": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 0.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        40.0,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A015",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        44.98226661822353,
+        58.59407215606456
+      ],
+      "direction_zyx": [
+        0.0,
+        0.25881904510252074,
+        0.9659258262890683
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 15.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        50.450018504813784,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A030",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        49.625,
+        56.67098902285045
+      ],
+      "direction_zyx": [
+        0.0,
+        0.49999999999999994,
+        0.8660254037844387
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 30.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        62.5166604983954,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A045",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        53.611805537841036,
+        53.61180553784104
+      ],
+      "direction_zyx": [
+        0.0,
+        0.7071067811865475,
+        0.7071067811865476
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 45.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A060",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        56.67098902285044,
+        49.625
+      ],
+      "direction_zyx": [
+        0.0,
+        0.8660254037844386,
+        0.5000000000000001
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 60.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        62.51666049839541
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A075",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        58.59407215606456,
+        44.98226661822353
+      ],
+      "direction_zyx": [
+        0.0,
+        0.9659258262890683,
+        0.25881904510252074
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 75.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        50.450018504813784
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A090",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        58.25,
+        40.0
+      ],
+      "direction_zyx": [
+        0.0,
+        1.0,
+        6.123233995736766e-17
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 90.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        40.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A105",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        58.59407215606456,
+        35.01773338177647
+      ],
+      "direction_zyx": [
+        0.0,
+        0.9659258262890683,
+        -0.25881904510252085
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 105.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        29.54998149518621
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A120",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        56.67098902285045,
+        30.375000000000007
+      ],
+      "direction_zyx": [
+        0.0,
+        0.8660254037844387,
+        -0.4999999999999998
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 120.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        17.483339501604608
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A135",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        53.61180553784104,
+        26.388194462158964
+      ],
+      "direction_zyx": [
+        0.0,
+        0.7071067811865476,
+        -0.7071067811865475
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 135.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        79.0,
+        1.000000000000007
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A150",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        49.625,
+        23.329010977149554
+      ],
+      "direction_zyx": [
+        0.0,
+        0.49999999999999994,
+        -0.8660254037844387
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 150.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        63.094010767585026,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A165",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        44.98226661822353,
+        21.405927843935437
+      ],
+      "direction_zyx": [
+        0.0,
+        0.258819045102521,
+        -0.9659258262890682
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 165.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        50.717967697244916,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A180",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        40.0,
+        21.25
+      ],
+      "direction_zyx": [
+        0.0,
+        1.2246467991473532e-16,
+        -1.0
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 180.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        40.00000000000001,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A195",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        35.01773338177647,
+        21.405927843935437
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.2588190451025208,
+        -0.9659258262890683
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 195.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        29.28203230275509,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A210",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        30.375,
+        23.329010977149558
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.5000000000000001,
+        -0.8660254037844386
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 210.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        16.905989232414964,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A225",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        26.388194462158964,
+        26.388194462158957
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.7071067811865475,
+        -0.7071067811865477
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 225.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        1.4210854715202004e-14,
+        0.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A240",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        23.329010977149565,
+        30.374999999999993
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.8660254037844384,
+        -0.5000000000000004
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 240.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        16.90598923241494
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A255",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        21.405927843935437,
+        35.01773338177648
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.9659258262890683,
+        -0.25881904510252063
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 255.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        29.2820323027551
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A270",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        21.25,
+        40.0
+      ],
+      "direction_zyx": [
+        0.0,
+        -1.0,
+        -1.8369701987210297e-16
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 270.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        39.99999999999999
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A285",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        21.405927843935434,
+        44.98226661822351
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.9659258262890684,
+        0.2588190451025203
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 285.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        50.71796769724489
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A300",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        23.329010977149558,
+        49.625
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.8660254037844386,
+        0.5000000000000001
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 300.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.0,
+        63.09401076758503
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A315",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        26.388194462158957,
+        53.611805537841036
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.7071067811865477,
+        0.7071067811865474
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 315.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        0.9999999999999858,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A330",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        30.374999999999993,
+        56.670989022850435
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.5000000000000004,
+        0.8660254037844384
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 330.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        17.48333950160457,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    },
+    {
+      "case_id": "SYNTHETIC_2_A345",
+      "stack": "demo_2",
+      "depth_band": "example",
+      "cell_depth_um": 50,
+      "local_raw_cnr": "",
+      "selection": "All 24 evenly spaced angles; no signal or performance selection",
+      "gt_label": 1,
+      "selected_labels": {
+        "cpsam_raw": 1,
+        "cpsam_restored": 1,
+        "cpdino_raw": 1,
+        "cpdino_restored": 1
+      },
+      "shape": [
+        7,
+        80,
+        80
+      ],
+      "spacing_um": [
+        0.5,
+        0.1625,
+        0.1625
+      ],
+      "origin_voxel": [
+        50,
+        0,
+        0
+      ],
+      "anchor_voxel": [
+        3.0,
+        35.01773338177648,
+        58.59407215606456
+      ],
+      "direction_zyx": [
+        0.0,
+        -0.2588190451025207,
+        0.9659258262890683
+      ],
+      "asset": "crops/synthetic_cell.npz",
+      "asset_sha256": "3d30428942de7a191bf3c6ede0aca24b5e337d5c66a1cfd8e9fdcf80d4d42ffe",
+      "plane_id": "SYNTHETIC_2",
+      "angle_deg": 345.0,
+      "centre_voxel": [
+        3.0,
+        40.0,
+        40.0
+      ],
+      "ray_end_voxel": [
+        3.0,
+        29.549981495186216,
+        79.0
+      ],
+      "previous_target_z_voxel": 3,
+      "plane_change_reason": "unchanged",
+      "reference_ray_exits": 1,
+      "partition": "development_perimeter_review"
+    }
+  ]
+}
