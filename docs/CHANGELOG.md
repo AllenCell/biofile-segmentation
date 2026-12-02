@@ -5,6 +5,45 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.42.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.41.0...v2.42.0) (2026-11-19)
+
+
+### Added
+
+* **plugins:** Cell Sorting Kinetics assigns populations from channel intensities and reads BFS features tables ([#929](https://github.com/AllenCell/biofile-segmentation/issues/929)) ([4830bfb](https://github.com/AllenCell/biofile-segmentation/commit/4830bfb0f99098ec2b77e1a9270abb382b6c8325))
+* **recipes:** every training recipe checked against its real data, with assistant guidance to run it ([#933](https://github.com/AllenCell/biofile-segmentation/issues/933)) ([4ebdba2](https://github.com/AllenCell/biofile-segmentation/commit/4ebdba254ab1865630c8fc4e8c4f424da08089e2))
+* **recipes:** ship a full file list and named examples with every training recipe ([#922](https://github.com/AllenCell/biofile-segmentation/issues/922)) ([16af30b](https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486))
+* **segmentation:** load custom Cellpose weights from a URL, verified and cached ([#927](https://github.com/AllenCell/biofile-segmentation/issues/927)) ([d7a92ff](https://github.com/AllenCell/biofile-segmentation/commit/d7a92ff504d028d71d2b5ef340b2a9a03916c9b2))
+* **ui:** Data Viewer overhaul with view modes, curve fits, batch-effect QC and assistant analysis ([#905](https://github.com/AllenCell/biofile-segmentation/issues/905)) ([28753d4](https://github.com/AllenCell/biofile-segmentation/commit/28753d4e8ddfc4738eb4e29a64304239ab6a5e7b))
+* **ui:** the assistant counts tracks and reads plugin output tables ([#935](https://github.com/AllenCell/biofile-segmentation/issues/935)) ([25f08e3](https://github.com/AllenCell/biofile-segmentation/commit/25f08e3422631ebf56f515b26e2c67eff800c1b3))
+
+
+### Fixed
+
+* **cli:** a wider timepoint range re-runs the project-scoped batch stages ([#924](https://github.com/AllenCell/biofile-segmentation/issues/924)) ([2059f9a](https://github.com/AllenCell/biofile-segmentation/commit/2059f9a77da49b7d59d5f2f6a0a732832af83bad))
+* **cli:** bfs segment --input_path &lt;preprocessed folder&gt; segments the folder it is given ([#907](https://github.com/AllenCell/biofile-segmentation/issues/907)) ([c4e094b](https://github.com/AllenCell/biofile-segmentation/commit/c4e094bbe84b567090d8e22bb5cab23ded546eb4))
+* **config:** preflight plans the dual nuclei merged channel ([#928](https://github.com/AllenCell/biofile-segmentation/issues/928)) ([1c5771b](https://github.com/AllenCell/biofile-segmentation/commit/1c5771b8dcdd0d29e124cd53893db2065bb455ae))
+* **features:** a features run that writes no table is not checkpointed as done ([#934](https://github.com/AllenCell/biofile-segmentation/issues/934)) ([1488d30](https://github.com/AllenCell/biofile-segmentation/commit/1488d305a7698a3eea4df0a010df1ff66440ce0f))
+* **features:** GPU and CellProfiler features measure the mask their compartment names ([#925](https://github.com/AllenCell/biofile-segmentation/issues/925)) ([ebf18b5](https://github.com/AllenCell/biofile-segmentation/commit/ebf18b564a580451b84f32117ff05c370bfd9519))
+* **io:** a stopped multi-position ND2 timelapse keeps every position ([#923](https://github.com/AllenCell/biofile-segmentation/issues/923)) ([49dac4b](https://github.com/AllenCell/biofile-segmentation/commit/49dac4ba0872ef261e413a725fc70d36f203ad29))
+* **io:** parallel reads of a remote CZI no longer corrupt the heap on Linux ([#931](https://github.com/AllenCell/biofile-segmentation/issues/931)) ([091a76f](https://github.com/AllenCell/biofile-segmentation/commit/091a76ffe3bc0ba901aca57145ec08c790e6d79a))
+* **plugins:** Cell Sorting Kinetics reads the project's own features table when its path is blank ([#932](https://github.com/AllenCell/biofile-segmentation/issues/932)) ([a8d8ed3](https://github.com/AllenCell/biofile-segmentation/commit/a8d8ed30182aad9df07df61dfeed0f4bc31c4e09))
+* **recipes:** run ids and exported recipes no longer carry the host name ([#919](https://github.com/AllenCell/biofile-segmentation/issues/919)) ([51c3a5e](https://github.com/AllenCell/biofile-segmentation/commit/51c3a5e59bc281137db9e69e87d49f3019d855f7))
+* **tracking:** detect the lattice profile from remote CZI, OME-TIFF and OME-Zarr inputs ([#926](https://github.com/AllenCell/biofile-segmentation/issues/926)) ([770933b](https://github.com/AllenCell/biofile-segmentation/commit/770933bb4de9024a35b0ddf8846d733965eba4d3))
+* **tracking:** volume mitosis detector takes only newborn daughters of a mother whose track ended ([#921](https://github.com/AllenCell/biofile-segmentation/issues/921)) ([64f4bf5](https://github.com/AllenCell/biofile-segmentation/commit/64f4bf5dc52127fdbdfe46bc550dcfd550565f5a))
+* **tracking:** warn when the sliding-window tracker ignores volume-mitosis settings ([#920](https://github.com/AllenCell/biofile-segmentation/issues/920)) ([d058d06](https://github.com/AllenCell/biofile-segmentation/commit/d058d0693a5fde9e93b732c1692a81bd0c87c668))
+* **ui:** a pipeline run detached during its last stage no longer blocks Claude after that stage ends ([#918](https://github.com/AllenCell/biofile-segmentation/issues/918)) ([10a424c](https://github.com/AllenCell/biofile-segmentation/commit/10a424c2eb182b5f45c9dc6cee0f7cde891a6afa))
+* **ui:** assistant applies any tracking profile by name and counts tracked masks where tracking writes them ([#915](https://github.com/AllenCell/biofile-segmentation/issues/915)) ([d94f4a6](https://github.com/AllenCell/biofile-segmentation/commit/d94f4a68db5bfc73217be53206baca20be30ebef))
+* **ui:** assistant request limit defaults to 6 h and can be switched off ([#917](https://github.com/AllenCell/biofile-segmentation/issues/917)) ([d3e2e8c](https://github.com/AllenCell/biofile-segmentation/commit/d3e2e8c3637e00b9d102f43f0b835c7389cbc924))
+* **ui:** import the assistant package without mcp again ([#916](https://github.com/AllenCell/biofile-segmentation/issues/916)) ([d51aae2](https://github.com/AllenCell/biofile-segmentation/commit/d51aae2d6632eecbd7cabe0c2a23ec3bd6791e5f))
+* **ui:** the assistant's status shows the file list's scenes and timepoints ([#930](https://github.com/AllenCell/biofile-segmentation/issues/930)) ([8aba5c4](https://github.com/AllenCell/biofile-segmentation/commit/8aba5c4ba94a20096b185cefcdcc46d4b7964842))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([77f2c36](https://github.com/AllenCell/biofile-segmentation/commit/77f2c360db7573db0cb27ebcdebb4954249a5ed9))
+* **workflows:** regenerate HTML [skip ci] ([1f79d49](https://github.com/AllenCell/biofile-segmentation/commit/1f79d49aa3301921c4e1a6a9ee975bec94a20df1))
+
 ## [2.41.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.40.0...v2.41.0) (2026-11-11)
 
 
