@@ -252,6 +252,13 @@ _PIPELINES["nuclei-ds2-blank-roi-channel"] = ((24, 360, 300), {"seg_roi_source_c
 #: colonies filling ~90 % of the volume: detect_roi_gpu's box covers 85-95 %, so the CPU 3-D component branch decides
 _FILL = {"nuclei-dense-colony": 0.51}
 _PIPELINES["nuclei-dense-colony"] = ((24, 360, 300), {"seg_roi_top_z_include_margin": "5"}, False)
+# the same colony with seg_roi_timeout already spent: both paths stop before their CPU 3-D components and segment the
+# whole volume (the out-of-core path stops earlier, before its z-projection, and must still give the same masks)
+_PIPELINES["nuclei-dense-colony-roi-timeout"] = (
+    (24, 360, 300),
+    {"seg_roi_top_z_include_margin": "5", "seg_roi_timeout": "1e-9", "seg_skip_roi_if_slow": "True"},
+    False,
+)
 # seg_tile_grid=anchored: both runs tile on the absolute lattice, with full batches, with and without the halo
 for _name in ("nuclei-ds2", "nuclei-ds2-anisotropy2", "cells-and-nuclei"):
     _shape, _extra, _two = _PIPELINES[_name]
@@ -295,7 +302,7 @@ def test_run_segmentation_ooc_equals_the_unswitched_run(tmp_path, monkeypatch, c
     (tmp_path / "scratch").mkdir()
     src = tmp_path / "in" / "img_S0_C1_T0001.tif"
     src.parent.mkdir()
-    vol = _colony(shape, 1, 30, fill=_FILL.get(name, 0.42))
+    vol = _colony(shape, 1, 30, fill=_FILL.get(name.removesuffix("-roi-timeout"), 0.42))
     tifffile.imwrite(src, vol, compression="zstd", rowsperstrip=16, photometric="minisblack")
     branch = {"ram": 0, "ooc": 0}
     from bfs2.segmentation import ooc_roi
@@ -336,7 +343,9 @@ def test_run_segmentation_ooc_equals_the_unswitched_run(tmp_path, monkeypatch, c
     for f in files:
         assert (tmp_path / "ref" / "masks" / f).read_bytes() == (tmp_path / "ooc" / "masks" / f).read_bytes()
     assert (got_n or got_c).info["scratch_allocated_gb"] > 0
-    if name in _FILL:
+    if name.endswith("-roi-timeout"):
+        assert got_n.info["roi"] is None
+    elif name in _FILL:
         assert branch["ram"] >= 1 and branch["ooc"] >= 1, branch
 
 

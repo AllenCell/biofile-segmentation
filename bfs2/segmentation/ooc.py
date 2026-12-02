@@ -39,6 +39,7 @@ from typing import Any
 import numpy as np
 
 from bfs2.segmentation import band_run3d, blockwise_dynamics, ooc_input, ooc_masks, ooc_net, ooc_roi, ooc_store
+from bfs2.segmentation.roi_detection import roi_time_budget
 from bfs2.utils.trt_build_policy import fitted_batch_size
 
 logger = logging.getLogger(__name__)
@@ -178,6 +179,9 @@ class Config:
     tile_grid_halo: bool = False
     #: seg_reject_hot_specks: the bead filter reads the whole intensity image, so it is refused
     reject_hot_specks: bool = False
+    #: seg_roi_timeout seconds (0 = no limit) and seg_skip_roi_if_slow, as in RAM (roi_detection.roi_time_budget)
+    roi_timeout: float = 0.0
+    skip_roi_if_slow: bool = True
 
 
 def check_supported(cfg: Config) -> None:
@@ -973,17 +977,18 @@ def run(
     mask2d = None
     if cfg.roi_enable:
         with timer("roi_detection", method=cfg.roi_method):
-            roi_vol, z_extra = roi_volume_for(raw_n, raw_c, load_sibling)
-            roi, mask2d = ooc_roi.detect_roi(
-                roi_vol,
-                padding=cfg.roi_padding,
-                method=cfg.roi_method,
-                roi_percentile_value=cfg.roi_percentile,
-                roi_top_z_include_margin=cfg.roi_top_z_include_margin,
-                z_extra_volumes=z_extra,
-                budget=budget,
-            )
-            del roi_vol, z_extra
+            with roi_time_budget(cfg.roi_timeout, cfg.skip_roi_if_slow):  # a sibling channel's read counts, as in RAM
+                roi_vol, z_extra = roi_volume_for(raw_n, raw_c, load_sibling)
+                roi, mask2d = ooc_roi.detect_roi(
+                    roi_vol,
+                    padding=cfg.roi_padding,
+                    method=cfg.roi_method,
+                    roi_percentile_value=cfg.roi_percentile,
+                    roi_top_z_include_margin=cfg.roi_top_z_include_margin,
+                    z_extra_volumes=z_extra,
+                    budget=budget,
+                )
+            roi_vol = z_extra = None
         logger.info(f"out-of-core ROI detected: {roi}")
         if cfg.roi_viz_every_n > 0:
             logger.info(

@@ -248,6 +248,108 @@ def test_detect_roi_equals_detect_roi_smart_gpu_path(cupy_on_numpy, monkeypatch)
     assert calls["cpu_branch"] >= 1, "a dense colony must take the CPU connected-component branch"
 
 
+def _dense_colony(monkeypatch):
+    """The first _roi_cases volume whose GPU box covers 85-95 %, i.e. that takes the CPU 3-D component branch."""
+    real, calls = rd.detect_roi_connected_components, []
+
+    def counting(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(rd, "detect_roi_connected_components", counting)
+        for vol, extra, pad, pct, margin in _roi_cases():
+            kw = {"method": "robust", "roi_percentile_value": pct, "padding": pad, "roi_top_z_include_margin": margin}
+            kw["z_extra_volumes"] = extra
+            rd.detect_roi_smart(vol, gpu_roi_detection=True, roi_min_component_size=1000, **kw)
+            if calls:
+                return vol, kw
+    raise AssertionError("no _roi_cases volume takes the CPU 3-D component branch")
+
+
+def test_roi_time_budget_skips_the_cpu_branch_in_ram_and_out_of_core(cupy_on_numpy, monkeypatch, caplog):
+    """A budget spent during the GPU stages stops both paths before their CPU 3-D components."""
+    vol, kw = _dense_colony(monkeypatch)
+    now = [0.0]
+    monkeypatch.setattr(rd, "time", types.SimpleNamespace(perf_counter=lambda: now[0]))
+    real_extend = rd._extend_z_bounds_for_dim_slices
+
+    def slow_extend(*a, **k):  # the GPU stages' last step: the clock passes the budget here
+        now[0] += 1000.0
+        return real_extend(*a, **k)
+
+    monkeypatch.setattr(rd, "_extend_z_bounds_for_dim_slices", slow_extend)
+    caplog.clear()
+    with rd.roi_time_budget(300, skip_if_slow=True):
+        with pytest.raises(rd.RoiTimeBudgetExceeded, match="took 1000s, past seg_roi_timeout=300s, before the CPU 3D"):
+            rd.detect_roi_smart(vol, gpu_roi_detection=True, return_mask=True, roi_min_component_size=1000, **kw)
+        now[0] = 0.0
+        with pytest.raises(rd.RoiTimeBudgetExceeded, match="took 1000s, past seg_roi_timeout=300s, before the CPU 3D"):
+            ooc_roi.detect_roi(vol, **kw)
+    # the GPU path's own except must not read the budget as a GPU failure and run the CPU detection instead
+    assert "GPU ROI failed" not in caplog.text
+    assert rd._ROI_TIME_BUDGET.get() is None, "the budget ends with its block"
+
+
+def test_roi_time_budget_spent_early_abandons_the_block_not_the_run(cupy_on_numpy, monkeypatch, caplog):
+    """A budget already spent stops both GPU paths before their z-projection; roi_time_budget absorbs it."""
+    vol, kw = _dense_colony(monkeypatch)
+    with rd.roi_time_budget(1e-9, skip_if_slow=True):
+        with pytest.raises(rd.RoiTimeBudgetExceeded, match="before the foreground z-projection"):
+            rd.detect_roi_smart(vol, gpu_roi_detection=True, return_mask=True, roi_min_component_size=1000, **kw)
+    roi = None
+    with rd.roi_time_budget(1e-9, skip_if_slow=True):
+        roi = ooc_roi.detect_roi(vol, **kw)
+    assert roi is None
+    assert "before the foreground z-projection; seg_skip_roi_if_slow is on" in caplog.text
+
+
+def test_roi_time_budget_reaches_the_cpu_fallback_of_a_failed_gpu_path(cupy_on_numpy, monkeypatch):
+    """detect_roi_smart's GPU-failure fallback is the CPU detection, so the budget is checked there too."""
+    vol, kw = _dense_colony(monkeypatch)
+
+    def gpu_fails(*a, **k):
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(rd, "detect_roi_gpu", gpu_fails)
+    with rd.roi_time_budget(1e-9, skip_if_slow=True), pytest.raises(rd.RoiTimeBudgetExceeded):
+        rd.detect_roi_smart(vol, gpu_roi_detection=True, **kw)
+
+
+def test_roi_time_budget_off_or_not_skipping_leaves_the_roi_unchanged(cupy_on_numpy, monkeypatch, caplog):
+    """seg_roi_timeout=0 is no limit; seg_skip_roi_if_slow off finishes the detection and only warns."""
+    vol, kw = _dense_colony(monkeypatch)
+    ref = ooc_roi.detect_roi(vol, **kw)
+    with rd.roi_time_budget(0, skip_if_slow=True):
+        assert rd._ROI_TIME_BUDGET.get() is None
+        assert ooc_roi.detect_roi(vol, **kw)[0] == ref[0]
+    assert "seg_roi_timeout" not in caplog.text
+    with rd.roi_time_budget(1e-9, skip_if_slow=False):
+        got = ooc_roi.detect_roi(vol, **kw)
+    assert got[0] == ref[0]
+    assert "past seg_roi_timeout=1e-09s; set seg_skip_roi_if_slow" in caplog.text
+
+
+@pytest.mark.parametrize("gpu", [True, False], ids=["gpu", "cpu"])
+def test_roi_time_budget_stops_multi_roi_detection(cupy_on_numpy, monkeypatch, gpu):
+    """seg_multi_roi_enable runs detect_multi_roi_smart: its GPU path, CPU path and fallbacks honour the budget."""
+    vol, kw = _dense_colony(monkeypatch)
+    with rd.roi_time_budget(1e-9, skip_if_slow=True), pytest.raises(rd.RoiTimeBudgetExceeded, match="multi-ROI"):
+        rd.detect_multi_roi_smart(vol, padding=kw["padding"], method="robust", max_components=4, gpu_roi_detection=gpu)
+    assert rd.detect_multi_roi_smart(
+        vol, padding=kw["padding"], method="robust", max_components=4, gpu_roi_detection=gpu
+    )
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_run_segmentation_refuses_a_non_finite_roi_timeout(value):
+    """A non-finite seg_roi_timeout would read as no limit without a word: refuse it before any I/O."""
+    with pytest.raises(ValueError, match=f"seg_roi_timeout must be a finite number of seconds .*'{value}'"):
+        orch.run_segmentation(
+            raw_path="/nonexistent/x.tif", project_root="/nonexistent", params={"seg_roi_timeout": value}
+        )
+
+
 @pytest.mark.parametrize("seed", range(40))
 def test_connected_components_equal_ndi_label(seed):
     """Count, the largest (first in raster order on ties) and every component of >= keep voxels, any slab size."""

@@ -308,6 +308,8 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_roi_min_size",
         "seg_roi_top_z_include_margin",
         "seg_gpu_roi",
+        "seg_roi_timeout",
+        "seg_skip_roi_if_slow",
         "seg_save_roi_visualization",
         "seg_save_roi_binary_mask",
         "seg_roi_viz_every_n",

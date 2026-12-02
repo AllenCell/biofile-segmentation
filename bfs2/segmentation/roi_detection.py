@@ -15,7 +15,11 @@ Original source: lines 899-1687
 """
 
 import logging
+import time
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Literal, overload
 
 import numpy as np
@@ -40,6 +44,63 @@ RoiSmartResult = RoiBounds | None | tuple[RoiBounds | None, np.ndarray | None]
 
 # Global rolling history for temporal smoothing
 _roi_threshold_history: deque = deque(maxlen=5)
+
+#: ``(start, seg_roi_timeout)`` of the ROI detection running in this context, while seg_skip_roi_if_slow is on.
+#: A context variable rather than a parameter: the stages it gates sit under several layers of GPU/CPU fallbacks.
+_ROI_TIME_BUDGET: ContextVar[tuple[float, float] | None] = ContextVar("roi_time_budget", default=None)
+
+
+class RoiTimeBudgetExceeded(Exception):
+    """ROI detection ran past ``seg_roi_timeout`` with ``seg_skip_roi_if_slow`` on: segment the whole volume.
+
+    :func:`roi_time_budget` catches it. Every ``except Exception`` fallback on the ROI path re-raises it, or
+    the fallback it would reach instead is the slow CPU detection the budget exists to skip.
+    """
+
+
+@contextmanager
+def roi_time_budget(timeout_s: float, skip_if_slow: bool) -> Iterator[None]:
+    """Bound the ROI detection inside the block by ``seg_roi_timeout`` seconds (0 disables it).
+
+    A running stage cannot be interrupted, so :func:`check_roi_time_budget` runs before each expensive one.
+    Once the budget is spent the block is abandoned there with a warning, leaving the caller's ROI unset,
+    and the run segments the whole volume. With ``skip_if_slow`` off the detection runs to completion and
+    only a warning says it overran.
+    """
+    if timeout_s <= 0:
+        yield
+        return
+    t0 = time.perf_counter()
+    if not skip_if_slow:
+        yield
+        elapsed = time.perf_counter() - t0
+        if elapsed > timeout_s:
+            logger.warning(
+                f"ROI detection took {elapsed:.0f}s, past seg_roi_timeout={timeout_s:g}s; "
+                "set seg_skip_roi_if_slow to segment the whole volume instead"
+            )
+        return
+    token = _ROI_TIME_BUDGET.set((t0, float(timeout_s)))
+    try:
+        yield
+    except RoiTimeBudgetExceeded as e:
+        logger.warning(str(e))
+    finally:
+        _ROI_TIME_BUDGET.reset(token)
+
+
+def check_roi_time_budget(stage: str) -> None:
+    """Raise :class:`RoiTimeBudgetExceeded` when the ROI detection's budget is spent before *stage*."""
+    budget = _ROI_TIME_BUDGET.get()
+    if budget is None:
+        return
+    t0, timeout_s = budget
+    elapsed = time.perf_counter() - t0
+    if elapsed > timeout_s:
+        raise RoiTimeBudgetExceeded(
+            f"ROI detection took {elapsed:.0f}s, past seg_roi_timeout={timeout_s:g}s, before {stage}; "
+            "seg_skip_roi_if_slow is on, so the whole volume is segmented"
+        )
 
 
 def _validate_roi_percentile_value(value: float) -> float:
@@ -2595,6 +2656,7 @@ def detect_roi_gpu(
             thr = float(threshold)
             logger.info(f"GPU ROI using manual threshold: {thr:.1f}")
 
+        check_roi_time_budget("the foreground z-projection")
         if streamed:
             n_fg, z_count = roi_streaming.fg_projection(vol, thr, cp)
             fg = None
@@ -2733,6 +2795,7 @@ def detect_roi_gpu(
         # Find Z extent: count foreground per slice within this component's XY footprint
         # Use the same threshold as XY detection so dim Z-boundary slices that
         # contain real signal are not missed by an overly aggressive Otsu.
+        check_roi_time_budget("the per-slice foreground counts")
         if streamed:
             nz_per_slice = roi_streaming.box_slice_counts(vol, thr, (y0, y1, x0, x1), cp, uint16=False)
             xy_pixels = (y1 - y0) * (x1 - x0)
@@ -2904,6 +2967,8 @@ def detect_roi_gpu(
         logger.info(f"GPU ROI with padding -> {(z0, z1, y0, y1, x0, x1)}  (covers {cov:.1%})")
         return _ret((z0, z1, y0, y1, x0, x1))
 
+    except RoiTimeBudgetExceeded:
+        raise
     except Exception as e:
         logger.warning(f"GPU ROI failed: {e}; falling back to CPU ROI detection")
         # Preserve the caller's configuration on exceptional retry so the
@@ -3016,6 +3081,7 @@ def detect_multi_roi_gpu(
             thr = float(threshold)
             logger.info(f"Multi-ROI GPU using manual threshold: {thr:.1f}")
 
+        check_roi_time_budget("the multi-ROI foreground z-projection")
         fg = vol > thr
         if not cp.any(fg):
             return detect_multi_roi_connected_components(volume, thr, padding, min_size, method, max_components)
@@ -3070,6 +3136,8 @@ def detect_multi_roi_gpu(
 
         return rois
 
+    except RoiTimeBudgetExceeded:
+        raise
     except Exception:
         return detect_multi_roi_connected_components(volume, threshold, padding, min_size, method, max_components)
 
@@ -3136,6 +3204,7 @@ def detect_roi_connected_components(
     >>> if roi is not None:
     ...     print(f"ROI shape: {roi[1]-roi[0]}×{roi[3]-roi[2]}×{roi[5]-roi[4]}")
     """
+    check_roi_time_budget("the CPU 3D connected components")
     try:
         logger.debug(f"Starting ROI detection: volume shape={volume.shape}, method={method}")
 
@@ -3441,6 +3510,7 @@ def detect_multi_roi_connected_components(
     >>> rois = detect_multi_roi_connected_components(vol, max_components=6, method="robust")
     >>> len(rois)  # Number of detected colonies
     """
+    check_roi_time_budget("the multi-ROI CPU 3D connected components")
     try:
         # Reuse core of single-ROI path
         if threshold is None:
@@ -3454,6 +3524,7 @@ def detect_multi_roi_connected_components(
 
         from scipy import ndimage as ndi
 
+        check_roi_time_budget("the multi-ROI CPU 3D labeling")
         labeled_mask, num_features = ndi.label(binary_mask)
 
         if num_features == 0:
@@ -3487,6 +3558,8 @@ def detect_multi_roi_connected_components(
 
         return rois
 
+    except RoiTimeBudgetExceeded:
+        raise
     except Exception:
         return []
 
@@ -3625,6 +3698,8 @@ def _detect_roi_smart_unextended(
         except ImportError:
             logger.info("CuPy not available, using CPU ROI detection")
             return _cpu_ret()
+        except RoiTimeBudgetExceeded:
+            raise
         except Exception as e:
             logger.warning(f"GPU ROI detection failed: {e}, falling back to CPU")
             return _cpu_ret()
@@ -3806,6 +3881,8 @@ def detect_multi_roi_smart(
                 roi_percentile_value=roi_percentile_value,
                 roi_top_z_include_margin=roi_top_z_include_margin,
             )
+        except RoiTimeBudgetExceeded:
+            raise
         except Exception as e:
             logger.warning(f"GPU multi-ROI detection failed: {e}, falling back to CPU")
             return detect_multi_roi_connected_components(

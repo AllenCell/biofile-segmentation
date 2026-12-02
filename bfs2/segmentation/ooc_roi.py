@@ -440,7 +440,13 @@ def roi_connected_components(
     planes: int,
 ) -> tuple[int, int, int, int, int, int]:
     """``detect_roi_connected_components(volume, threshold, padding, ...)`` with a given threshold."""
-    from bfs2.segmentation.roi_detection import _extend_z_bounds_for_dim_slices, _flat_threshold_z_bounds
+    from bfs2.segmentation.roi_detection import (
+        _extend_z_bounds_for_dim_slices,
+        _flat_threshold_z_bounds,
+        check_roi_time_budget,
+    )
+
+    check_roi_time_budget("the CPU 3D connected components")
 
     t0 = time.perf_counter()
     comps = connected_components(volume, threshold, planes)
@@ -547,7 +553,11 @@ def _detect_roi_unextended(
     would take another ROI. Equality with it holds wherever that upload fits; this function never uploads more
     than a slab.
     """
-    from bfs2.segmentation.roi_detection import _extend_z_bounds_for_dim_slices, _flat_threshold_z_bounds
+    from bfs2.segmentation.roi_detection import (
+        _extend_z_bounds_for_dim_slices,
+        _flat_threshold_z_bounds,
+        check_roi_time_budget,
+    )
 
     if method != "robust":
         raise ROINotReproduced(f"seg_memfix ooc reproduces the robust ROI threshold only (got {method!r})")
@@ -557,6 +567,7 @@ def _detect_roi_unextended(
     thr, how = robust_threshold(sample_multiset(volume), cpu=False, roi_percentile_value=roi_percentile_value)
     assert thr is not None
     logger.info(f"out-of-core ROI using robust threshold: {thr:.1f} (via {how})")
+    check_roi_time_budget("the foreground z-projection")
 
     def cpu_branch(mask2d: np.ndarray | None) -> tuple[tuple[int, int, int, int, int, int], np.ndarray | None]:
         roi = roi_connected_components(
@@ -608,6 +619,7 @@ def _detect_roi_unextended(
     y0, y1, x0, x1 = int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
     logger.info(f"out-of-core ROI: {n2} 2D components, {len(valid_labels)} kept; XY box Y[{y0}:{y1}] X[{x0}:{x1}]")
 
+    check_roi_time_budget("the per-slice foreground counts")
     nz_per_slice = _per_slice_counts(volume, thr, (y0, y1, x0, x1), planes)
     for z_vol in z_extra_volumes or ():
         z_thr, z_how = robust_threshold(sample_multiset(z_vol), cpu=False)

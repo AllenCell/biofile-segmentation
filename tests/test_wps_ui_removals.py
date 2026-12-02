@@ -17,8 +17,6 @@ _PAGES_DIR = Path(__file__).resolve().parents[1] / "bfs2" / "ui" / "streamlit_ap
 # Removed widget keys per owned page module (WPS-M-SEG1, cleanups, WPS-M-PIPE2).
 _REMOVED_BY_PAGE = {
     "segment": [
-        "seg_roi_timeout",
-        "seg_skip_roi_if_slow",
         "seg_roi_temporal_smoothing",
         "seg_roi_smoothing_window",
         "seg_write_async",
