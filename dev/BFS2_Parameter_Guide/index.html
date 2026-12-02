@@ -3871,7 +3871,7 @@ missing, the run logs what is missing and tracks without the filter (no second p
 profile does not turn the bead filter on; the AICS61 recipe does, because that sample has beads.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>858</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 231, track: 115, features: 101, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1</em></p>
+<p><em>Total parameters: <strong>871</strong> — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 115, features: 101, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -4184,7 +4184,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <tr>
 <td><code>zatt_trust_crop_extent</code></td>
 <td><code>True</code></td>
-<td>When the input's Z was object-count 3D-bbox cropped (crop_enabled=True, not crop_xy_only, crop_z_obj_count=True), the cropped Z already IS the object extent (the crop trims to the last slice with a compact object + crop_z_obj_pad). Trust it: fit and boost the z-gain across the FULL cropped stack instead of re-detecting z_fit_end via occupancy. The two detectors disagree — a few dim nuclei near the top cover &lt;1% of the frame area, so occupancy (an areal fraction) truncates z_fit_end early even though the crop's compact-object count kept those slices — which left the dim top uncorrected and inflated the target over the truncated bright band (~1.5x over-boost of the lower band). Only affects object-count Z-cropped, non-LLS inputs without a manual z_fit_end/nuclei-range override; set False to always re-detect z_fit_end.</td>
+<td>When the input's Z was object-count 3D-bbox cropped (crop_enabled=True, not crop_xy_only, crop_z_obj_count=True), the cropped Z already IS the object extent (the crop trims to the last slice with a compact object + crop_z_obj_pad). Trust it: fit and boost the z-gain across the FULL cropped stack instead of re-detecting z_fit_end via occupancy, unless zatt_debris_clamp_fit_end (on by default) cuts that extent where the debris-masked signal falls below zatt_debris_clamp_frac of its peak, which on a strongly attenuated stack can also trim the dimmest deep nuclei; set zatt_debris_clamp_fit_end=False to keep the full trusted extent. The two detectors disagree — a few dim nuclei near the top cover &lt;1% of the frame area, so occupancy (an areal fraction) truncates z_fit_end early even though the crop's compact-object count kept those slices — which left the dim top uncorrected and inflated the target over the truncated bright band (~1.5x over-boost of the lower band). Only affects object-count Z-cropped, non-LLS inputs without a manual z_fit_end/nuclei-range override; set False to always re-detect z_fit_end.</td>
 </tr>
 <tr>
 <td><code>zatt_occ_k</code></td>
@@ -4244,7 +4244,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <tr>
 <td><code>zatt_debris_clamp_fit_end</code></td>
 <td><code>True</code></td>
-<td>Clamp z_fit_end to the deepest slice that still carries non-debris signal. A manual/LLS nuclei range and zatt_trust_crop_extent both bypass the object-extent detector; when the crop's own object counter counted debris (beads pass its area window), the trusted extent runs past the last nucleus and the exp fit extrapolates a large gain onto bead-and-noise planes. Applies only to those authoritative extents (nuclei range, manual or trusted-crop z_fit_end), never to the auto-detected one. A no-op when the trusted extent was correct.</td>
+<td>Clamp z_fit_end to the deepest slice that still carries non-debris signal. A manual/LLS nuclei range and zatt_trust_crop_extent both bypass the object-extent detector; when the crop's own object counter counted debris (beads pass its area window), the trusted extent runs past the last nucleus and the exp fit extrapolates a large gain onto bead-and-noise planes. Applies only to those authoritative extents (nuclei range, manual or trusted-crop z_fit_end), never to the auto-detected one. It cuts only where the debris-masked signal falls below zatt_debris_clamp_frac of its peak, so on a &gt;10x-attenuated stack it can also trim the dimmest deep nuclei; set False to keep the full trusted extent.</td>
 </tr>
 <tr>
 <td><code>zatt_debris_clamp_frac</code></td>
@@ -4474,7 +4474,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="denoising-cellpose-3">Denoising (Cellpose 3)<a class="headerlink" href="#denoising-cellpose-3" title="Permanent link">&para;</a></h2>
-<p><em>70 parameter(s) in stage <code>denoise</code>.</em></p>
+<p><em>71 parameter(s) in stage <code>denoise</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4688,6 +4688,11 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>selfcal_black_k_sweep</code></td>
 <td><code>_(empty)_</code></td>
 <td>Comma-separated black point k values: writes one extra uint16 stack per k for inspection</td>
+</tr>
+<tr>
+<td><code>selfcal_reference_tp</code></td>
+<td><code>_(empty)_</code></td>
+<td>Self-calibrated recast reference timepoint (the T number in the file names): each position's recast is measured on it and held for every other timepoint. Blank = each position's first timepoint in the run. A run that leaves this timepoint out needs the recast recorded in selfcal_recast.json, or it fails</td>
 </tr>
 <tr>
 <td><code>denoise_profile_scope</code></td>
@@ -7497,7 +7502,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="classification">Classification<a class="headerlink" href="#classification" title="Permanent link">&para;</a></h2>
-<p><em>22 parameter(s) in stage <code>classification</code>.</em></p>
+<p><em>34 parameter(s) in stage <code>classification</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -7558,6 +7563,56 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td>Minimum classification confidence</td>
 </tr>
 <tr>
+<td><code>cls_feature_families</code></td>
+<td><code>_(empty)_</code></td>
+<td>Feature families a classifier trains on, comma-separated union of gpu, cp, emb, emb:<model> (empty = every feature column)</td>
+</tr>
+<tr>
+<td><code>cls_bench_feature_sets</code></td>
+<td><code>gpu+cp,gpu,cp</code></td>
+<td>Comma-separated feature sets to benchmark on identical scene-grouped folds: gpu, cp, emb, emb:<model>, gold, all, or a+b unions</td>
+</tr>
+<tr>
+<td><code>cls_bench_extra_tables</code></td>
+<td><code>_(empty)_</code></td>
+<td>Comma- or semicolon-separated tables keyed (scene_id, timepoint, object_id) joined onto the feature table before benchmarking, e.g. embedding parquets</td>
+</tr>
+<tr>
+<td><code>cls_bench_gold_model</code></td>
+<td><code>_(empty)_</code></td>
+<td>Classifier pickle supplying the 'gold' feature set and the primary model's hyperparameters (empty = none)</td>
+</tr>
+<tr>
+<td><code>cls_bench_model_type</code></td>
+<td><code>random_forest</code></td>
+<td>Primary model scored for every feature set, next to the linear probe and kNN</td>
+</tr>
+<tr>
+<td><code>cls_bench_folds</code></td>
+<td><code>5</code></td>
+<td>Benchmark folds</td>
+</tr>
+<tr>
+<td><code>cls_bench_repeats</code></td>
+<td><code>5</code></td>
+<td>Benchmark repeats (folds are redrawn per repeat with seed + repeat)</td>
+</tr>
+<tr>
+<td><code>cls_bench_seed</code></td>
+<td><code>0</code></td>
+<td>Benchmark seed</td>
+</tr>
+<tr>
+<td><code>cls_bench_merge_classes</code></td>
+<td><code>_(empty)_</code></td>
+<td>Benchmark class merging: empty = none, 'default' = interphase/mitotic/apoptotic, or 'class=coarse,...'</td>
+</tr>
+<tr>
+<td><code>cls_bench_output_dir</code></td>
+<td><code>reports/classifier_benchmark</code></td>
+<td>Benchmark output folder (relative = under the project root)</td>
+</tr>
+<tr>
 <td><code>cls_template_source</code></td>
 <td><code>Mitotic Stages (Default)</code></td>
 <td>Annotation template source</td>
@@ -7576,6 +7631,16 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>cls_use_balanced_weights</code></td>
 <td><code>False</code></td>
 <td>Use class-balanced sample weights during training</td>
+</tr>
+<tr>
+<td><code>cls_min_samples_leaf</code></td>
+<td><code>1</code></td>
+<td>Random-forest minimum samples per leaf (1 = scikit-learn default). Larger values raise recall and false positives together</td>
+</tr>
+<tr>
+<td><code>cls_compare_leaf_sizes</code></td>
+<td><code>False</code></td>
+<td>After training, score leaf sizes 1-20 on held-out scenes and save the comparison table</td>
 </tr>
 <tr>
 <td><code>cls_ann_file_mode</code></td>

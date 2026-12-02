@@ -5057,11 +5057,24 @@ held-out predictions), <code>predictions.parquet</code>, <code>confusion_&lt;set
 (<code>bfs2[benchmark]</code>) and the parquet file pyarrow (<code>bfs2[analytics]</code>); the command checks both before
 any fold runs. The mitotic baseline is in
 <a href="../workflows/mitotic-classifier-benchmark/">Mitotic classifier benchmark</a>.</p>
+<p><code>--train-fractions 0.1,0.25,0.5,1.0</code> draws a label-efficiency curve. Each training fold is subsampled
+by whole scenes (<code>round(fraction x scenes)</code>, kept to the fold's class mix, and every class the fold
+holds keeps at least one scene even when that takes more scenes than the fraction allows), while the
+test folds stay untouched, so scores at different fractions are paired on the same objects and
+smaller subsamples nest in larger ones. <code>summary.csv</code>, <code>folds.csv</code>, <code>pairwise.csv</code> and
+<code>predictions.parquet</code> then gain a <code>train_fraction</code> column, and <code>folds.csv</code> the realised
+<code>train_nucleus_fraction</code> and <code>train_scene_fraction</code>. <code>pairwise.csv</code> compares sets within each fraction
+and, when 1.0 is among the fractions, each set against its own full-training run (<code>train_fraction_b</code>).
+<code>report.md</code> gets one section per fraction. The default, 1.0, writes exactly what a run without the
+option wrote.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>bfs<span class="w"> </span>classifier-benchmark<span class="w"> </span>annotations/mitotic_annotations.json<span class="w"> </span>features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a><span class="w">  </span>--feature-sets<span class="w"> </span>gold,gpu,cp,gpu+cp,all<span class="w"> </span>--gold-model<span class="w"> </span>models/random_forest_classifier.pkl<span class="w"> </span>--output-dir<span class="w"> </span>reports/benchmark
 <a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>bfs<span class="w"> </span>classifier-benchmark<span class="w"> </span>annotations/mitotic_annotations.json<span class="w"> </span>features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a><span class="w">  </span>--feature-sets<span class="w"> </span>gpu+cp,emb:celldino3d_mitotic_v1,emb:celldino3d_random,all<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a><span class="w">  </span>--extra-tables<span class="w"> </span>embeddings_trained.parquet,embeddings_random.parquet<span class="w"> </span>--merge-classes<span class="w"> </span>default
+<a id="__codelineno-61-6" name="__codelineno-61-6" href="#__codelineno-61-6"></a>bfs<span class="w"> </span>classifier-benchmark<span class="w"> </span>annotations/mitotic_annotations.json<span class="w"> </span>features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-61-7" name="__codelineno-61-7" href="#__codelineno-61-7"></a><span class="w">  </span>--feature-sets<span class="w"> </span>gpu+cp,emb:celldino3d_mitotic_v1<span class="w"> </span>--extra-tables<span class="w"> </span>embeddings_trained.parquet<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-61-8" name="__codelineno-61-8" href="#__codelineno-61-8"></a><span class="w">  </span>--train-fractions<span class="w"> </span><span class="m">0</span>.1,0.25,0.5,1.0
 </code></pre></div>
 <h3 id="bfs-tune-parameter-sweeps-and-checks"><code>bfs tune</code> - parameter sweeps and checks<a class="headerlink" href="#bfs-tune-parameter-sweeps-and-checks" title="Permanent link">&para;</a></h3>
 <p><code>bfs tune grid &lt;params_csv&gt; &lt;dataset_csv&gt; --stage segment --grid "param_a=1,2; param_b=3,4"</code> sweeps one
