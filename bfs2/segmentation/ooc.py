@@ -413,6 +413,7 @@ class OocMasks:
         import tifffile
 
         from bfs2.utils.path_utils import win_safe_path
+        from bfs2.utils.tiff_writer import needs_bigtiff
 
         dtype = self.narrowed_dtype()
         safe = win_safe_path(Path(path))
@@ -422,6 +423,9 @@ class OocMasks:
         except Exception as e:  # noqa: BLE001 - save_segmentation_results' zlib fallback
             logger.warning(f"zstd TIFF compression unavailable ({type(e).__name__}: {e}); writing {safe} with zlib")
             kw = {"compression": "zlib", "predictor": True}
+        # tifffile picks BigTIFF on its own only for uncompressed data, so a compressed volume whose file
+        # passes 4 GiB raised struct.error part-way through the write.
+        kw["bigtiff"] = needs_bigtiff(self.size * dtype.itemsize)
         with open(safe, "wb") as fh:
             tifffile.imwrite(fh, self.pages(dtype), shape=self.full_shape, dtype=dtype, **kw)
 
