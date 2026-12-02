@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import contextlib
 import glob
+import logging
 import math
 import multiprocessing as mp
 import os
@@ -62,6 +63,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from ..config.params_io import get_param
+from ..io.batch_metadata import BATCH_METADATA_CSV
 from ..utils.channel_naming import parse_channel_index
 from ..utils.memory import available_ram_bytes
 from ..utils.path_utils import safe_path_exists, win_safe_path
@@ -74,6 +76,8 @@ from .slab_reductions import DEFAULT_SLAB_VOXELS, plan_zslabs
 
 # Default CP GPU slot count when caller does not provide cp_gpu_slots.
 _DEFAULT_CP_GPU_SLOTS = 1
+
+logger = logging.getLogger(__name__)
 
 
 def _write_feature_csv(df: pd.DataFrame, path, **to_csv_kwargs) -> None:
@@ -2977,6 +2981,56 @@ def _check_plate_scenes(plate_metadata: pd.DataFrame, scenes: list[str], sites_p
             f"[warn] {len(missing)} of {len(scenes)} scenes are not in the site table {sites_path} "
             f"(e.g. {missing[:3]}); their objects will have no plate metadata.\n"
         )
+
+
+def _feature_table_scene_ids(path: Path) -> list[str]:
+    """Distinct ``scene_id`` values of a features CSV, parquet or HDF5 table; empty when it has no such column."""
+    safe = win_safe_path(path)
+    if path.suffix.lower() == ".parquet":
+        import pyarrow.parquet as pq
+
+        if "scene_id" not in pq.read_schema(safe).names:
+            return []
+        column = pd.read_parquet(safe, columns=["scene_id"])["scene_id"]
+    elif path.suffix.lower() == ".h5":
+        # api.run_features writes a fixed-format table under the key "features", which reads whole.
+        table = pd.read_hdf(safe, key="features")
+        if "scene_id" not in table.columns:
+            return []
+        column = table["scene_id"]
+    else:
+        if "scene_id" not in pd.read_csv(safe, nrows=0).columns:
+            return []
+        column = pd.read_csv(safe, usecols=["scene_id"], dtype=str)["scene_id"]
+    return sorted({str(v) for v in column.dropna()})
+
+
+def write_batch_metadata_table(output_file: Path, *, header_timeout_s: float = 10.0) -> Path | None:
+    """Write the per-scene batch metadata of a finished features table to ``batch_metadata.csv`` beside it.
+
+    Opt-in (``feat_write_batch_metadata``). :func:`bfs2.api.run_features` calls it after writing the
+    run's manifest, which supplies the BFS version and config hash of the run that wrote the table.
+    The harvest (:mod:`bfs2.io.batch_metadata`) reads the project's file lists, run manifests and
+    each source file's header (never pixel data), and the header read can wait ``header_timeout_s``
+    per file on a share. Each value's source is in the file's ``Metadata__source_*`` columns. A
+    failure is logged as a WARNING and returns None; it never fails the stage, whose features
+    table is already written.
+    """
+    from bfs2.io.batch_metadata import harvest_project_metadata
+
+    features_dir = output_file.parent
+    root = features_dir.parent if features_dir.name == "features" else features_dir
+    target = features_dir / BATCH_METADATA_CSV
+    try:
+        harvested = harvest_project_metadata(
+            root, _feature_table_scene_ids(output_file), features_file=output_file, header_timeout_s=header_timeout_s
+        )
+        harvested.to_frame().to_csv(win_safe_path(target), index=False, encoding="utf-8", lineterminator="\n")
+    except Exception as exc:  # noqa: BLE001 - the features table is already written
+        logger.warning("Could not write %s for %s: %s", target, output_file.name, exc)
+        return None
+    sys.stderr.write(f"[info] Wrote batch metadata for {len(harvested.scenes)} scene(s) to {target}\n")
+    return target
 
 
 def run_feature_extraction_pipeline(

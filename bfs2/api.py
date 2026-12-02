@@ -32,15 +32,19 @@ Usage:
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .types.protocols import OutputCallbackType, ProgressCallbackType
 from .types.requests import (
     BaseRequest,
+    BatchCorrectionRequest,
     ClassificationRequest,
     DenoiseProfileRequest,
     FeatureRequest,
@@ -49,12 +53,14 @@ from .types.requests import (
     PluginsRequest,
     PreprocessRequest,
     ProfilingRequest,
+    QCReportRequest,
     SegmentationRequest,
     TrackingRequest,
     TrainingRequest,
 )
 from .types.results import (
     ArtifactManifest,
+    BatchCorrectionResult,
     ClassificationResult,
     DenoiseProfileResult,
     FeatureResult,
@@ -63,11 +69,19 @@ from .types.results import (
     PluginsResult,
     PreprocessResult,
     ProfilingResult,
+    QCReportResult,
     SegmentationResult,
     TrackingResult,
     TrainingResult,
 )
 from .utils.path_utils import is_url_path
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from .analytics.batch_qc.report import ExportedReport
+    from .analytics.batch_qc.types import BatchQCReport
+    from .analytics.multi_store import MultiProjectDataStore
 
 __all__ = [
     "run_preprocessing",
@@ -80,6 +94,8 @@ __all__ = [
     "run_features",
     "run_classification",
     "run_profiling",
+    "run_qc_report",
+    "run_batch_correct",
     "run_plugins",
     "run_pipeline",
     "load_params_csv",
@@ -337,6 +353,17 @@ def run_preprocessing(
                 output_dir = request.output_dir / "preprocessed"
                 output_dir.mkdir(parents=True, exist_ok=True)
 
+                # A file-list run processes the list's selected rows only. The manifest records their
+                # scene folders, read before the run since the list can be edited while it runs, so the
+                # batch-metadata harvest does not credit this run with the list's other rows.
+                selected_scene_keys = None
+                if not is_url_path(input_path_str) and input_path_str.lower().endswith(".csv"):
+                    import pandas as _pd
+
+                    from .utils.scene_selection import get_selected_scene_keys
+
+                    selected_scene_keys = get_selected_scene_keys(_pd.read_csv(request.input_path))
+
                 channels_processed = []
                 artifacts = ArtifactManifest()
 
@@ -410,6 +437,8 @@ def run_preprocessing(
                 if "merged_nuclei_channel_index" in preproc_result:
                     summary_metrics["merged_nuclei_channel_index"] = preproc_result["merged_nuclei_channel_index"]
                     summary_metrics["nuclei_merge_method"] = preproc_result.get("nuclei_merge_method", "sum")
+                if selected_scene_keys is not None:
+                    summary_metrics["selected_scene_keys"] = sorted(selected_scene_keys)
 
                 result = PreprocessResult(
                     analysis_id=request.analysis_id,
@@ -3001,6 +3030,22 @@ def run_features(
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
 
+    # Opt-in features/batch_metadata.csv. It runs after the manifest: the harvest takes the BFS
+    # version and config hash from the manifest of the run that wrote the table, and a plain
+    # (unstamped) table otherwise matches the previous plain run's.
+    if request.write_batch_metadata and result.success and result.features_path.is_file():
+        from .features.batch_processor import BATCH_METADATA_CSV, write_batch_metadata_table
+
+        with context_scope(run_id=request.run_id, analysis_id=request.analysis_id, stage="features"):
+            if result.manifest_path is None:
+                log.warning(
+                    "%s was not written: this run's manifest could not be written, and the harvest would take "
+                    "the BFS version and config hash of another run. Rerun the features stage to write it.",
+                    BATCH_METADATA_CSV,
+                )
+            else:
+                write_batch_metadata_table(result.features_path)
+
     # Auto-register the completed feature run with the global analytics catalog
     _auto_register_features(request, result, result.manifest_path)
 
@@ -3317,6 +3362,796 @@ def run_profiling(
 
 
 # --- end profiling (W6)
+
+
+# --- batch-effect QC report and batch correction (P3-13)
+#: Harvested columns whose combined value is the batch for ``batch_columns=("auto",)``,
+#: used only when every row has both and they tell two or more batches apart (decision D11).
+_AUTO_BATCH_COLUMNS = ("Metadata_Instrument", "Metadata_AcquisitionDate")
+#: Biology columns ``biology_columns=("auto",)`` may protect, in order of preference.
+_AUTO_BIOLOGY_COLUMNS = ("Metadata_treatment", "Metadata_compound", "Metadata_condition", "predicted_class")
+#: Column holding the batch a ``batch_map`` CSV assigns each project.
+_BATCH_MAP_COLUMN = "batch_map"
+#: Seconds to wait for one CZI/ND2 header before falling back to the file stem (sources sit on shares).
+_HEADER_TIMEOUT_S = 10.0
+#: DuckDB threads of the store the report reads through (see ``_open_project_store``).
+_STORE_THREADS = 8
+_UNSAFE_LABEL = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _error_text(exc: BaseException) -> str:
+    """``str(exc)`` without the quotes ``KeyError`` puts around its message."""
+    if isinstance(exc, KeyError) and exc.args:
+        return str(exc.args[0])
+    return str(exc)
+
+
+def _batch_qc_cache_dir() -> Path:
+    """Per-user folder for batch-QC parquet copies and the header cache; never inside a project."""
+    from .analytics.feature_cache import USER_CACHE_HOME
+
+    return USER_CACHE_HOME / "batch_qc"
+
+
+def _readonly_parquet(csv: Path) -> Path:
+    """A parquet copy of a features CSV, made without writing into its project.
+
+    A fresh copy the Data Viewer already made is reused; otherwise one is built in
+    :func:`_batch_qc_cache_dir`. The report and the correction only read projects,
+    which may be read-only shares or belong to someone else.
+    """
+    from .analytics.feature_cache import cache_status, cached_parquet
+
+    status = cache_status(csv)
+    if status.state == "fresh":
+        return status.cache_path
+    return cached_parquet(csv, cache_root=_batch_qc_cache_dir())
+
+
+def _open_project_store(roots: Sequence[Path], chain: str, predictions_name: str) -> MultiProjectDataStore:
+    """A multi-project store over ``roots`` that writes nothing into any project."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .analytics.multi_store import MultiProjectDataStore, ResolvedProject, resolve_project
+    from .analytics.workspace import project_entries
+
+    class _ReadOnlyProjects(MultiProjectDataStore):
+        def _build_view(self) -> None:
+            # A wide UNION ALL BY NAME read slows down as DuckDB's thread count grows: the laser
+            # set's 1,840-column read took 2.3 s at 4 threads, 2.8 s at 8 and 32 s at 64.
+            self._con.execute(f"SET threads = {min(_STORE_THREADS, os.cpu_count() or 1)}")
+            super()._build_view()
+
+        # Without a project_root each project's SELECT skips the store's header-less metadata
+        # harvest: _with_metadata joins the header harvest instead, and a column the SELECT
+        # already had would keep the header-less value.
+        def _plan(self, index: int, project: ResolvedProject) -> Any:
+            sources = dataclasses.replace(project.sources, project_root="")
+            return super()._plan(index, dataclasses.replace(project, sources=sources))
+
+    entries = project_entries(roots, chain=chain or None)
+    if predictions_name:
+        entries = [dataclasses.replace(entry, predictions_name=predictions_name) for entry in entries]
+    # The store resolves projects one after another; convert their CSV tables in parallel first
+    # (a cold run on the laser set spent 24 s converting four CSVs in sequence). Capped: each
+    # conversion holds a wide table, so one thread per project would load them all at once.
+    with ThreadPoolExecutor(max_workers=max(1, min(len(entries), _STORE_THREADS, os.cpu_count() or 1))) as pool:
+        list(pool.map(lambda entry: resolve_project(entry, features_resolver=_readonly_parquet), entries))
+    return _ReadOnlyProjects(entries, features_resolver=_readonly_parquet)
+
+
+def _harvested_metadata(store: MultiProjectDataStore, warnings: list[str]) -> pd.DataFrame | None:
+    """Each project's per-scene batch metadata (``bfs2.io.batch_metadata``), keyed on dataset_id + scene_id."""
+    import pandas as pd
+
+    from .io.batch_metadata import harvest_project_metadata
+
+    scene_ids = store.scene_ids_by_dataset()
+    frames = []
+    for project in store.projects:
+        entry = project.entry
+        harvested = harvest_project_metadata(
+            entry.root,
+            scene_ids.get(entry.dataset_id, []),
+            dataset_id=entry.dataset_id,
+            features_file=project.features_file,
+            header_timeout_s=_HEADER_TIMEOUT_S,
+            header_cache=_batch_qc_cache_dir() / "headers.json",
+        )
+        warnings.extend(f"{entry.dataset_id}: {message}" for message in harvested.warnings)
+        frame = harvested.to_frame()
+        frame.insert(0, "dataset_id", entry.dataset_id)
+        frames.append(frame)
+    metadata = pd.concat(frames, ignore_index=True)
+    if metadata.empty:
+        warnings.append("No scene column in the features tables, so no batch metadata was harvested.")
+        return None
+    return metadata
+
+
+def _own_columns(store: MultiProjectDataStore) -> dict[str, set[str]]:
+    """``{dataset_id: columns its own rows can hold}``: its table's (canonical names) and the store-written chain.
+
+    A column outside a project's set is NULL on that project's rows of the store's union.
+    """
+    from .analytics.multi_store import FEATURE_CHAIN_COLUMN
+
+    report = store.schema_report(null_threshold=None)
+    return {
+        d: {*report.shared, *(c for c, have in report.partial.items() if d in have), FEATURE_CHAIN_COLUMN}
+        for d in report.datasets
+    }
+
+
+def _with_metadata(
+    frame: pd.DataFrame,
+    metadata: pd.DataFrame | None,
+    scene_column: str | None,
+    own_columns: Mapping[str, Collection[str]],
+) -> pd.DataFrame:
+    """``frame`` plus the harvested ``Metadata_*`` columns of each row's (dataset_id, raw scene id).
+
+    Joined here rather than through ``MultiProjectDataStore.set_metadata``: reading 1,800 columns
+    through the store's metadata JOIN took 39 s on the laser set against 11 s without it. A column
+    a project's own features table has (``own_columns``, from the tables' schema) keeps the
+    table's values on that project's rows, NULLs included; the harvested values fill it on the
+    other projects' rows, which the union left NULL. Those values are the ones ``frame`` holds,
+    so it is read with the harvested columns (:func:`_load_frame` with ``metadata``); a defining
+    project's rows never take a harvested value, even when ``frame`` lacks the column.
+    """
+    import pandas as pd
+
+    if metadata is None or scene_column is None:
+        return frame
+    columns = [c for c in metadata.columns if c.startswith("Metadata_") and not c.startswith("Metadata__")]
+    lookup = metadata.drop_duplicates(["dataset_id", "scene_id"]).set_index(["dataset_id", "scene_id"])[columns]
+    keys = pd.MultiIndex.from_arrays(
+        [frame["dataset_id"].astype("string"), frame[scene_column].astype("string")], names=["dataset_id", "scene_id"]
+    )
+    joined = lookup.reindex(keys)
+    joined.index = frame.index
+    dataset = frame["dataset_id"].astype("string")
+    filled = {}
+    for column in columns:
+        defines = [d for d, own in own_columns.items() if column in own]
+        harvested = joined[column].mask(dataset.isin(defines).to_numpy(dtype=bool, na_value=False))
+        if column not in frame:
+            filled[column] = harvested
+        elif harvested.notna().any():
+            filled[column] = frame[column].where(harvested.isna(), harvested)
+    return frame.assign(**filled) if filled else frame
+
+
+def _scene_column(store: MultiProjectDataStore) -> str | None:
+    """The raw scene column the harvester's ``scene_id`` matches (the store's own precedence)."""
+    available = set(store.all_columns())
+    return next((c for c in ("scene_id", "scene", "position") if c in available), None)
+
+
+def _feature_columns(store: MultiProjectDataStore, families: Sequence[str]) -> list[str]:
+    """The store's numeric feature columns in ``families`` (raises when a family matches nothing)."""
+    from .utils.feature_families import select_feature_families
+
+    return select_feature_families(store.numeric_feature_columns(), families)
+
+
+def _load_frame(
+    store: MultiProjectDataStore, columns: Sequence[str | None], metadata: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """Every row of the ``columns`` the store has (plus ``dataset_id`` and ``scene_key``); others are skipped.
+
+    With ``metadata`` (:func:`_harvested_metadata`), the harvested ``Metadata_*`` columns the store
+    has are read too: a project whose own table defines one keeps that table's values in
+    :func:`_with_metadata`, which can only keep the values the frame holds.
+    """
+    from .analytics.multi_store import load_feature_frame
+
+    available = set(store.all_columns())
+    harvested = [
+        c
+        for c in (metadata.columns if metadata is not None else [])
+        if c.startswith("Metadata_") and not c.startswith("Metadata__")
+    ]
+    return load_feature_frame(store, [c for c in dict.fromkeys([*columns, *harvested]) if c and c in available])
+
+
+def _batch_sources(batch_columns: Sequence[str]) -> tuple[str, ...]:
+    """Columns a batch definition reads: the named ones, or the harvested ones ``auto`` may use."""
+    return _AUTO_BATCH_COLUMNS if tuple(batch_columns) == ("auto",) else tuple(batch_columns)
+
+
+def _combined(frame: pd.DataFrame, columns: Sequence[str]) -> pd.Series:
+    """``a | b`` per row of ``columns``; missing where any part is missing."""
+    values = frame[list(columns)].astype("string")
+    return values[columns[0]].str.cat([values[c] for c in columns[1:]], sep=" | ")
+
+
+def _read_batch_map(path: Path, roots_by_dataset: Mapping[str, Path]) -> dict[str, str]:
+    """``{dataset_id: batch}`` from a ``project,batch`` CSV.
+
+    ``project`` is a dataset id, else a path, else a folder name, in that precedence: two
+    projects in folders of the same name (ids ``plate`` and ``plate_2``) are told apart by
+    their ids. A folder name that names more than one project, or two rows that put one
+    project in different batches, are refused rather than resolved silently.
+    """
+    import pandas as pd
+
+    table = pd.read_csv(path, dtype=str, keep_default_na=False)
+    named = {str(c).strip().lower(): c for c in table.columns}
+    if "project" not in named or "batch" not in named:
+        raise ValueError(
+            f"Batch map {path} needs the columns project,batch (one row per project); it has {list(table.columns)}."
+        )
+    mapping: dict[str, str] = {}
+    unmatched: list[str] = []
+    for project, batch in zip(table[named["project"]], table[named["batch"]], strict=True):
+        project, batch = project.strip(), batch.strip()
+        if not project or not batch:
+            continue
+        if project in roots_by_dataset:
+            matched = [project]
+        else:
+            matched = [d for d, root in roots_by_dataset.items() if Path(project) == root]
+            if not matched:
+                matched = [d for d, root in roots_by_dataset.items() if root.name == project]
+                if not matched:
+                    unmatched.append(project)
+                if len(matched) > 1:
+                    raise ValueError(
+                        f"Batch map {path}: project {project!r} is the folder name of {len(matched)} projects "
+                        f"({', '.join(f'{d} = {roots_by_dataset[d]}' for d in matched)}). Write the dataset id "
+                        f"({' or '.join(matched)}) or the full path in the project column instead."
+                    )
+        for dataset_id in matched:
+            if mapping.setdefault(dataset_id, batch) != batch:
+                raise ValueError(
+                    f"Batch map {path} puts project {dataset_id} in batch {mapping[dataset_id]!r} and in batch "
+                    f"{batch!r} (row {project!r}). Keep one row per project."
+                )
+    missing = [d for d in roots_by_dataset if d not in mapping]
+    if missing:
+        named_none = f" Rows naming no project: {unmatched}." if unmatched else ""
+        projects = "; ".join(f"{d} = {root}" for d, root in roots_by_dataset.items())
+        raise ValueError(
+            f"Batch map {path} assigns no batch to {missing}.{named_none} Add a row per project: project = its "
+            f"dataset id, path or folder name, batch = the batch it belongs to. The projects are: {projects}."
+        )
+    return mapping
+
+
+def _assign_batch(
+    frame: pd.DataFrame,
+    batch_columns: Sequence[str],
+    batch_map: Path | None,
+    roots_by_dataset: Mapping[str, Path],
+) -> tuple[pd.DataFrame, str, str]:
+    """Choose (or build) the batch column. Returns ``(frame, batch_column, how it was chosen)``.
+
+    ``auto`` follows decision D11: the harvested instrument + acquisition date when every row has
+    both and they tell two or more batches apart, else one batch per project, and per scene for a
+    single project.
+    """
+    if batch_map is not None:
+        mapping = _read_batch_map(batch_map, roots_by_dataset)
+        return frame.assign(**{_BATCH_MAP_COLUMN: frame["dataset_id"].map(mapping)}), _BATCH_MAP_COLUMN, batch_map.name
+    columns = tuple(batch_columns)
+    if columns != ("auto",):
+        missing = [c for c in columns if c not in frame.columns]
+        if missing:
+            available = sorted(c for c in frame.columns if c.startswith("Metadata_") and not c.startswith("Metadata__"))
+            raise KeyError(
+                f"Batch column(s) {missing} are not in the projects' tables. Use dataset_id (one batch per "
+                f"project), scene_key, or one of the metadata columns: {available}."
+            )
+        if len(columns) == 1:
+            return frame, columns[0], "as requested"
+        name = "+".join(columns)
+        return frame.assign(**{name: _combined(frame, columns)}), name, "the requested columns combined"
+    if len(roots_by_dataset) == 1:
+        return frame, "scene_key", "one batch per scene (a single project)"
+    if all(c in frame.columns for c in _AUTO_BATCH_COLUMNS):
+        combined = _combined(frame, _AUTO_BATCH_COLUMNS)
+        if combined.notna().all() and combined.nunique() >= 2:
+            name = "+".join(_AUTO_BATCH_COLUMNS)
+            return frame.assign(**{name: combined}), name, "harvested instrument and acquisition date"
+    return (
+        frame,
+        "dataset_id",
+        "one batch per project (no harvested instrument and acquisition date tells the projects apart)",
+    )
+
+
+def _biology_columns(frame: pd.DataFrame, requested: Sequence[str], batch_column: str) -> list[str]:
+    """The biology columns to check for confounding.
+
+    ``auto`` keeps the candidates that have a value in every batch: a column labelled in one
+    batch only (one project's classifier run) would read as batch confounded with biology.
+    """
+    if tuple(requested) != ("auto",):
+        missing = [c for c in requested if c not in frame.columns]
+        if missing:
+            raise KeyError(f"Biology column(s) {missing} are not in the projects' tables.")
+        return list(requested)
+    labels = frame[batch_column]
+    chosen = []
+    for column in _AUTO_BIOLOGY_COLUMNS:
+        if column in frame.columns:
+            present = frame[column].notna()
+            if present.any() and labels[present].nunique() == labels.nunique():
+                chosen.append(column)
+    return chosen
+
+
+def _require_columns(frame: pd.DataFrame, columns: Sequence[str], what: str) -> None:
+    missing = [c for c in columns if c and c not in frame.columns]
+    if missing:
+        raise KeyError(f"{what} {missing} are not in the projects' tables.")
+
+
+def _project_scoped_scenes(frame: pd.DataFrame, unit_column: str | None) -> pd.DataFrame:
+    """``frame`` with ``scene_key`` units as ``<dataset_id>::<scene_key>`` when it holds two or more projects.
+
+    The engine groups units by ``(batch, unit)`` and scene names repeat across projects, so two
+    projects in one batch (same scope, same day, or one row of a batch map) would merge their
+    ``S0`` into one unit. Other unit columns, and a single project, are returned as given.
+    """
+    import pandas as pd
+
+    from .analytics.multi_store import encode_scene
+
+    if unit_column != "scene_key" or not {unit_column, "dataset_id"} <= set(frame.columns):
+        return frame
+    if frame["dataset_id"].nunique() < 2:
+        return frame
+    scoped = frame.copy(deep=False)
+    scoped[unit_column] = [
+        None if pd.isna(scene) else encode_scene(str(dataset), str(scene))
+        for dataset, scene in zip(frame["dataset_id"], frame[unit_column], strict=True)
+    ]
+    return scoped
+
+
+def _run_report_engine(
+    frame: pd.DataFrame,
+    request: QCReportRequest,
+    *,
+    features: Sequence[str],
+    batch_column: str,
+    biology: Sequence[str],
+    progress_callback: ProgressCallbackType,
+) -> BatchQCReport:
+    """``run_batch_qc``, then only the ``candidate_corrections`` the request allows are tried."""
+    from .analytics.batch_qc.engine import run_batch_qc
+    from .analytics.batch_qc.recommend import correction_candidates, evaluate_corrections, recommend
+    from .analytics.batch_qc.types import SeverityRubric
+
+    projects = [str(root) for root in request.project_roots]
+    # Units nest in batches, so a per-scene batch has no unit level of its own.
+    unit_column = request.unit_column if request.unit_column != batch_column else None
+    report = run_batch_qc(
+        _project_scoped_scenes(frame, unit_column),
+        batch_column=batch_column,
+        feature_columns=features,
+        unit_column=unit_column,
+        bridge_columns=tuple(c for c in (request.bridge_column,) if c and c in frame.columns and c != batch_column),
+        biology_columns=biology,
+        control=(request.control_column, request.control_label) if request.control_column else None,
+        rubric=SeverityRubric(
+            eps2=request.eps2_thresholds,
+            unit_omega2=request.unit_omega2_thresholds,
+            classifier_skill=request.classifier_skill_thresholds,
+        ),
+        max_cells_per_batch=request.max_cells_per_batch,
+        evaluate=False,
+        projects=projects,
+        # A recommended bfs batch_correct must read the table this report read.
+        batch_map=str(request.batch_map.resolve()) if request.batch_map is not None else None,
+        feature_families=request.feature_families,
+        predictions_name=request.predictions_name,
+        seed=request.seed,
+        progress_callback=progress_callback,
+    )
+    if not request.candidate_corrections:
+        return report
+    started = time.perf_counter()
+    candidates = tuple(c for c in correction_candidates(report) if c.method in request.candidate_corrections)
+    evaluations = (
+        evaluate_corrections(frame, report, candidates, biology_column=report.params.get("evaluation_biology_column"))
+        if candidates
+        else ()
+    )
+    # Recorded before recommend(), whose qc_report commands repeat the corrections tried.
+    report = dataclasses.replace(
+        report,
+        params={**report.params, "evaluate": True, "candidate_corrections": list(request.candidate_corrections)},
+    )
+    return dataclasses.replace(
+        report,
+        recommendations=recommend(report, evaluations=evaluations, projects=projects),
+        timings={**report.timings, "evaluation": time.perf_counter() - started},
+    )
+
+
+def _report_label(request: QCReportRequest) -> str:
+    text = request.title or (
+        request.project_roots[0].name if len(request.project_roots) == 1 else f"{len(request.project_roots)}_projects"
+    )
+    return _UNSAFE_LABEL.sub("_", text).strip("._")[:60] or "projects"
+
+
+def _skipped_sections(request: QCReportRequest) -> dict[str, str]:
+    """Requested report parts this build cannot produce, each with what to do instead."""
+    skipped = {
+        f"embedding:{method}": "The batch-QC report draws PCA views only; open the projects in the Data Viewer "
+        f"for a {method} map."
+        for method in request.embedding_methods
+        if method != "pca"
+    }
+    if "pdf" in request.formats:
+        skipped["pdf"] = "No PDF renderer in this build: open report.html in a browser and Print -> Save as PDF."
+    skipped["classifier"] = (
+        "Classifier transfer needs annotated cells loaded from two or more batches, which bfs qc_report does not "
+        "load yet; run bfs2.classification.cross_validation.batch_effect_report on the annotations."
+        if request.run_classifier_gap
+        else "Turned off (qc_run_classifier_gap)."
+    )
+    return skipped
+
+
+def _qc_result(
+    request: QCReportRequest, report: BatchQCReport, exported: ExportedReport, skipped: dict[str, str]
+) -> QCReportResult:
+    from collections import Counter
+
+    from .analytics.batch_qc.report import CSV_NAMES
+
+    skills = [m for m in report.mixing if m.metric == "classifier_skill" and m.value is not None]
+    skill = next((m for m in skills if m.group == report.overall_group), None) or max(
+        skills, key=lambda m: m.value or 0.0, default=None
+    )
+    return QCReportResult(
+        analysis_id=request.analysis_id,
+        run_id=request.run_id,
+        success=True,
+        output_dir=exported.directory,
+        html_path=exported.files.get("html"),
+        json_path=exported.files.get("json"),
+        csv_paths={name: exported.files[name] for name in CSV_NAMES if name in exported.files},
+        n_batches=len(report.batches),
+        n_objects=sum(report.batch_n.values()),
+        n_features_scored=len(report.features),
+        overall_grade=report.overall_grade,
+        overall_group=report.overall_group,
+        severity_counts=dict(Counter(group.grade for group in report.groups)),
+        batch_classifier_balanced_accuracy=skill.details.get("balanced_accuracy") if skill else None,
+        chance_accuracy=1.0 / len(report.batches) if report.batches else None,
+        recommendations=[rec.to_dict() for rec in report.recommendations],
+        skipped_sections={**skipped, **exported.skipped},
+        warnings=list(report.warnings),
+        manifest_path=exported.files.get("provenance"),
+    )
+
+
+def _qc_report(
+    request: QCReportRequest, progress_callback: ProgressCallbackType, output_callback: OutputCallbackType
+) -> QCReportResult:
+    from .analytics.batch_qc.corrections import InputFile
+    from .analytics.batch_qc.report import export_report
+
+    def progress(step: int, message: str) -> None:
+        if progress_callback:
+            progress_callback("qc_report", step, 4, message)
+
+    def say(message: str) -> None:
+        if output_callback:
+            output_callback(message)
+
+    warnings: list[str] = []
+    progress(0, f"Opening {len(request.project_roots)} project(s)")
+    store = _open_project_store(request.project_roots, request.chain, request.predictions_name)
+    try:
+        progress(1, "Harvesting batch metadata")
+        metadata = _harvested_metadata(store, warnings)
+        scene_column = _scene_column(store)
+        features = _feature_columns(store, request.feature_families)
+        inputs = [
+            InputFile.from_path(p.features_file, chain=p.chain, dataset_id=p.entry.dataset_id) for p in store.projects
+        ]
+        roots = {p.entry.dataset_id: p.entry.root for p in store.projects}
+        progress(2, f"Reading {len(features)} feature columns")
+        support = [
+            scene_column,
+            *_batch_sources(request.batch_columns),
+            *(_AUTO_BIOLOGY_COLUMNS if tuple(request.biology_columns) == ("auto",) else request.biology_columns),
+            request.unit_column,
+            request.bridge_column,
+            request.control_column,
+        ]
+        loaded = _load_frame(store, [*support, *features], metadata)
+        frame = _with_metadata(loaded, metadata, scene_column, _own_columns(store))
+    finally:
+        store.close()
+
+    frame, batch_column, how = _assign_batch(frame, request.batch_columns, request.batch_map, roots)
+    _require_columns(frame, [request.control_column], "Control column")
+    biology = _biology_columns(frame, request.biology_columns, batch_column)
+    say(f"{len(frame):,} objects from {len(roots)} project(s); batch = {batch_column} ({how})")
+    progress(3, "Measuring batch effects")
+    report = _run_report_engine(
+        frame,
+        request,
+        features=features,
+        batch_column=batch_column,
+        biology=biology,
+        progress_callback=progress_callback,
+    )
+    report = dataclasses.replace(report, warnings=(*warnings, *report.warnings))
+
+    progress(4, "Writing the report")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    exported = export_report(
+        report,
+        request.output_dir / f"qc_report_{_report_label(request)}_{stamp}",
+        [f for f in request.formats if f != "pdf"],
+        frame=frame,
+        inputs=inputs,
+        title=request.title or None,
+        hash_inputs=request.hash_inputs,
+    )
+    record = {f.name: getattr(request, f.name) for f in dataclasses.fields(request)}
+    (exported.directory / "request.json").write_text(
+        json.dumps(record, indent=2, default=str) + "\n", encoding="utf-8", newline="\n"
+    )
+    say(
+        f"Overall: {report.overall_grade}"
+        + (f" ({report.overall_group})" if report.overall_group else "")
+        + f"; {len(report.recommendations)} recommendation(s)"
+    )
+    return _qc_result(request, report, exported, _skipped_sections(request))
+
+
+def run_qc_report(
+    request: QCReportRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> QCReportResult:
+    """
+    Write a batch-effect QC report over one or more projects (``bfs qc_report``).
+
+    Reads every project's features table (a parquet copy is cached per user, never inside a
+    project), joins the harvested per-scene batch metadata, defines the batch
+    (``request.batch_columns`` / ``batch_map``, see :func:`_assign_batch`), grades the batch
+    effect per feature group with :func:`bfs2.analytics.batch_qc.engine.run_batch_qc`, tries the
+    allowed ``candidate_corrections`` on the QC sample, and writes
+    ``<output_dir>/qc_report_<label>_<timestamp>/`` (``report.html`` opens offline, plus
+    ``report.json``, ``provenance.json``, the CSV tables and ``request.json``). Nothing is written
+    into the projects. Failures are returned as ``success=False`` with the error message.
+    """
+    from .utils.context import context_scope
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+    with context_scope(run_id=request.run_id, analysis_id=request.analysis_id, stage="qc_report"):
+        log.info(f"Starting batch-QC report over {len(request.project_roots)} project(s) -> {request.output_dir}")
+        try:
+            result = _qc_report(request, progress_callback, output_callback)
+            log.info(f"Batch-QC report written to {result.output_dir} (overall {result.overall_grade})")
+        except Exception as e:
+            log.error(f"Batch-QC report failed: {_error_text(e)}")
+            result = QCReportResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=_error_text(e),
+            )
+    result.started_at = started_at
+    result.completed_at = datetime.now().isoformat()
+    result.duration_seconds = time.perf_counter() - start_time
+    return result
+
+
+def _rounded(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.3f}"
+
+
+def _batch_effect_metrics(frame: pd.DataFrame, columns: Sequence[str], batch_column: str, group: str) -> dict[str, Any]:
+    """Median eps2 and the mixing metrics of ``columns``, on the seeded per-batch sample the QC report uses."""
+    import numpy as np
+
+    from .analytics.batch_qc.metrics import univariate_stats
+    from .analytics.batch_qc.mixing import mixing_metrics
+
+    stats, _ = univariate_stats(frame, columns, batch_column)
+    eps2 = [s.eps2 for s in stats if s.eps2 is not None]
+    metrics: dict[str, Any] = {"eps2_median": float(np.median(eps2)) if eps2 else None, "n_features_scored": len(eps2)}
+    metrics.update({m.metric: m.value for m in mixing_metrics(frame, columns, batch_column, group=group)})
+    return metrics
+
+
+def _batch_correct(
+    request: BatchCorrectionRequest,
+    progress_callback: ProgressCallbackType,
+    output_callback: OutputCallbackType,
+) -> BatchCorrectionResult:
+    from .analytics.batch_qc.corrections import (
+        DEFAULT_ID_COLUMNS,
+        PROVENANCE_NAME,
+        CorrectionProvenance,
+        InputFile,
+        correct,
+        write_corrected_table,
+    )
+    from .analytics.batch_qc.metrics import feature_groups, select_qc_features
+
+    def progress(step: int, message: str) -> None:
+        if progress_callback:
+            progress_callback("batch_correct", step, 4, message)
+
+    def say(message: str) -> None:
+        if output_callback:
+            output_callback(message)
+
+    group = request.group
+    warnings: list[str] = []
+    progress(0, f"Opening {len(request.project_roots)} project(s)")
+    store = _open_project_store(request.project_roots, request.chain, request.predictions_name)
+    try:
+        metadata = _harvested_metadata(store, warnings)
+        scene_column = _scene_column(store)
+        features = _feature_columns(store, request.feature_families)
+        inputs = tuple(
+            InputFile.from_path(p.features_file, chain=p.chain, dataset_id=p.entry.dataset_id) for p in store.projects
+        )
+        roots = {p.entry.dataset_id: p.entry.root for p in store.projects}
+        progress(1, f"Reading {len(features)} feature columns")
+        loaded = _load_frame(
+            store,
+            [
+                *DEFAULT_ID_COLUMNS,
+                scene_column,
+                *_batch_sources(request.batch_columns),
+                request.control_column,
+                *request.covariates,
+                *features,
+            ],
+            metadata,
+        )
+        frame = _with_metadata(loaded, metadata, scene_column, _own_columns(store))
+    finally:
+        store.close()
+
+    frame, batch_column, how = _assign_batch(frame, request.batch_columns, request.batch_map, roots)
+    _require_columns(frame, [request.control_column, *request.covariates], "Control or covariate column(s)")
+    batched = frame[batch_column].notna().to_numpy(dtype=bool)
+    if not batched.any():
+        raise ValueError(f"No row has a {batch_column} value; choose a batch column the projects record.")
+    if not batched.all():
+        # As bfs qc_report: correct() refuses a row without a batch, so the report's command would always fail.
+        warnings.append(
+            f"{int((~batched).sum())} row(s) without a {batch_column} value were left out of the corrected table, "
+            "as bfs qc_report leaves them out."
+        )
+        frame = frame[batched]
+    columns, dropped = select_qc_features(frame, features)
+    if dropped:
+        warnings.append(f"{len(dropped)} column(s) left uncorrected (identifier, constant or mostly missing).")
+    if group:
+        groups = feature_groups(columns)
+        if group not in groups:
+            raise ValueError(f"Feature group {group!r} has no correctable column. Groups present: {sorted(groups)}.")
+        columns = groups[group]
+    if request.exclude_columns:
+        absent = [c for c in request.exclude_columns if c not in columns]
+        if absent:
+            warnings.append(f"{len(absent)} excluded column(s) were not among the columns to correct: {absent[:5]}.")
+        columns = [c for c in columns if c not in request.exclude_columns]
+        if not columns:
+            raise ValueError(
+                f"exclude_columns leaves no column to correct (group {group or 'all'!r}). Exclude fewer columns."
+            )
+    say(f"{len(frame):,} objects, batch = {batch_column} ({how}); correcting {len(columns)} column(s)")
+
+    progress(2, f"Applying {request.method}")
+    control_mask = None
+    if request.control_column:
+        control_mask = (
+            (frame[request.control_column].astype("string") == request.control_label).fillna(False).to_numpy(bool)
+        )
+    outcome = correct(
+        frame,
+        columns,
+        request.method,
+        batch_column,
+        control_mask=control_mask,
+        covariates=request.covariates,
+        reference_batch=request.reference_batch or None,
+    )
+    if outcome.warnings:
+        warnings.append(f"{len(outcome.warnings)} column/batch pair(s) were estimated from few values.")
+
+    progress(3, "Measuring before and after")
+    before = _batch_effect_metrics(frame, columns, batch_column, group or "all")
+    after = _batch_effect_metrics(outcome.frame, columns, batch_column, group or "all")
+    say(f"Median eps2 {_rounded(before['eps2_median'])} -> {_rounded(after['eps2_median'])}")
+
+    progress(4, "Writing the corrected table")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    notes = [f"batch: {batch_column} ({how})"]
+    if group:
+        notes.append(f"feature group: {group}")
+    if request.exclude_columns:
+        notes.append(f"left uncorrected: {', '.join(request.exclude_columns)}")
+    table = write_corrected_table(
+        outcome,
+        [c for c in DEFAULT_ID_COLUMNS if c in frame.columns],
+        request.output_dir / f"{stamp}_{outcome.method}",
+        CorrectionProvenance(
+            inputs=inputs,
+            batch_columns=tuple(batch_column.split("+")),
+            metrics_before=before,
+            metrics_after=after,
+            notes=(*notes, *warnings),
+        ),
+    )
+    return BatchCorrectionResult(
+        analysis_id=request.analysis_id,
+        run_id=request.run_id,
+        success=True,
+        corrected_path=table,
+        provenance_path=table.parent / PROVENANCE_NAME,
+        method=outcome.method,
+        n_rows=len(frame),
+        n_features_corrected=len(outcome.columns),
+        metrics_before=before,
+        metrics_after=after,
+        warnings=warnings,
+        manifest_path=table.parent / PROVENANCE_NAME,
+    )
+
+
+def run_batch_correct(
+    request: BatchCorrectionRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> BatchCorrectionResult:
+    """
+    Write a batch-corrected copy of the projects' features (``bfs batch_correct``).
+
+    Reads the projects the way :func:`run_qc_report` does, applies ``request.method`` to the
+    numeric feature columns (only those of the QC feature ``request.group``, e.g. ``intensity:C1``,
+    when given) and writes ``<output_dir>/<timestamp>_<method>/features_corrected.parquet`` with every
+    loaded column and a ``provenance.json`` holding the inputs, the fitted parameters and the
+    batch-effect metrics before and after. Rows without a batch value are left out of it, as the
+    report leaves them out (a warning and a provenance note give the count). The output may never
+    sit in a project's ``features/``. Failures are returned as ``success=False`` with the error message.
+    """
+    from .utils.context import context_scope
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+    with context_scope(run_id=request.run_id, analysis_id=request.analysis_id, stage="batch_correct"):
+        log.info(f"Starting batch correction ({request.method}) of {len(request.project_roots)} project(s)")
+        try:
+            result = _batch_correct(request, progress_callback, output_callback)
+            log.info(f"Batch-corrected table written to {result.corrected_path}")
+        except Exception as e:
+            log.error(f"Batch correction failed: {_error_text(e)}")
+            result = BatchCorrectionResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=_error_text(e),
+                method=request.method,
+            )
+    result.started_at = started_at
+    result.completed_at = datetime.now().isoformat()
+    result.duration_seconds = time.perf_counter() - start_time
+    return result
+
+
+# --- end batch-effect QC report and batch correction (P3-13)
 
 
 def run_denoise_profile(request: DenoiseProfileRequest) -> DenoiseProfileResult:

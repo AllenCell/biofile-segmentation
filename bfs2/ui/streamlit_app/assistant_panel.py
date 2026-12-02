@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import io
 import logging
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -64,6 +65,17 @@ EXAMPLE_PROMPTS: tuple[tuple[str, str], ...] = (
         "Estimate tracking parameters from my segmented nuclei and set the ones you are confident about.",
     ),
     ("Run everything", "Check my setup, then run the full pipeline on all my files."),
+    (
+        "Check my results",
+        "Describe my results (objects, scenes, classes, missing values), run the quality checks, and tell me "
+        "what needs attention before I compare anything.",
+    ),
+    (
+        "Compare projects for batch effects",
+        "Compare these projects for batch effects: check first whether their processing settings differ, then "
+        "tell me which features differ between them and what I should do about it. The projects: <paste the "
+        "project folders>.",
+    ),
 )
 
 _JOB_LABELS = {
@@ -238,6 +250,17 @@ def _report_press(
     )
 
 
+def _press_names(pressed: str | None, key: str) -> bool:
+    """True when a press asked for the button with widget ``key``. A press names the exact key, or for
+    a button only a tool presses (``tools.TOOL_BUTTONS``) the ``re:`` pattern of a key a tab draws once
+    (``dv_open_<this tab's session>``)."""
+    if pressed is None:
+        return False
+    if pressed.startswith("re:"):
+        return re.match(pressed[3:], key) is not None
+    return pressed == key
+
+
 def pressed_by_assistant(key: str, *, disabled: bool = False) -> bool:
     """True once when Claude asked this run to click the button with widget ``key``.
 
@@ -247,7 +270,7 @@ def pressed_by_assistant(key: str, *, disabled: bool = False) -> bool:
     press that sets widgets first clicks only once they are set (``_advance_widget_press``).
     """
     press = st.session_state.get(_PRESS_KEY)
-    if not press or press["key"] != key or press.get("step", "click") != "click":
+    if not press or not _press_names(press["key"], key) or press.get("step", "click") != "click":
         return False
     del st.session_state[_PRESS_KEY]
     if disabled:
@@ -585,6 +608,8 @@ def _render_request(request: dict[str, Any]) -> None:
             st.markdown(request["answer"] or "")
         else:
             st.error(request.get("error") or "Claude could not answer.")
+        _render_reply_figures(request)
+        _render_grounding(request)
         if notes:
             with st.expander(f"Steps ({len(notes)})", icon=":material/format_list_bulleted:"):
                 for note in notes:
@@ -593,6 +618,41 @@ def _render_request(request: dict[str, Any]) -> None:
             status_badge(badge_text, badge_kind)
             st.caption(_meta_line(request))
         _render_reply_memory(request)
+
+
+def _render_reply_figures(request: dict[str, Any]) -> None:
+    """The figures Claude's tools showed it while answering (``AssistantSession.attach_figure``)."""
+    figures = request.get("figures") or []
+    if not figures:
+        return
+    try:
+        router = current_router()
+    except Exception:  # noqa: BLE001 - the assistant must never take a page down
+        return
+    if router is None:
+        return
+    for figure in figures:
+        path = router.session.figure_path(figure)
+        if path.is_file():
+            st.image(str(path), caption=figure.get("caption") or None)
+        else:
+            st.caption(":material/hide_image: A figure shown here is no longer on disk.")
+
+
+#: Ungrounded numbers listed under a reply; the rest are counted.
+_UNGROUNDED_SHOWN = 8
+
+
+def _render_grounding(request: dict[str, Any]) -> None:
+    """A warning under a reply quoting numbers that no tool returned (``AssistantSession.record_grounding``)."""
+    ungrounded = [str(n) for n in (request.get("grounding") or {}).get("ungrounded") or []]
+    if not ungrounded:
+        return
+    shown = ", ".join(ungrounded[:_UNGROUNDED_SHOWN])
+    more = f" and {len(ungrounded) - _UNGROUNDED_SHOWN} more" if len(ungrounded) > _UNGROUNDED_SHOWN else ""
+    with st.container(horizontal=True, vertical_alignment="center"):
+        status_badge("Check these numbers", "warning")
+        st.caption(f"Not found in any tool result: {shown}{more}. Ask Claude where they come from.")
 
 
 def _render_conversation(router: Any, *, limit: int, always_poll: bool, follow_navigation: bool) -> None:
@@ -941,9 +1001,10 @@ def render_assistant_panel() -> None:
         _render_proposals(router)
         _render_jobs(router, Path(router.session.project_root))
         st.caption("Examples:")
-        example_cols = st.columns(len(EXAMPLE_PROMPTS))
-        for col, (label, text) in zip(example_cols, EXAMPLE_PROMPTS, strict=True):
-            col.button(label, key=f"assistant_example_{label}", on_click=_use_example, args=(text,), width="stretch")
+        # Wraps onto a second row: seven equal columns squeeze the longer labels onto three lines.
+        with st.container(horizontal=True):
+            for label, text in EXAMPLE_PROMPTS:
+                st.button(label, key=f"assistant_example_{label}", on_click=_use_example, args=(text,))
         st.text_area(
             "Message to Claude",
             key=_PROMPT_KEY,
@@ -1271,6 +1332,8 @@ def render_claude_window() -> None:
         info = router.describe()
         with header:
             page_header("Claude for BFS2", subtitle=f"Project: {project_root}. {info['hint']}")
+        # The Data Viewer's "Ask Claude" questions also reach a Claude window open on its own.
+        st.fragment(run_every=2)(lambda: deliver_viewer_questions(router))()
         if not router.session.snapshot()["requests"]:
             st.caption("No messages yet. Describe your images below and Claude's reply appears here.")
         with chat_pane("window"):
@@ -1294,6 +1357,27 @@ def render_claude_window() -> None:
         _render_problem_report(router)
 
 
+# ------------------------------------------------------------------ Data Viewer questions
+def deliver_viewer_questions(router: Any) -> list[dict[str, Any]]:
+    """Submit the questions sent with the Data Viewer's "Ask Claude" button, charts attached.
+
+    Runs in the two-second fragments of every BFS tab and of the Claude window, which also tells the
+    viewer that BFS2 is listening (``viewer_inbox.touch_listener``). One tab takes each question. A
+    question Claude cannot take (not signed in, too many waiting), and one refused because this user's
+    Data Viewer did not write it, shows as the panel's error.
+    """
+    from bfs2.ui.assistant.viewer_inbox import deliver_pending_asks
+
+    def _report(message: str) -> None:
+        st.session_state[_FEEDBACK_KEY] = ("error", message)
+
+    try:
+        return deliver_pending_asks(router, on_error=_report)
+    except Exception as exc:  # noqa: BLE001 - a broken inbox must never take a page down
+        logger.warning("Could not take the Data Viewer's questions: %s", exc)
+        return []
+
+
 # ------------------------------------------------------------------ watcher
 def render_assistant_watcher(current_page: str) -> None:
     """Sidebar block in a BFS tab: follows Claude from any page.
@@ -1312,6 +1396,7 @@ def render_assistant_watcher(current_page: str) -> None:
 
     def body() -> None:
         session.mark_tab_polled()
+        deliver_viewer_questions(router)
         if current_page != "home":
             now = session.snapshot()
             latest = now["requests"][-1] if now["requests"] else None
@@ -1380,6 +1465,7 @@ __all__ = [
     "claude_window_url",
     "consume_assistant_updates",
     "current_router",
+    "deliver_viewer_questions",
     "is_claude_window",
     "open_claude_window_project",
     "render_assistant_panel",

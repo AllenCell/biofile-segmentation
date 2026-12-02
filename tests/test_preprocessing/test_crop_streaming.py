@@ -221,3 +221,100 @@ def test_extraction_auto_crop_pairs_extra_channels_with_the_volumes_that_loaded(
     }
     rx.extract_scenes_to_tiff(raw, tmp_path / "out", params)
     assert seen == {"channels": [1], "n_volumes": 1}  # channel 2 is unreadable and was skipped
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("row_br", "params_br", "expected"),
+    [
+        ("row_br.nd2", "global_br.nd2", "row_br.nd2"),  # the file list's row wins, as in preprocessing
+        ("", "global_br.nd2", "global_br.nd2"),  # an empty row means the run's global setting
+        ("row_br.nd2", "", "row_br.nd2"),
+    ],
+    ids=["row_over_params", "blank_row", "no_params"],
+)
+def test_extraction_auto_crop_takes_the_file_lists_br_path_before_the_runs(
+    tmp_path, monkeypatch, row_br, params_br, expected
+):
+    """Test the auto-crop detects its box with the black reference the file list assigns to the file."""
+    monkeypatch.setattr(rx, "RemoteND2Reader", _Reader)
+    monkeypatch.setattr(rx, "get_cached_metadata", lambda path: None)
+    seen = {}
+
+    def fake_br_subtract_and_crop(roi, extras, roi_ch, extra_channels, br_path, *args, **kwargs):
+        seen["br_path"] = br_path
+        raise RuntimeError("stop after the crop inputs are known")
+
+    monkeypatch.setattr(crop, "br_subtract_and_crop", fake_br_subtract_and_crop)
+    raw = tmp_path / "acq.nd2"
+    raw.write_bytes(b"")
+    file_list = tmp_path / "files.csv"
+    row = str(tmp_path / row_br) if row_br else ""
+    pd.DataFrame({"path": [str(raw)], "scene_index": [0], "br_path": [row]}).to_csv(file_list, index=False)
+    params = {
+        "crop_enabled": "True",
+        "file_list_csv": str(file_list),
+        "br_path": str(tmp_path / params_br) if params_br else "",
+        "raw_skip_if_exists": "False",
+        "max_workers": "1",
+    }
+    rx.extract_scenes_to_tiff(raw, tmp_path / "out", params)
+    assert seen == {"br_path": str(tmp_path / expected)}
+
+
+class _TwoSceneReader(_Reader):
+    num_scenes = 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("columns", "scene", "expected"),
+    [
+        # Scene 1's own row, not the file's first row (scene 0's).
+        ({"scene_index": [0, 1], "br_path": ["ref_a.nd2", "ref_b.nd2"]}, "1", "ref_b.nd2"),
+        # Scene 1's row assigns none, or there is no row for scene 1: the run's setting, not scene 0's.
+        ({"scene_index": [0, 1], "br_path": ["ref_a.nd2", ""]}, "1", "global_br.nd2"),
+        ({"scene_index": [0], "br_path": ["ref_a.nd2"]}, "1", "global_br.nd2"),
+        # Among numbered rows a blank scene index is scene 0, as for the crop coordinates.
+        ({"scene_index": [None, 1], "br_path": ["ref_a.nd2", "ref_b.nd2"]}, "0", "ref_a.nd2"),
+        # ... but a word is not blank: an "all" row next to numbered ones is not scene 0's.
+        ({"scene": ["all", 0, 1], "br_path": ["ref_all.nd2", "ref_a.nd2", "ref_b.nd2"]}, "0", "ref_a.nd2"),
+        # Rows that name no scene number (a legacy per-file list) apply to every scene of the file.
+        ({"br_path": ["ref_a.nd2"]}, "1", "ref_a.nd2"),
+        ({"scene": ["all"], "br_path": ["ref_a.nd2"]}, "1", "ref_a.nd2"),
+    ],
+    ids=[
+        "scene_row",
+        "blank_scene_row",
+        "no_scene_row",
+        "blank_index_is_scene_0",
+        "word_is_not_scene_0",
+        "per_file_row",
+        "all_scenes_row",
+    ],
+)
+def test_extraction_auto_crop_takes_the_br_path_of_the_scene_it_crops(tmp_path, monkeypatch, columns, scene, expected):
+    """Test the auto-crop of a scene detects its box with that scene's black reference, else the run's."""
+    monkeypatch.setattr(rx, "RemoteND2Reader", _TwoSceneReader)
+    monkeypatch.setattr(rx, "get_cached_metadata", lambda path: None)
+    seen = {}
+
+    def fake_br_subtract_and_crop(roi, extras, roi_ch, extra_channels, br_path, *args, **kwargs):
+        seen["br_path"] = br_path
+        raise RuntimeError("stop after the crop inputs are known")
+
+    monkeypatch.setattr(crop, "br_subtract_and_crop", fake_br_subtract_and_crop)
+    raw = tmp_path / "acq.nd2"
+    raw.write_bytes(b"")
+    file_list = tmp_path / "files.csv"
+    rows = {**columns, "br_path": [str(tmp_path / name) if name else "" for name in columns["br_path"]]}
+    pd.DataFrame({"path": [str(raw)] * len(rows["br_path"]), **rows}).to_csv(file_list, index=False)
+    params = {
+        "crop_enabled": "True",
+        "file_list_csv": str(file_list),
+        "br_path": str(tmp_path / "global_br.nd2"),
+        "raw_skip_if_exists": "False",
+        "max_workers": "1",
+    }
+    rx.extract_scenes_to_tiff(raw, tmp_path / "out", params, scenes=scene)
+    assert seen == {"br_path": str(tmp_path / expected)}

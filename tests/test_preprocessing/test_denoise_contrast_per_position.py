@@ -360,7 +360,8 @@ def test_build_denoise_command_uses_resolved_row_const_ch(tmp_path):
     assert "--ch3_raw_max 4242" in s
     assert "--ch3_out_min 0.05" in s
     assert "--ch3_out_max 2.5" in s
-    assert "999" not in s  # the plate value is gone
+    # The plate value is gone. Compare whole arguments: the tmp_path (pytest-<n>) can itself hold "999".
+    assert "999" not in cmd
 
 
 def test_build_denoise_command_plate_value_when_no_row(tmp_path):

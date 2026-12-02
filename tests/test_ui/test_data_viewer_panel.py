@@ -131,3 +131,52 @@ def test_launch_args_emits_debug_flag_when_on():
     args = build_dashboard_launch_args("/p", [Path("/img")], [Path("/m")], "tif", "s", debug=True)
     assert "--debug" in args
     assert args.index("--debug") < args.index("--image-dirs")
+
+
+@pytest.mark.unit
+def test_launch_args_compare_projects_after_every_scalar_flag():
+    args = build_dashboard_launch_args(
+        "/p", [Path("/img")], [], "tif", "s", project_roots=["C:\\a", "/b", "/b"], chain="BROffsetCorrected_Crop"
+    )
+    assert "--project-root" not in args
+    roots_at = args.index("--project-roots")
+    assert args[roots_at + 1 : roots_at + 3] == ["C:/a", "/b"]
+    assert args[args.index("--chain") + 1] == "BROffsetCorrected_Crop"
+    assert args.index("--chain") < roots_at < args.index("--image-dirs")
+    # The launcher parses it back as a comparison of the two roots.
+    from bfs2.ui.dashboard.launch import parse_args
+
+    parsed = parse_args(args[2:])
+    assert parsed.project_roots == ["C:/a", "/b"] and parsed.image_dirs == ["/img"]
+
+
+@pytest.mark.unit
+def test_launch_args_one_compared_project_is_a_single_project_launch():
+    args = build_dashboard_launch_args("/p", [], [], "tif", "s", project_roots=["/p"], chain="X")
+    assert args[args.index("--project-root") + 1] == "/p"
+    assert "--project-roots" not in args and "--chain" not in args
+
+
+@pytest.mark.unit
+def test_comparison_home_matches_the_launched_viewer(tmp_path, monkeypatch):
+    from bfs2.analytics.workspace import comparison_workspace
+    from bfs2.ui.streamlit_app.pages import data_viewer_panel
+
+    monkeypatch.setattr(data_viewer_panel, "workspaces_home", lambda: tmp_path / "ws")
+    monkeypatch.setattr("bfs2.analytics.workspace.workspaces_home", lambda: tmp_path / "ws")
+    roots = [tmp_path / "A", tmp_path / "B"]
+    assert data_viewer_panel.comparison_home(roots) == comparison_workspace(roots).home()
+
+
+@pytest.mark.unit
+def test_compare_candidates_lists_sibling_projects_with_features(tmp_path):
+    from bfs2.ui.streamlit_app.pages.data_viewer_panel import compare_candidates
+
+    for name in ("A", "B"):
+        (tmp_path / name / "features").mkdir(parents=True)
+        (tmp_path / name / "features" / "BROffsetCorrected_Crop_features.csv").write_text("x\n1\n", encoding="utf-8")
+    (tmp_path / "no_features").mkdir()
+    found = compare_candidates(tmp_path, tmp_path / "B")
+    assert found[0] == (tmp_path / "B").resolve().as_posix()
+    assert set(found) == {(tmp_path / n).resolve().as_posix() for n in ("A", "B")}
+    assert compare_candidates("", tmp_path / "B") == [(tmp_path / "B").resolve().as_posix()]

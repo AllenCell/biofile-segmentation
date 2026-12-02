@@ -172,17 +172,48 @@ def load_tracking_config_snapshot(project_root: str | Path) -> TrackingConfigSna
 def _scene_tracked_dir(project_root: Path, scene: str | None) -> Path | None:
     """Locate the ``tracked/<...>/<scene>/`` dir holding ``*_tracked.tif`` masks.
 
-    The tracked layout is either ``tracked/<scene>/`` or
-    ``tracked/<tracking_run>/<scene>/`` (3d-flow). We pick the directory whose
-    name carries the scene's ``S<number>`` token and that actually contains
-    ``*_tracked.tif`` files; with no scene (or no match) we fall back to the dir
-    holding the most tracked masks. Returns ``None`` when none exist.
+    The masks must number the tracks the Data Viewer joined, so they come from the
+    folder of the run whose LUT the store joins for the scene
+    (:func:`bfs2.analytics.track_data.joined_runs_per_scene`), or ``None`` with a
+    logged reason when that folder holds none: another run's masks number other
+    tracks. With no ``scene``, the one joined run answers; with several, a track id
+    names a track in each, so none does.
+
+    A scene no run gave a LUT keeps the older scan of ``tracked/<scene>/`` or
+    ``tracked/<tracking_run>/<scene>/`` (3d-flow): the fullest directory whose name
+    normalizes to the scene (:func:`~bfs2.analytics.track_data.norm_scene_value`;
+    with no scene, the fullest of all), never another scene's. Returns ``None`` when
+    none exist.
     """
     tracked = project_root / "tracked"
     if not tracked.exists():
         return None
-    token = _scene_token(scene)
-    candidates: list[tuple[int, bool, Path]] = []
+    from .track_data import joined_runs_per_scene, norm_scene_value
+
+    joined = {
+        key: Path(picked.lut.lut).parent
+        for key, picked in joined_runs_per_scene(project_root).items()
+        if picked.lut is not None and picked.lut.lut
+    }
+    if not scene and len(joined) > 1:
+        logger.warning(
+            "No tracked masks without a scene: %d scenes are tracked and a track id names a track in each; "
+            "pick a scene. The true IoU falls back to the proxy IoU.",
+            len(joined),
+        )
+        return None
+    folder = joined.get(norm_scene_value(scene)) if scene else next(iter(joined.values()), None)
+    if folder is not None:
+        if next(folder.glob("*_tracked.tif*"), None) is not None:
+            return folder
+        logger.warning(
+            "No tracked masks in %s, the tracking run the Data Viewer joins for scene %s; the true IoU falls back "
+            "to the proxy IoU, since another run's masks number other tracks.",
+            folder,
+            scene,
+        )
+        return None
+    candidates: list[tuple[int, Path]] = []
     seen: set[Path] = set()
     from bfs2.segmentation.structure_segmentation import is_structure_tracked_path
 
@@ -191,15 +222,12 @@ def _scene_tracked_dir(project_root: Path, scene: str | None) -> Path | None:
         if d in seen or is_structure_tracked_path(d):  # organelle tracks are not nuclei tracks
             continue
         seen.add(d)
-        n = sum(1 for _ in d.glob("*_tracked.tif*"))
-        matches = bool(token) and token == _scene_token(d.name)
-        candidates.append((n, matches, d))
+        if scene and norm_scene_value(d.name) != norm_scene_value(scene):
+            continue
+        candidates.append((sum(1 for _ in d.glob("*_tracked.tif*")), d))
     if not candidates:
         return None
-    # Prefer a scene-token match; among those (or all) prefer the fullest dir.
-    matching = [c for c in candidates if c[1]]
-    pool = matching or candidates
-    return max(pool, key=lambda c: c[0])[2]
+    return max(candidates, key=lambda c: c[0])[1]
 
 
 def _scene_token(value: str | None) -> str:

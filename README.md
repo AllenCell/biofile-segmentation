@@ -394,7 +394,7 @@ installer includes by default (for a manual install: `uv pip install -e ".[analy
 - Export an **interactive HTML** chart, PNG/SVG, outlier CSVs, or a **per-track MP4** (cropped orthogonal movie
   following the track, with a synced feature-vs-time playhead)
 
-See the **[Data Viewer guide](docs/data-viewer.md)** for the full walkthrough and API reference.
+See the **[Data Viewer guide](docs/data-viewer.md)** for the walkthrough: data-type modes, filters, curve fits, plate maps, embeddings, Batch QC, exports and Ask Claude.
 
 ---
 

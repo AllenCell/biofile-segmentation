@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -96,6 +97,18 @@ def test_dashboard_command_roundtrip(tmp_path):
     assert cmd["action"] == "set_sources"
     assert cmd["source_type"] == "zarr"
     assert cmd["scene"] == "S0"
+    # A single-project command names no comparison.
+    assert (cmd["project_roots"], cmd["workspace"], cmd["chain"]) == ([], "", "")
+
+
+@pytest.mark.unit
+def test_dashboard_command_carries_a_comparison(tmp_path):
+    ipc.write_dashboard_command(
+        tmp_path, "s", action="set_sources", project_roots=["D:/a", Path("D:/b")], workspace="laser", chain="BR_Crop"
+    )
+    cmd = ipc.read_command(tmp_path, "s", "dashboard")
+    assert cmd["project_roots"] == ["D:/a", str(Path("D:/b"))]
+    assert (cmd["workspace"], cmd["chain"]) == ("laser", "BR_Crop")
 
 
 @pytest.mark.unit

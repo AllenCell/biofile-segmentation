@@ -1,0 +1,2392 @@
+[
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-projects.value",
+   "bq-chain-pref.data"
+  ],
+  "output": "..bq-chain.data...bq-chain.value...bq-chain.error..",
+  "prevent_initial_call": true,
+  "state": [
+   "bq-chain.value",
+   "bq-chain.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-run.n_clicks",
+   "bq-export.n_clicks",
+   "{\"index\":[\"ALL\"],\"type\":\"bq-apply\"}.n_clicks"
+  ],
+  "output": "..bq-job.data...bq-interval.disabled@4dee25d7d3581ca34140bc113b0a0df3220282b0c032aa3b76a2bb069833443d...bq-start-msg.children..",
+  "prevent_initial_call": true,
+  "state": [
+   "bq-projects.value",
+   "bq-chain.value",
+   "bq-batch-mode.value",
+   "bq-batch-columns.value",
+   "bq-biology.value",
+   "bq-control-column.value",
+   "bq-control-label.value",
+   "bq-headers.checked",
+   "bq-rubric-eps2.value",
+   "bq-rubric-omega.value",
+   "bq-rubric-skill.value",
+   "bq-ws-name.value",
+   "bq-export-dir.value",
+   "bq-result.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-interval.n_intervals"
+  ],
+  "output": "..bq-progress.value...bq-progress-text.children...bq-interval.disabled...bq-run.disabled...bq-results.children...bq-result.data...bq-export-dir.value...bq-export.disabled...bq-download.disabled...bq-export-status.children...bq-correct-status.children..",
+  "prevent_initial_call": true,
+  "state": [
+   "bq-job.data",
+   "bq-result.data",
+   "bq-export-dir.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-drawer.opened",
+   "bq-add.n_clicks",
+   "bq-ws-select.value"
+  ],
+  "output": "..bq-projects.data...bq-projects.value...bq-add-path.value...bq-add-path.error...bq-ws-name.value...bq-chain-pref.data...bq-batch-mode.value...bq-batch-columns.value...bq-current.data...bq-batch-columns.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "bq-add-path.value",
+   "bq-projects.value",
+   "bq-projects.data",
+   "bq-current.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-drawer.opened",
+   "bq-ws-save.n_clicks"
+  ],
+  "output": "..bq-ws-select.data...bq-ws-status.children..",
+  "prevent_initial_call": true,
+  "state": [
+   "bq-ws-name.value",
+   "bq-projects.value",
+   "bq-chain.value",
+   "bq-batch-mode.value",
+   "bq-batch-columns.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-3d-play.checked"
+  ],
+  "output": "..dv-3d-interval.disabled...dv-3d-mode.value@e07f7832599403d543003c4911e945387bc2b5d48afac4bb5465213da6d8f8b1..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-3d-mode.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ctx-show-unselected.checked",
+   "dv-ctx-unselected-opacity.value"
+  ],
+  "output": "..dv-3d-show-unselected.checked@f89ab87984e938a790d7f0ed7a080962669f752d94dfc848adeeb87082dda913...dv-3d-unselected-opacity.value@f89ab87984e938a790d7f0ed7a080962669f752d94dfc848adeeb87082dda913..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-3d-show-unselected.checked",
+   "dv-3d-unselected-opacity.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ask-send.n_clicks"
+  ],
+  "output": "..dv-ask-status.children...dv-ask-question.value...dv-ask-sent.data...dv-ask-poll.disabled..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-ask-question.value",
+   "dv-ask-images.checked",
+   "dv-filter-state.data",
+   "dv-mode-resolved.data",
+   "dv-kpis.children",
+   "dv-chart.figure",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.figure",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.id",
+   "dv-panels.data",
+   "dv-grid.currentLayout",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id",
+   "dv-scene.value",
+   "dv-chart-type.value",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-marker-size.value",
+   "dv-trellis-cols.value",
+   "dv-max-tracks.value",
+   "dv-tracks.value",
+   "dv-class-filter.value",
+   "dv-tp-filter.value",
+   "dv-conf-filter.value",
+   "dv-cat-filter-col.value",
+   "dv-cat-filter-vals.value",
+   "dv-outlier-factor.value",
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value",
+   "dv-qc-edge.value",
+   "dv-qc-mode.value",
+   "dv-x-units.value",
+   "dv-interval-min.value",
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-3d-mode.value",
+   "dv-3d-timepoint.value",
+   "dv-lineage-view.value",
+   "dv-fit-settings.data",
+   "dv-kpi-settings.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ask-poll.n_intervals"
+  ],
+  "output": "..dv-ask-status.children@0486db3921fc658af40cc300cc6258c7cdd04cfc3bda95e4b22deb62fb40f195...dv-ask-poll.disabled@0486db3921fc658af40cc300cc6258c7cdd04cfc3bda95e4b22deb62fb40f195..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-ask-sent.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-assistant-poll.n_intervals"
+  ],
+  "output": "..dv-assistant-published.data...dv-assistant-command.data...dv-assistant-seq.data...dv-even-split.n_clicks@daf16376cb5836d36ab488642e9e55964d9e6a3ccac9f8a6d4885ef4e6a2b55a...dv-assistant-tile.data@daf16376cb5836d36ab488642e9e55964d9e6a3ccac9f8a6d4885ef4e6a2b55a..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-assistant-seq.data",
+   "dv-assistant-published.data",
+   "dv-assistant-tile.data",
+   "dv-grid-item-ids.data",
+   "dv-panels.data",
+   "dv-grid.currentLayout",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id",
+   "dv-scene.value",
+   "dv-chart-type.value",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-marker-size.value",
+   "dv-trellis-cols.value",
+   "dv-max-tracks.value",
+   "dv-tracks.value",
+   "dv-class-filter.value",
+   "dv-tp-filter.value",
+   "dv-conf-filter.value",
+   "dv-cat-filter-col.value",
+   "dv-cat-filter-vals.value",
+   "dv-outlier-factor.value",
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value",
+   "dv-qc-edge.value",
+   "dv-qc-mode.value",
+   "dv-x-units.value",
+   "dv-interval-min.value",
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-3d-mode.value",
+   "dv-3d-timepoint.value",
+   "dv-lineage-view.value",
+   "dv-assistant-mode-wait.data",
+   "dv-mode-resolved.data",
+   "dv-fit-settings.data",
+   "dv-kpi-settings.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.id",
+   "dv-object-keys.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-cat-filter-col.value"
+  ],
+  "output": "..dv-cat-filter-vals.data...dv-cat-filter-vals.value...dv-cat-filter-vals.style...dv-cat-vals-pending.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-cat-vals-pending.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-chart-type.value",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-max-tracks.value",
+   "dv-marker-size.value",
+   "dv-trellis-cols.value",
+   "dv-fit-store.data",
+   "dv-3d-timepoint.value",
+   "dv-3d-mode.value",
+   "dv-3d-show-unselected.checked",
+   "dv-3d-unselected-opacity.value",
+   "dv-x-units.value",
+   "dv-interval-min.value",
+   "dv-primary-panels.data",
+   "dv-store-rev.data",
+   "dv-maximized.data",
+   "dv-dblclick-highlight.data"
+  ],
+  "output": "..dv-chart.figure...dv-track-count.children...dv-chart-context.data..",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-classifier.value",
+   "dv-mode-resolved.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-reset-filters.n_clicks"
+  ],
+  "output": "..dv-class-filter.value...dv-tp-filter.value...dv-conf-filter.value...dv-tracks.value...dv-cat-filter-col.value...dv-outlier-factor.value...dv-outlier-direction.value...dv-min-track-length.value...dv-qc-edge.value...dv-qc-mode.value...dv-object-keys.data@fef6067dc3964350c43c10dc2fd91cd898d1af07caeaf7c2a58bd36c14744750...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@fef6067dc3964350c43c10dc2fd91cd898d1af07caeaf7c2a58bd36c14744750...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@fef6067dc3964350c43c10dc2fd91cd898d1af07caeaf7c2a58bd36c14744750...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@fef6067dc3964350c43c10dc2fd91cd898d1af07caeaf7c2a58bd36c14744750..",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-classifier.id"
+  ],
+  "output": "..dv-classifier.value@8eebe91de76ee5757e4055207f86a26114b011b5495a841d6ddfb77c4958b2c4...dv-compare-classifiers.value@8eebe91de76ee5757e4055207f86a26114b011b5495a841d6ddfb77c4958b2c4..",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-classifier.value",
+   "dv-compare-classifiers.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-preset-export.n_clicks"
+  ],
+  "output": "..dv-config-download.data...dv-export-banner.hide@08c16b7f6a2b5a9191229ebf33030997463ae2ccce96612333046efed4e1c46c...dv-export-banner.title@08c16b7f6a2b5a9191229ebf33030997463ae2ccce96612333046efed4e1c46c...dv-export-banner.children@08c16b7f6a2b5a9191229ebf33030997463ae2ccce96612333046efed4e1c46c...dv-export-banner.color@08c16b7f6a2b5a9191229ebf33030997463ae2ccce96612333046efed4e1c46c..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-preset-select.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ctx-panel.data"
+  ],
+  "output": "..dv-ctx-show-unselected.checked...dv-ctx-unselected-opacity.value..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-3d-show-unselected.checked",
+   "dv-3d-unselected-opacity.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ctx-panel.data",
+   "dv-ctx-follow-rail.n_clicks"
+  ],
+  "output": "..dv-ctx-type.value...dv-ctx-x.value...dv-ctx-x.data...dv-ctx-y.value...dv-ctx-color.value...dv-ctx-color.data...dv-ctx-xbin-mode.value...dv-ctx-xbin-val.value...dv-ctx-ybin-mode.value...dv-ctx-ybin-val.value...{\"field\":[\"ALL\"],\"type\":\"dv-ctx-field\"}.style...dv-ctx-note.children...dv-panels.data@fcd14c3b520153dc14ef7e793d6e4188648f04624d4835f59482dede3369af51..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-panels.data",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-chart-type.value",
+   "dv-filter-state.data",
+   "{\"field\":[\"ALL\"],\"type\":\"dv-ctx-field\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-heartbeat.n_intervals"
+  ],
+  "output": "..dv-datasets.data...dv-datasets.value...dv-store-gen.data...dv-store-rev.data@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...dv-x.value@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...dv-y.value@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...dv-color.value@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...dv-facet.value@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...dv-class-filter.value@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd...dv-filters-dropped.children@6c9c52f180a739ecbb9be63d5e62dddb0121f380d7cad2c98f97c936c99b01bd..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-store-gen.data",
+   "dv-store-rev.data",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-class-filter.value",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-mp4-poll.n_intervals"
+  ],
+  "output": "..dv-download-mp4.data...dv-mp4-status.children@8dc3b957b762af64e11c7e58ce5a96d7190657c31307ac529bf7ed4c011e5f9a...dv-mp4-poll.disabled@8dc3b957b762af64e11c7e58ce5a96d7190657c31307ac529bf7ed4c011e5f9a..",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-export-btn.n_clicks",
+   "dv-export-png-btn.n_clicks",
+   "dv-export-svg-btn.n_clicks"
+  ],
+  "output": "..dv-download.data...dv-export-status.children...dv-export-banner.hide@9ef850fb22b14eba20bffdcdaae780c68144fbc949061bb8fbd73e47baf60e88...dv-export-banner.title@9ef850fb22b14eba20bffdcdaae780c68144fbc949061bb8fbd73e47baf60e88...dv-export-banner.children@9ef850fb22b14eba20bffdcdaae780c68144fbc949061bb8fbd73e47baf60e88...dv-export-banner.color@9ef850fb22b14eba20bffdcdaae780c68144fbc949061bb8fbd73e47baf60e88..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-chart.figure",
+   "dv-filter-state.data",
+   "dv-chart-type.value",
+   "dv-y.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-export-rows.n_clicks",
+   "dv-export-summary.n_clicks",
+   "dv-export-classes.n_clicks",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table-export-all\"}.n_clicks"
+  ],
+  "output": "..dv-export-jobs.data@13bdcd67f1abc5e81b75ac9e0656f8c3a98e600190c3a60977b5763c64e1c6bf...dv-export-banner.hide@13bdcd67f1abc5e81b75ac9e0656f8c3a98e600190c3a60977b5763c64e1c6bf...dv-export-banner.title@13bdcd67f1abc5e81b75ac9e0656f8c3a98e600190c3a60977b5763c64e1c6bf...dv-export-banner.children@13bdcd67f1abc5e81b75ac9e0656f8c3a98e600190c3a60977b5763c64e1c6bf...dv-export-banner.color@13bdcd67f1abc5e81b75ac9e0656f8c3a98e600190c3a60977b5763c64e1c6bf...{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table-export-all\"}.n_clicks..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-export-format.value",
+   "dv-export-scope.value",
+   "dv-filter-state.data",
+   "dv-y.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-export-snapshot-html.n_clicks",
+   "dv-export-snapshot-zip.n_clicks"
+  ],
+  "output": "..dv-export-jobs.data@3048c9e89c87d85d3aa16e9899c49fa37b9704eefe3ece1d388f837fb524d594...dv-export-poll.disabled@3048c9e89c87d85d3aa16e9899c49fa37b9704eefe3ece1d388f837fb524d594...dv-export-banner.hide@3048c9e89c87d85d3aa16e9899c49fa37b9704eefe3ece1d388f837fb524d594...dv-export-banner.title@3048c9e89c87d85d3aa16e9899c49fa37b9704eefe3ece1d388f837fb524d594...dv-export-banner.children@3048c9e89c87d85d3aa16e9899c49fa37b9704eefe3ece1d388f837fb524d594...dv-export-banner.color@3048c9e89c87d85d3aa16e9899c49fa37b9704eefe3ece1d388f837fb524d594..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data",
+   "dv-y.value",
+   "dv-mode-resolved.data",
+   "dv-interval-min.value",
+   "dv-panels.data",
+   "dv-grid.currentLayout",
+   "dv-chart.figure",
+   "dv-lineage.figure",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.figure",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.id",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table\"}.rowData",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table\"}.columnDefs",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table\"}.id",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id",
+   "dv-scene.value",
+   "dv-chart-type.value",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-marker-size.value",
+   "dv-trellis-cols.value",
+   "dv-max-tracks.value",
+   "dv-tracks.value",
+   "dv-class-filter.value",
+   "dv-tp-filter.value",
+   "dv-conf-filter.value",
+   "dv-cat-filter-col.value",
+   "dv-cat-filter-vals.value",
+   "dv-outlier-factor.value",
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value",
+   "dv-qc-edge.value",
+   "dv-qc-mode.value",
+   "dv-x-units.value",
+   "dv-interval-min.value",
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-3d-mode.value",
+   "dv-3d-timepoint.value",
+   "dv-lineage-view.value",
+   "dv-fit-settings.data",
+   "dv-kpi-settings.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-export-outliers-btn.n_clicks"
+  ],
+  "output": "..dv-export-outliers-status.children...dv-download-outliers.data...dv-export-banner.hide@42eb30f22009e20c9c6643c2c68acd2a7e9ead896013aae40dafe34374988dc9...dv-export-banner.title@42eb30f22009e20c9c6643c2c68acd2a7e9ead896013aae40dafe34374988dc9...dv-export-banner.children@42eb30f22009e20c9c6643c2c68acd2a7e9ead896013aae40dafe34374988dc9...dv-export-banner.color@42eb30f22009e20c9c6643c2c68acd2a7e9ead896013aae40dafe34374988dc9..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data",
+   "dv-outlier-factor.value",
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-export-poll.n_intervals"
+  ],
+  "output": "..dv-export-ready.data...dv-export-jobs.data@f2131d6818347b27dfc0bd4299d08a88f28be0da5f6803570484980fe8a547e2...dv-export-banner.hide@f2131d6818347b27dfc0bd4299d08a88f28be0da5f6803570484980fe8a547e2...dv-export-banner.title@f2131d6818347b27dfc0bd4299d08a88f28be0da5f6803570484980fe8a547e2...dv-export-banner.children@f2131d6818347b27dfc0bd4299d08a88f28be0da5f6803570484980fe8a547e2...dv-export-banner.color@f2131d6818347b27dfc0bd4299d08a88f28be0da5f6803570484980fe8a547e2..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-export-jobs.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-store-rev.data"
+  ],
+  "output": "..dv-filter-chips.children...dv-filter-count.children..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-scene.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-filter-undo.n_clicks",
+   "dv-filter-redo.n_clicks"
+  ],
+  "output": "..dv-filter-history.data...dv-filter-undo.disabled...dv-filter-redo.disabled...dv-scene.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-tracks.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-class-filter.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-tp-filter.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-conf-filter.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-outlier-factor.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-outlier-direction.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-min-track-length.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-qc-edge.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-qc-mode.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-object-keys.data@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6...dv-datasets.value@0efd06016c0cc82f6995d24ad43f4d92606da49ae195ea6288e48020945ee3c6..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-history.data",
+   "dv-scene.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filtersets-btn.n_clicks",
+   "dv-filterset-save.n_clicks",
+   "dv-filterset-apply.n_clicks",
+   "dv-filterset-delete.n_clicks"
+  ],
+  "output": "..dv-filterset-select.data...dv-filterset-select.value...dv-filterset-status.children...dv-scene.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-tracks.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-class-filter.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-tp-filter.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-conf-filter.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-outlier-factor.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-outlier-direction.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-min-track-length.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-qc-edge.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-qc-mode.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-object-keys.data@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40...dv-datasets.value@6cabc852afc17bd1fceac390081680e4370e4573283028ae9447666c866b5d40..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filterset-name.value",
+   "dv-filterset-select.value",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-store-rev.data"
+  ],
+  "output": "..dv-fit-dose-column.data...dv-fit-dose-column.value...dv-fit-dose-group.data...dv-fit-dose-group.value...dv-fit-mode.data..",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-fit-dose-column.value",
+   "dv-fit-dose-group.value",
+   "dv-fit-dose-group.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-fit-export.n_clicks",
+   "dv-fit-export-csv.n_clicks"
+  ],
+  "output": "..dv-fit-download.data...dv-fit-export-status.children..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-fit-store.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart-context.data"
+  ],
+  "output": "..dv-fit-mode.value@30877f17f86f51705a4ae6db01b0bbcbfbee7c80e366e8ddf22db75c4d9548b8...dv-fit-models.value@30877f17f86f51705a4ae6db01b0bbcbfbee7c80e366e8ddf22db75c4d9548b8...dv-fit-auto.data@30877f17f86f51705a4ae6db01b0bbcbfbee7c80e366e8ddf22db75c4d9548b8..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-fit-mode.value",
+   "dv-fit-auto.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-preset-load.n_clicks",
+   "dv-bootstrap.n_intervals",
+   "dv-mode-resolved.data",
+   "dv-assistant-applied.data"
+  ],
+  "output": "..dv-fit-mode.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-models.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-points.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-aggregate.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-group.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-robust.checked@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-outliers.checked@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-ci.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-confidence.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-dose-column.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-dose-group.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-dose-readout.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-dose-norm.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-vehicle.checked@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-tc-unit.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-tc-readout.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-tc-group.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-tc-min-points.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-best.checked@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-bands.checked@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-residuals.checked@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-track-param.value@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c...dv-fit-auto.data@f399f3fed64b91f5c72cebdc43cec5c139a833d958099db70b127cd160cc367c..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-preset-select.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-fit-mode.value",
+   "dv-fit-tc-unit.value"
+  ],
+  "output": "..dv-fit-selection-row.style...dv-fit-dose-row.style...dv-fit-time-row.style...dv-fit-tc-frame-fields.style...dv-fit-tc-track-fields.style..",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-fit-store.data",
+   "dv-fit-residuals.checked",
+   "dv-fit-track-param.value",
+   "dv-fit-mode.value"
+  ],
+  "output": "..dv-fit-status.children...dv-fit-results.children...dv-fit-residual-graph.figure...dv-fit-residual-wrap.style...dv-fit-track-hist.figure...dv-fit-track-hist-wrap.style..",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-even-split.n_clicks",
+   "dv-fill-on-load.n_intervals"
+  ],
+  "output": "..dv-grid.itemLayout@a9da92677baa6ac80bd6a4646eca0d633c27e614a98ac6ebd9d0f4baedef59f5...dv-grid.currentLayout@a9da92677baa6ac80bd6a4646eca0d633c27e614a98ac6ebd9d0f4baedef59f5...dv-maximized.data@a9da92677baa6ac80bd6a4646eca0d633c27e614a98ac6ebd9d0f4baedef59f5..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-panels.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-panels.data",
+   "dv-maximized.data"
+  ],
+  "output": "..dv-grid.items...dv-grid.itemLayout...dv-grid-item-ids.data...dv-grid-item-types.data...dv-lineage-parking.children..",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-grid.currentLayout",
+   "dv-grid-item-ids.data",
+   "dv-grid-item-types.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id",
+   "dv-lineage-view.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-config\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-config\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-mode-resolved.data"
+  ],
+  "output": "..dv-kpi-cards.data...dv-kpi-cards.value...dv-kpi-assay.style..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-kpi-settings.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-preset-load.n_clicks",
+   "dv-bootstrap.n_intervals",
+   "dv-assistant-applied.data"
+  ],
+  "output": "..dv-kpi-cards.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-marker.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-threshold.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-threshold-auto.checked@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-above.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-control-col.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-neg.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-pos.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-zmetric.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-focus-class.value@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42...dv-kpi-settings.data@5b4ad64119d30100490ad9d2008b1a969b521c9a0f8d9f013f8a544fc6e55f42..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-preset-select.value",
+   "dv-mode-resolved.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-kpi-control-col.value"
+  ],
+  "output": "..dv-kpi-neg.data...dv-kpi-pos.data...dv-kpi-neg.value...dv-kpi-pos.value..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-kpi-neg.value",
+   "dv-kpi-pos.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-lineage-qc-export-btn.n_clicks"
+  ],
+  "output": "..dv-lineage-qc-status.children...dv-lineage-qc-export-btn.loading..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data",
+   "dv-lineage-qc-trueiou.checked"
+  ]
+ },
+ {
+  "clientside": "7f8816a7231932d0c83be43f58feb080b7c2b531056fac2864a3331fa5f714a2",
+  "inputs": [
+   "dv-lineage-qc-export-btn.n_clicks"
+  ],
+  "output": "..dv-lineage-qc-status.children@e9cc579025cdcc4df736e3cc16dfd50c2b3a3793386e92013ba8f3731d7484eb...dv-lineage-qc-export-btn.loading@e9cc579025cdcc4df736e3cc16dfd50c2b3a3793386e92013ba8f3731d7484eb..",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-lineage-focus.data",
+   "dv-lineage-reset.n_clicks",
+   "dv-store-rev.data",
+   "dv-x-units.value",
+   "dv-lineage-view.value"
+  ],
+  "output": "..dv-lineage.figure...dv-lineage-rendered.data..",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-interval-min.value",
+   "dv-lineage-clicked.data",
+   "dv-lineage-rendered.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-maximized.data"
+  ],
+  "output": "..dv-maximize-close.style...dv-add-menu-target.style..",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-mode.value",
+   "dv-store-rev.data"
+  ],
+  "output": "..dv-mode-resolved.data...dv-mode-subtitle.children...dv-mode.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-mode-resolved.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-mp4-btn.n_clicks"
+  ],
+  "output": "..dv-mp4-status.children...dv-mp4-poll.disabled..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-tracks.value",
+   "dv-mp4-fps.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data"
+  ],
+  "output": "..dv-napari-btn.disabled...dv-napari-btn.children...dv-napari-hint.style..",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-napari-btn.n_clicks"
+  ],
+  "output": "..dv-napari-btn.n_clicks...dv-selection-notice.children@3da07fb0f45d71f295db45033687b3830b8e533141bc9d09c34033bd6adf026d...dv-selection-notice.hide@3da07fb0f45d71f295db45033687b3830b8e533141bc9d09c34033bd6adf026d..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-chart.selectedData",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-napari-dblclick.data"
+  ],
+  "output": "..dv-napari-dblclick-sink.data...dv-dblclick-highlight.data...dv-selection-notice.children@fe3a043cd1dab58d060a7791c293a7c90d2e1b00f27a19005cd244ff0f2d9959...dv-selection-notice.hide@fe3a043cd1dab58d060a7791c293a7c90d2e1b00f27a19005cd244ff0f2d9959..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-chart.clickData",
+   "dv-x.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.clickData",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.id",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-embed-selection.data"
+  ],
+  "output": "..dv-object-keys.data@120769cf324d046d2781a4a0e5cea997a9d8e5cf59d61ec4e6e5836007fd7f14...dv-tracks.value@120769cf324d046d2781a4a0e5cea997a9d8e5cf59d61ec4e6e5836007fd7f14...dv-selection-notice.children@120769cf324d046d2781a4a0e5cea997a9d8e5cf59d61ec4e6e5836007fd7f14...dv-selection-notice.hide@120769cf324d046d2781a4a0e5cea997a9d8e5cf59d61ec4e6e5836007fd7f14...dv-embed-tracks.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-object-keys.data",
+   "dv-filter-state.data",
+   "dv-tracks.value",
+   "dv-embed-tracks.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.selectedData"
+  ],
+  "output": "..dv-object-keys.data@7770c5976d52f47442781d59deac0fdb02e421d7bca3b1363154270f58fa9a7a...dv-selection-notice.children@7770c5976d52f47442781d59deac0fdb02e421d7bca3b1363154270f58fa9a7a...dv-selection-notice.hide@7770c5976d52f47442781d59deac0fdb02e421d7bca3b1363154270f58fa9a7a..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart.selectedData"
+  ],
+  "output": "..dv-object-keys.data@d2418ed263d1f9ed6d55e9acc5de2a9c0699920519070ac13a36264f33b96fff...dv-selection-notice.children@d2418ed263d1f9ed6d55e9acc5de2a9c0699920519070ac13a36264f33b96fff...dv-selection-notice.hide@d2418ed263d1f9ed6d55e9acc5de2a9c0699920519070ac13a36264f33b96fff..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ctx-type.value",
+   "dv-ctx-x.value",
+   "dv-ctx-y.value",
+   "dv-ctx-color.value",
+   "dv-ctx-xbin-mode.value",
+   "dv-ctx-xbin-val.value",
+   "dv-ctx-ybin-mode.value",
+   "dv-ctx-ybin-val.value"
+  ],
+  "output": "..dv-panels.data@820a56f8e5ac1774493ce4084b0648b51e6cd21b16ec8c0211bb0b5d3c49ff80...dv-ctx-x.value@820a56f8e5ac1774493ce4084b0648b51e6cd21b16ec8c0211bb0b5d3c49ff80...dv-ctx-x.data@820a56f8e5ac1774493ce4084b0648b51e6cd21b16ec8c0211bb0b5d3c49ff80...dv-ctx-color.value@820a56f8e5ac1774493ce4084b0648b51e6cd21b16ec8c0211bb0b5d3c49ff80...dv-ctx-color.data@820a56f8e5ac1774493ce4084b0648b51e6cd21b16ec8c0211bb0b5d3c49ff80...{\"field\":[\"ALL\"],\"type\":\"dv-ctx-field\"}.style@820a56f8e5ac1774493ce4084b0648b51e6cd21b16ec8c0211bb0b5d3c49ff80...dv-ctx-note.children@820a56f8e5ac1774493ce4084b0648b51e6cd21b16ec8c0211bb0b5d3c49ff80..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-ctx-panel.data",
+   "dv-panels.data",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-chart-type.value",
+   "dv-filter-state.data",
+   "{\"field\":[\"ALL\"],\"type\":\"dv-ctx-field\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"ptype\":[\"ALL\"],\"type\":\"dv-palette-add\"}.n_clicks"
+  ],
+  "output": "..dv-panels.data@9524eddb87e08c319f3c06cd5d047edda983eb2dd2d2ff2657f45b3b65de444b...dv-panel-seq.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-panels.data",
+   "dv-panel-seq.data",
+   "dv-grid.currentLayout",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-filter-state.data",
+   "dv-mode-resolved.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-pme-open.n_clicks",
+   "dv-pme-close.n_clicks",
+   "dv-pme-assign.n_clicks",
+   "dv-pme-clear.n_clicks",
+   "dv-pme-fill.n_clicks",
+   "dv-pme-upload.contents",
+   "dv-pme-save.n_clicks"
+  ],
+  "output": "..dv-pme-modal.opened...dv-pme-grid.rowData...dv-pme-grid.columnDefs...dv-pme-grid.selectedRows...dv-pme-message.children...dv-pme-rev.data...dv-pme-upload.contents..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-pme-upload.filename",
+   "dv-pme-grid.rowData",
+   "dv-pme-grid.selectedRows",
+   "dv-pme-rev.data",
+   "dv-pme-a-compound.value",
+   "dv-pme-a-conc.value",
+   "dv-pme-a-unit.value",
+   "dv-pme-a-role.value",
+   "dv-pme-a-replicate.value",
+   "dv-pme-a-plate.value",
+   "dv-pme-f-top.value",
+   "dv-pme-f-unit.value",
+   "dv-pme-f-factor.value",
+   "dv-pme-f-steps.value",
+   "dv-pme-f-direction.value",
+   "dv-pme-f-order.value",
+   "dv-pme-f-compound.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-pme-grid.selectedRows"
+  ],
+  "output": "..dv-pme-selection.children...dv-pme-assign.disabled...dv-pme-clear.disabled...dv-pme-fill.disabled..",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-preset-save.n_clicks",
+   "dv-preset-delete.n_clicks"
+  ],
+  "output": "..dv-preset-select.data...dv-preset-select.value..",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-preset-name.value",
+   "dv-preset-select.value",
+   "dv-panels.data",
+   "dv-grid.currentLayout",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id",
+   "dv-scene.value",
+   "dv-chart-type.value",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-marker-size.value",
+   "dv-trellis-cols.value",
+   "dv-max-tracks.value",
+   "dv-tracks.value",
+   "dv-class-filter.value",
+   "dv-tp-filter.value",
+   "dv-conf-filter.value",
+   "dv-cat-filter-col.value",
+   "dv-cat-filter-vals.value",
+   "dv-outlier-factor.value",
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value",
+   "dv-qc-edge.value",
+   "dv-qc-mode.value",
+   "dv-x-units.value",
+   "dv-interval-min.value",
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-3d-mode.value",
+   "dv-3d-timepoint.value",
+   "dv-lineage-view.value",
+   "dv-mode-resolved.data",
+   "dv-fit-settings.data",
+   "dv-kpi-settings.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-preset-import.contents"
+  ],
+  "output": "..dv-preset-select.data@4a2547c896e4b751095a31a91e9d5e1024431c10a5edbb2b5f64bfc2a8e725c4...dv-preset-select.value@4a2547c896e4b751095a31a91e9d5e1024431c10a5edbb2b5f64bfc2a8e725c4..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-preset-import.filename"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value",
+   "dv-qc-mode.value",
+   "dv-qc-edge.value"
+  ],
+  "output": "..dv-qc-badge.children...dv-qc-badge.color..",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-preset-load.n_clicks"
+  ],
+  "output": "..dv-scene.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-chart-type.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-x.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-y.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-color.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-facet.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-marker-size.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-trellis-cols.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-max-tracks.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-tracks.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-class-filter.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-tp-filter.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-conf-filter.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-cat-filter-col.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-outlier-factor.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-outlier-direction.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-min-track-length.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-qc-edge.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-qc-mode.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-x-units.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-interval-min.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-classifier.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-compare-classifiers.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-3d-mode.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-3d-timepoint.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-lineage-view.value@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-cat-vals-pending.data@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-panels.data@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-grid.currentLayout@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-preset-notice.children@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185...dv-preset-notice.hide@45677514b0155f85c30d4cd5a804b931f556defdf44dcc5390973e9f36377185..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-preset-select.value",
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-mode-resolved.data",
+   "dv-scene.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-mode-resolved.data"
+  ],
+  "output": "..dv-scene.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-chart-type.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-x.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-y.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-color.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-facet.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-marker-size.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-trellis-cols.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-max-tracks.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-tracks.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-class-filter.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-tp-filter.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-conf-filter.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-cat-filter-col.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-outlier-factor.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-outlier-direction.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-min-track-length.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-qc-edge.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-qc-mode.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-x-units.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-interval-min.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-classifier.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-compare-classifiers.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-3d-mode.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-3d-timepoint.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-lineage-view.value@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-cat-vals-pending.data@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-panels.data@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-grid.currentLayout@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-preset-notice.children@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8...dv-preset-notice.hide@a50da26f919a709439b9659bd085f8df77836a804ceaf8142909259122765ab8..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-scene.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"key\":[\"ALL\"],\"type\":\"dv-chip-x\"}.n_clicks"
+  ],
+  "output": "..dv-scene.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-tracks.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-class-filter.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-tp-filter.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-conf-filter.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-outlier-factor.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-outlier-direction.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-min-track-length.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-qc-edge.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-qc-mode.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-object-keys.data@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937...dv-datasets.value@b9805cd51365bddb8ab84ba1386ae270fa4c99b18c7e0a1ef011a80c05df0937..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-bootstrap.n_intervals"
+  ],
+  "output": "..dv-scene.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-chart-type.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-x.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-y.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-color.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-facet.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-marker-size.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-trellis-cols.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-max-tracks.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-tracks.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-class-filter.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-tp-filter.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-conf-filter.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-cat-filter-col.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-outlier-factor.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-outlier-direction.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-min-track-length.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-qc-edge.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-qc-mode.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-x-units.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-interval-min.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-classifier.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-compare-classifiers.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-3d-mode.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-3d-timepoint.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-lineage-view.value@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-cat-vals-pending.data@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-panels.data@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-grid.currentLayout@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-preset-notice.children@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512...dv-preset-notice.hide@c009b2f23876b56bac804a1b2211cc7adb7719c095becac4ac01de23112a9512..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-scene.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-assistant-command.data"
+  ],
+  "output": "..dv-scene.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-chart-type.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-x.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-y.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-color.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-facet.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-marker-size.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-trellis-cols.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-max-tracks.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-tracks.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-class-filter.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-tp-filter.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-conf-filter.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-cat-filter-col.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-outlier-factor.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-outlier-direction.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-min-track-length.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-qc-edge.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-qc-mode.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-x-units.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-interval-min.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-classifier.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-compare-classifiers.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-3d-mode.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-3d-timepoint.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-lineage-view.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-cat-vals-pending.data@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-panels.data@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-grid.currentLayout@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-preset-notice.children@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-preset-notice.hide@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-preset-select.data@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-preset-select.value@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-assistant-tile.data@d1029464c4d9ab43f4d9e6148cff1a4272a7dd44d72cc48f7edcc67777a4386a...dv-mode.value...dv-assistant-mode-wait.data...dv-assistant-applied.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-panels.data",
+   "dv-grid.currentLayout",
+   "dv-chart-type.value",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-filter-state.data",
+   "dv-mode-resolved.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-classifier.value",
+   "dv-compare-classifiers.value"
+  ],
+  "output": "..dv-store-rev.data...dv-classifier-status.children...dv-classifier-tooltip.label...dv-store-gen.data@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...dv-x.value@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...dv-y.value@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...dv-color.value@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...dv-facet.value@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...dv-class-filter.value@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2...dv-filters-dropped.children@ab0f027c62355f3cb643cb4233546bd981cb3898d613f50776682470fe8ad6d2..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-store-rev.data",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-class-filter.value",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-pme-rev.data"
+  ],
+  "output": "..dv-store-rev.data@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...dv-store-gen.data@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...dv-x.value@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...dv-y.value@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...dv-color.value@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...dv-facet.value@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...dv-class-filter.value@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...{\"pid\":\"dvfr\",\"type\":\"dvfr-restore\"}.data@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef...dv-filters-dropped.children@b7d7039ef4071d12c6281114dd635ad37cd53bd16e48a48b149ea14d67216fef..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-store-rev.data",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-class-filter.value",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-scene.value"
+  ],
+  "output": "..dv-tracks.value@84cff48899607cbd3ea73e99b0466c3e939adb95d4c98b3b75ff45b45f839497...dv-object-keys.data@84cff48899607cbd3ea73e99b0466c3e939adb95d4c98b3b75ff45b45f839497...dv-embed-tracks.data@84cff48899607cbd3ea73e99b0466c3e939adb95d4c98b3b75ff45b45f839497..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-object-keys.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-napari-poll.n_intervals"
+  ],
+  "output": "..dv-tracks.value@879404343aa49a743fb0b955ae0dc58427f7f140f05a6906e2c4adf8c0894884...dv-napari-seq.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-napari-seq.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-lineage.clickData",
+   "dv-lineage.selectedData",
+   "dv-lineage-clear.n_clicks",
+   "dv-lineage-view.value"
+  ],
+  "output": "..dv-tracks.value@bb18c5956290fdd782426b25c83b0047aa1c94542f3d352e83ca7cf125005cad...dv-lineage-clicked.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-filter-state.data",
+   "dv-lineage-clicked.data",
+   "dv-tracks.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart-type.value"
+  ],
+  "output": "..dv-x.value@c11a748832c1c723a0501d3725dc3076f865e4cac59cc247d14abd5671b4b95c...dv-color.value@c11a748832c1c723a0501d3725dc3076f865e4cac59cc247d14abd5671b4b95c...dv-facet.value@c11a748832c1c723a0501d3725dc3076f865e4cac59cc247d14abd5671b4b95c...dv-x-scatter-memory.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-x-scatter-memory.data",
+   "dv-mode-resolved.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-state\"}.data",
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-tick\"}.n_intervals",
+   "dv-filter-state.data"
+  ],
+  "output": "..{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-hist\"}.figure...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-foot\"}.children...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-missing\"}.label...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-tick\"}.disabled..",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-spec\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-min\"}.value",
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-max\"}.value",
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-preset\"}.value",
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-missing\"}.checked",
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-invert\"}.checked",
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-log\"}.checked",
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-hist\"}.selectedData"
+  ],
+  "output": "..{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-state\"}.data...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-min\"}.value...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-max\"}.value...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-preset\"}.value...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-missing\"}.checked...{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-missing\"}.disabled..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"col\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-state\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-store-rev.data",
+   "dv-mode-resolved.data"
+  ],
+  "output": "..{\"key\":[\"ALL\"],\"type\":\"dv-modal\"}.style...{\"key\":[\"ALL\"],\"type\":\"dv-rail-section\"}.style...dv-scene.data...dv-x.data...dv-y.data...dv-color.data...dv-facet.data...dv-class-filter.data...dv-cat-filter-col.data...{\"pid\":\"dv-color-browse\",\"type\":\"dvfb-config\"}.data..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":\"dv-color-browse\",\"type\":\"dvfb-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-ccol\"}.value",
+   "{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cvals\"}.value",
+   "{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cexclude\"}.checked"
+  ],
+  "output": "..{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cstate\"}.data...{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cvals\"}.data...{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cvals\"}.value...{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cvals\"}.placeholder..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"key\":[\"MATCH\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cstate\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-graph\"}.clickData"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-clicked\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-clicked-text\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-napari\"}.disabled..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-figrev\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-features\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-method\"}.value"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-families-wrap\"}.style...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-custom-wrap\"}.style...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-umap-wrap\"}.style...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-tsne-wrap\"}.style...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-deterministic-wrap\"}.style...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-cap\"}.placeholder..",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-result\"}.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-color\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-hide\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-tabs\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-in\"}.data"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-graph\"}.figure...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-badge\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-figrev\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-caption\"}.children..",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-method\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-features\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-families\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-custom\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-scope\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-unit\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-cap\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-neighbors\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-mindist\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-perplexity\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-balance\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-filtered\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-deterministic\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-compute\"}.n_clicks",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-in\"}.data"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-job\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-result\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-interval\"}.disabled..",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-job\"}.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-result\"}.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-result\"}.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-tabs\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-pc\"}.value"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-scree\"}.figure...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-scree-caption\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-loadings\"}.figure...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-contribution\"}.figure...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-pc\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-report\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-pc\"}.value..",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-graph\"}.selectedData",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-clear\"}.n_clicks"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-selected\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-selinfo\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-graph\"}.figure@ba7e604aa3f68ff481ea05a3f974eba34bc1f61c1871d1afeac7cce3ced760db..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-figrev\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-interval\"}.n_intervals",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-job\"}.data"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-status\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-progress\"}.value...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-progress\"}.animated...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-progress\"}.color...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-result\"}.data@03c1e4701c726f4b9f1971607dfcc25260440430777c7442dbafc9ec6b78cabb...{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-interval\"}.disabled@03c1e4701c726f4b9f1971607dfcc25260440430777c7442dbafc9ec6b78cabb..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-result\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-in\"}.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-cfg\"}.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-graph\"}.id"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-graph\"}.figure...{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-rendered\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-dropped\"}.data..",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-rendered\"}.data",
+   "dv-lineage-clicked.data",
+   "dv-classifier.value",
+   "dv-mode-resolved.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-dropped\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-in\"}.data",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-table\"}.id"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-table\"}.columnDefs...{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-table\"}.rowData...{\"panel\":[\"MATCH\"],\"type\":\"dv-table-rendered\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-table-count\"}.children..",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-table-rendered\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-class-col\"}.value"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"pmp-class-value\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"pmp-class-value\"}.value..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-class-value\"}.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-stat\"}.value"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"pmp-feature-wrap\"}.style...{\"panel\":[\"MATCH\"],\"type\":\"pmp-class-wrap\"}.style...{\"panel\":[\"MATCH\"],\"type\":\"pmp-threshold-wrap\"}.style..",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-stat\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-feature\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-class-col\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-class-value\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-threshold\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-direction\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-colorscale\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-reverse\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-range\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-zthr\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-plate\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-in\"}.data"
+  ],
+  "output": "..{\"panel\":[\"MATCH\"],\"type\":\"pmp-graph\"}.figure...{\"panel\":[\"MATCH\"],\"type\":\"pmp-status\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"pmp-badge\"}.children...{\"panel\":[\"MATCH\"],\"type\":\"pmp-tiles\"}.data...{\"panel\":[\"MATCH\"],\"type\":\"pmp-config\"}.data..",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"pmp-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-search\"}.value",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-scope\"}.value",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-path\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-value\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-popover\"}.opened"
+  ],
+  "output": "..{\"pid\":[\"MATCH\"],\"type\":\"dvfb-results\"}.children...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-crumbs\"}.children...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-count\"}.children..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-config\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-root\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-value\"}.data"
+  ],
+  "output": "..{\"pid\":[\"MATCH\"],\"type\":\"dvfb-trigger\"}.children...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-trigger-wrap\"}.title..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"col\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfb-item\"}.n_clicks",
+   "{\"col\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfb-star\"}.n_clicks",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-search\"}.n_submit"
+  ],
+  "output": "..{\"pid\":[\"MATCH\"],\"type\":\"dvfb-value\"}.data...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-picked\"}.data...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.data...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-popover\"}.opened...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-search\"}.value..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-search\"}.value",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-scope\"}.value",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-path\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-value\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-picked\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-select-shown\"}.n_clicks",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-clear\"}.n_clicks",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-done\"}.n_clicks"
+  ],
+  "output": "..{\"pid\":[\"MATCH\"],\"type\":\"dvfb-value\"}.data@4a9165b4493a59870ed2dd484856ce5d57e445c6be2d97c15e1cfa15ed6be75a...{\"pid\":[\"MATCH\"],\"type\":\"dvfb-popover\"}.opened@4a9165b4493a59870ed2dd484856ce5d57e445c6be2d97c15e1cfa15ed6be75a..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-search\"}.value",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-scope\"}.value",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-path\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-value\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.data",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-mode-resolved.data",
+   "dv-store-rev.data"
+  ],
+  "output": "..{\"ptype\":[\"ALL\"],\"type\":\"dv-palette-add\"}.style...{\"ptype\":[\"ALL\"],\"type\":\"dv-palette-add\"}.disabled...{\"ptype\":[\"ALL\"],\"type\":\"dv-palette-add\"}.children..",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"ptype\":[\"ALL\"],\"type\":\"dv-palette-add\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-batch-mode.value"
+  ],
+  "output": "bq-batch-columns.disabled",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-download.n_clicks"
+  ],
+  "output": "bq-dl.data",
+  "prevent_initial_call": true,
+  "state": [
+   "bq-result.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "bq-open.n_clicks"
+  ],
+  "output": "bq-drawer.opened",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-3d-interval.n_intervals"
+  ],
+  "output": "dv-3d-timepoint.value",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-3d-timepoint.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-burger.opened",
+   "dv-navbar-px.data"
+  ],
+  "output": "dv-appshell.navbar",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-appshell.navbar"
+  ]
+ },
+ {
+  "clientside": "7794dca41ce77f494713e3363f430fb8aa6ed749d729bfdab09e89ed6f06189e",
+  "inputs": [
+   "dv-burger.n_clicks"
+  ],
+  "output": "dv-burger.opened",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-mode-resolved.data",
+   "dv-store-rev.data"
+  ],
+  "output": "dv-chart-type.data",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": "4612df0818ab8e4a5993ddf3c104dfc7e2e420b60a37626ea78b612e6541d9b1",
+  "inputs": [
+   "dv-color-scheme-toggle.checked"
+  ],
+  "output": "dv-color-scheme-toggle.id",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":\"dv-color-browse\",\"type\":\"dvfb-picked\"}.data"
+  ],
+  "output": "dv-color.value@b572358a2fc43357e8d35f1ae32ba074dbbe4c9fa55c1ce1bb7953d7c87f1123",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": "abacb6109243234570dd0e0ab8abaf11ccfec7ac47e02f6047112b5fc0980148",
+  "inputs": [
+   "dv-chart.figure",
+   "dv-context-menu.children"
+  ],
+  "output": "dv-context-menu.id",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-last-hover.data"
+  ],
+  "output": "dv-context-meta.children",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ctx-panel.data"
+  ],
+  "output": "dv-ctx-lineage-view.value",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-lineage-view.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-export-ready.data"
+  ],
+  "output": "dv-data-download.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-clicked\"}.data"
+  ],
+  "output": "dv-embed-focus.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-selected\"}.data"
+  ],
+  "output": "dv-embed-selection.data",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-embed-selection.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-export-jobs.data"
+  ],
+  "output": "dv-export-poll.disabled",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-scene.value",
+   "dv-tracks.value",
+   "dv-class-filter.value",
+   "dv-tp-filter.value",
+   "dv-conf-filter.value",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data",
+   "dv-outlier-factor.value",
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value",
+   "dv-qc-edge.value",
+   "dv-qc-mode.value",
+   "dv-object-keys.data",
+   "dv-datasets.value"
+  ],
+  "output": "dv-filter-state.data",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-fit-mode.value"
+  ],
+  "output": "dv-fit-models.value@16d380ae2d960e79cbc29dbf5da3a955ec1d6be8940696d140f394dc2538565c",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-fit-models.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart.selectedData"
+  ],
+  "output": "dv-fit-selection.data",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-x.value",
+   "dv-y.value",
+   "dv-chart-context.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-fit-mode.value",
+   "dv-fit-models.value",
+   "dv-fit-points.value",
+   "dv-fit-aggregate.value",
+   "dv-fit-group.value",
+   "dv-fit-robust.checked",
+   "dv-fit-outliers.checked",
+   "dv-fit-ci.value",
+   "dv-fit-confidence.value",
+   "dv-fit-dose-column.value",
+   "dv-fit-dose-group.value",
+   "dv-fit-dose-readout.value",
+   "dv-fit-dose-norm.value",
+   "dv-fit-vehicle.checked",
+   "dv-fit-tc-unit.value",
+   "dv-fit-tc-readout.value",
+   "dv-fit-tc-group.value",
+   "dv-fit-tc-min-points.value",
+   "dv-fit-best.checked",
+   "dv-fit-bands.checked",
+   "dv-fit-residuals.checked",
+   "dv-fit-track-param.value"
+  ],
+  "output": "dv-fit-settings.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-fit-run.n_clicks",
+   "dv-fit-clear.n_clicks",
+   "dv-fit-best.checked",
+   "dv-fit-bands.checked",
+   "dv-x-units.value",
+   "dv-interval-min.value"
+  ],
+  "output": "dv-fit-store.data",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-fit-mode.value",
+   "dv-fit-models.value",
+   "dv-fit-points.value",
+   "dv-fit-aggregate.value",
+   "dv-fit-group.value",
+   "dv-fit-robust.checked",
+   "dv-fit-outliers.checked",
+   "dv-fit-ci.value",
+   "dv-fit-confidence.value",
+   "dv-fit-selection.data",
+   "dv-fit-store.data",
+   "dv-chart-context.data",
+   "dv-fit-dose-column.value",
+   "dv-fit-dose-group.value",
+   "dv-fit-dose-readout.value",
+   "dv-fit-dose-norm.value",
+   "dv-fit-vehicle.checked",
+   "dv-fit-tc-unit.value",
+   "dv-fit-tc-readout.value",
+   "dv-fit-tc-group.value",
+   "dv-fit-tc-min-points.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart-context.data"
+  ],
+  "output": "dv-fit-store.data@30877f17f86f51705a4ae6db01b0bbcbfbee7c80e366e8ddf22db75c4d9548b8",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-fit-store.data"
+  ]
+ },
+ {
+  "clientside": "a2373c909174bd5a594ee9809b1c7e9b45c052bdc1fd6891da99c4a8d9512340",
+  "inputs": [
+   "dv-grid.itemLayout",
+   "dv-bootstrap.n_intervals"
+  ],
+  "output": "dv-grid.rowHeight",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-heartbeat.n_intervals"
+  ],
+  "output": "dv-heartbeat.n_intervals",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-kpi-cards.value",
+   "dv-kpi-marker.value",
+   "dv-kpi-threshold.value",
+   "dv-kpi-threshold-auto.checked",
+   "dv-kpi-above.value",
+   "dv-kpi-control-col.value",
+   "dv-kpi-neg.value",
+   "dv-kpi-pos.value",
+   "dv-kpi-zmetric.value",
+   "dv-kpi-focus-class.value"
+  ],
+  "output": "dv-kpi-settings.data",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-mode-resolved.data",
+   "dv-kpi-settings.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-y.value",
+   "dv-store-rev.data",
+   "dv-mode-resolved.data",
+   "dv-kpi-settings.data",
+   "dv-interval-min.value"
+  ],
+  "output": "dv-kpis.children",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart.hoverData"
+  ],
+  "output": "dv-last-hover.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-scene.value",
+   "dv-lineage-clear.n_clicks"
+  ],
+  "output": "dv-lineage-focus.data@1c5bffb3240f29d517023adc5ad3d2d28241e494f517b1643ad0131fe958f604",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-lineage-focus.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart.clickData"
+  ],
+  "output": "dv-lineage-focus.data@50e0e7a404455c29fc0b80328f034ddcd2737b3fddc5969c75541bffa1adc9c3",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-chart-type.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.clickData"
+  ],
+  "output": "dv-lineage-focus.data@f990ace5dad440e00ec7b57c0056c3e9cebeaa09f4866caa52bd5ef9717ca607",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-panels.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-ctx-lineage-view.value"
+  ],
+  "output": "dv-lineage-view.value@62373cb26f70d1f7a2201b6f6e1561e48d7882269052f6b609aa34927197a34c",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-lineage-view.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-maximize\"}.n_clicks",
+   "dv-maximize-close.n_clicks"
+  ],
+  "output": "dv-maximized.data",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-maximized.data"
+  ]
+ },
+ {
+  "clientside": "9315ebf16337b61f63189ef183c46470344683de3ec0875d1d411dab99ef5a92",
+  "inputs": [
+   "dv-chart.clickData"
+  ],
+  "output": "dv-napari-dblclick.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": "3357f601f9959075e9f8052f2ac18949a7886d0159a319b7f648b29deed5bc3c",
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.clickData"
+  ],
+  "output": "dv-napari-dblclick.data@f990ace5dad440e00ec7b57c0056c3e9cebeaa09f4866caa52bd5ef9717ca607",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": "cd3b4f86286d47d60eca236a912181ff7f846c176cf18ea65db3fc7b8c0abb41",
+  "inputs": [
+   "dv-navbar-width.value"
+  ],
+  "output": "dv-navbar-px.data@8f12cce4fb6ba6f7d0feffb7d1f6276c84728dcba54afcfc1fd17985aa58fe34",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": "3f10d2451c4ac9407a1424b5f6edf01dc8b7583b4a99d3b22cd5789b00993157",
+  "inputs": [
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-max-tracks.value",
+   "dv-marker-size.value",
+   "dv-trellis-cols.value",
+   "dv-x-units.value",
+   "dv-interval-min.value",
+   "dv-store-rev.data",
+   "dv-maximized.data",
+   "dv-3d-show-unselected.checked",
+   "dv-3d-unselected-opacity.value",
+   "dv-dblclick-highlight.data",
+   "dv-lineage-view.value"
+  ],
+  "output": "dv-panel-shared.data",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-panel-shared.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.value"
+  ],
+  "output": "dv-panels.data@3127962e8c0419b9e8af7274d36c17df1f560275a3e17dae9e9e87b31c08f1b5",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id",
+   "dv-panels.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-panel-shared.data"
+  ],
+  "output": "dv-panels.data@3433f734d682d8d7de4b3ae4219f13599912dcc7945bfae4de91405e30190b47",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-dropped\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-dropped\"}.id",
+   "dv-panels.data",
+   "dv-classifier.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-grid.itemToRemove"
+  ],
+  "output": "dv-panels.data@5ce3ccff5efd51df0b3cd89a0ac23f1de1b471944cbcbd002b062fcd2122683a",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-panels.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-config\"}.data"
+  ],
+  "output": "dv-panels.data@df876b5652160cdcc6de2ef5104f565052f4aa197cb9b8515d28c34a202dd7ab",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-config\"}.id",
+   "dv-panels.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-pme-download-button.n_clicks"
+  ],
+  "output": "dv-pme-download.data",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-pme-grid.rowData"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-pme-grid.rowData",
+   "dv-pme-grid.cellValueChanged"
+  ],
+  "output": "dv-pme-problems.children",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": "d289021504d902215542a8b7a800fb528ab08fc26a2d1189c4b0af1627063762",
+  "inputs": [
+   "dv-panels.data"
+  ],
+  "output": "dv-primary-panels.data",
+  "prevent_initial_call": false,
+  "state": [
+   "dv-primary-panels.data"
+  ]
+ },
+ {
+  "clientside": "4abcb037b4b75c7a4b34fc7ede6b01acb50a394586c0c438660089dba746c898",
+  "inputs": [
+   "dv-rail-resizer.id"
+  ],
+  "output": "dv-rail-resizer.title",
+  "prevent_initial_call": false,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "pmp-selected-scene.data"
+  ],
+  "output": "dv-scene.value@a53d97399cca126b7b0efd8d3695ca537b19dd0b03d8d20495ebb03395f8b015",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-scene.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-datasets.value"
+  ],
+  "output": "dv-scene.value@e15823528c977fdc7b33047b4bb98d8fbf249ef2d0af6f4537e1ae4c23f4c6a0",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-scene.value",
+   "dv-scene.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-set-default.n_clicks"
+  ],
+  "output": "dv-set-default.n_clicks",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-panels.data",
+   "dv-grid.currentLayout",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-spec\"}.data",
+   "{\"pid\":\"dvfr\",\"type\":\"dvfr-cspec\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.value",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id",
+   "dv-scene.value",
+   "dv-chart-type.value",
+   "dv-x.value",
+   "dv-y.value",
+   "dv-color.value",
+   "dv-facet.value",
+   "dv-marker-size.value",
+   "dv-trellis-cols.value",
+   "dv-max-tracks.value",
+   "dv-tracks.value",
+   "dv-class-filter.value",
+   "dv-tp-filter.value",
+   "dv-conf-filter.value",
+   "dv-cat-filter-col.value",
+   "dv-cat-filter-vals.value",
+   "dv-outlier-factor.value",
+   "dv-outlier-direction.value",
+   "dv-min-track-length.value",
+   "dv-qc-edge.value",
+   "dv-qc-mode.value",
+   "dv-x-units.value",
+   "dv-interval-min.value",
+   "dv-classifier.value",
+   "dv-compare-classifiers.value",
+   "dv-3d-mode.value",
+   "dv-3d-timepoint.value",
+   "dv-lineage-view.value",
+   "dv-mode-resolved.data",
+   "dv-fit-settings.data",
+   "dv-kpi-settings.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.data",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-config\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-filter-state.data"
+  ],
+  "output": "dv-tracks.data",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-tracks.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-nn-add.n_clicks"
+  ],
+  "output": "dv-tracks.value@2845a06fc2f65f1dc6e9aefb3e0cbc1c4cd21301bea6afd54df75e03abc032b2",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-tracks.value",
+   "dv-nn-k.value",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart.clickData"
+  ],
+  "output": "dv-tracks.value@50e0e7a404455c29fc0b80328f034ddcd2737b3fddc5969c75541bffa1adc9c3",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-x.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-zone-select.n_clicks"
+  ],
+  "output": "dv-tracks.value@6a8ce91171b0d2f95d5a89491f5ad246d6eee4187ea1e89835f8d1172070a8f6",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-zone-x.value",
+   "dv-zone-y.value",
+   "dv-zone-z.value",
+   "dv-filter-state.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.selectedData"
+  ],
+  "output": "dv-tracks.value@7770c5976d52f47442781d59deac0fdb02e421d7bca3b1363154270f58fa9a7a",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-chart.selectedData"
+  ],
+  "output": "dv-tracks.value@d2418ed263d1f9ed6d55e9acc5de2a9c0699920519070ac13a36264f33b96fff",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.clickData"
+  ],
+  "output": "dv-tracks.value@f990ace5dad440e00ec7b57c0056c3e9cebeaa09f4866caa52bd5ef9717ca607",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-graph\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":\"dv-x-browse\",\"type\":\"dvfb-picked\"}.data"
+  ],
+  "output": "dv-x.value@1ef3973a8248573b3619026b6217fc1c06defc64cdce2941ec95531459dcf343",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":\"dv-y-browse\",\"type\":\"dvfb-picked\"}.data"
+  ],
+  "output": "dv-y.value@fcb166203bd19d7b89d64235d0dec706cf97f4a38c2fafc3bfbeed87156a7efc",
+  "prevent_initial_call": true,
+  "state": [
+   "dv-y.value"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-graph\"}.clickData",
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-clear\"}.n_clicks"
+  ],
+  "output": "pmp-selected-scene.data",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-tiles\"}.data",
+   "pmp-selected-scene.data"
+  ]
+ },
+ {
+  "clientside": "57e36f5f2f8a417e374d31fc5fb48b1d7340263ea192d0d5984b2e09e797c39c",
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-store-rev.data"
+  ],
+  "output": "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-in\"}.data",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-in\"}.id",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-embed-in\"}.data"
+  ]
+ },
+ {
+  "clientside": "9a5a402f5680602a305e9229651a7250ed64ecf00d2929c9ab3c68897e968b6c",
+  "inputs": [
+   "dv-panels.data"
+  ],
+  "output": "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-cfg\"}.data",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-cfg\"}.id",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-cfg\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "dv-classifier.value",
+   "dv-compare-classifiers.value"
+  ],
+  "output": "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.data",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-classifier\"}.id"
+  ]
+ },
+ {
+  "clientside": "b3441c4ae2538a3c37a2abd034c4fef8f4d35acaaff0270ed4090c1da64972ed",
+  "inputs": [
+   "dv-filter-state.data",
+   "dv-panel-shared.data"
+  ],
+  "output": "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-in\"}.data",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-in\"}.id",
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-in\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table-page\"}.value"
+  ],
+  "output": "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table\"}.dashGridOptions",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"dv-panel-table\"}.dashGridOptions"
+  ]
+ },
+ {
+  "clientside": "932e1ae803ca0a81b0c6c4b6b5689b2be82d8f893199d9062ac61ac503dfa934",
+  "inputs": [
+   "pmp-selected-scene.data",
+   "dv-filter-state.data",
+   "dv-store-rev.data"
+  ],
+  "output": "{\"panel\":[\"ALL\"],\"type\":\"pmp-in\"}.data",
+  "prevent_initial_call": false,
+  "state": [
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-in\"}.id",
+   "{\"panel\":[\"ALL\"],\"type\":\"pmp-in\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-napari\"}.n_clicks"
+  ],
+  "output": "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-clicked-text\"}.children@fa50377f1b94f713a8556f938801b020cfdd8213ab55905ab3a8cfe5c19db5e3",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-clicked\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-method\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-features\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-families\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-custom\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-scope\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-unit\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-cap\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-neighbors\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-mindist\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-perplexity\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-balance\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-filtered\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-deterministic\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-color\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-hide\"}.checked",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-tabs\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-pc\"}.value",
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-settings\"}.opened"
+  ],
+  "output": "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-config\"}.data",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-config\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-export\"}.n_clicks"
+  ],
+  "output": "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-download\"}.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-gear\"}.n_clicks"
+  ],
+  "output": "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-settings\"}.opened",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-embed-settings\"}.opened"
+  ]
+ },
+ {
+  "clientside": "f917f227bff23967bbfb6c85f8cf679efbed2f0e9a5825a89011d4aca7d36da5",
+  "inputs": [
+   "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-table-export\"}.n_clicks"
+  ],
+  "output": "{\"panel\":[\"MATCH\"],\"type\":\"dv-panel-table\"}.exportDataAsCsv",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": "ba0dd973a641cde1312015246c91c844c04f5fdb7bdaa9f566b4dad92fea4228",
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-results\"}.children"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-kbd\"}.data",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-root\"}.id"
+  ]
+ },
+ {
+  "clientside": "bbf0597bf3b81c563a1d13de5eeb49702e9ac8f69b2ff69064965b313605a6a5",
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-popover\"}.opened"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.data@0e3a984ecd172509bb807737cfd014b713ec1d1afa23223f551c40f66f670a4a",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.id",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.data"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"path\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfb-group\"}.n_clicks",
+   "{\"path\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfb-crumb\"}.n_clicks"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-path\"}.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": "7a8e9bb8011e62cd85500b651e123bfe025a18b1e96e008cc9813f5e457c2a06",
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.data"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-saved\"}.data",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-memory\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-cadd\"}.n_clicks",
+   "{\"key\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cremove\"}.n_clicks",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-restore\"}.data"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-crows\"}.children",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"key\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cstate\"}.id",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-block\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"key\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-cstate\"}.data"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-cspec\"}.data",
+  "prevent_initial_call": true,
+  "state": []
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfb-picked\"}.data",
+   "{\"col\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-remove\"}.n_clicks",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-restore\"}.data"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-rows\"}.children",
+  "prevent_initial_call": true,
+  "state": [
+   "{\"col\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-state\"}.id",
+   "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-block\"}.id"
+  ]
+ },
+ {
+  "clientside": null,
+  "inputs": [
+   "{\"col\":[\"ALL\"],\"pid\":[\"MATCH\"],\"type\":\"dvfr-state\"}.data"
+  ],
+  "output": "{\"pid\":[\"MATCH\"],\"type\":\"dvfr-spec\"}.data",
+  "prevent_initial_call": true,
+  "state": []
+ }
+]

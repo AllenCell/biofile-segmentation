@@ -1097,6 +1097,97 @@ def track_focus_coord(track_data: Any, track_id: int, timepoint: int) -> tuple[f
     return (float(z), float(y), float(x))
 
 
+def label_centroid(volume: Any, label: int) -> tuple[float, ...] | None:
+    """Return the mean voxel coordinate of ``label`` in ``volume`` (``(z, y, x)`` or ``(y, x)``).
+
+    ``volume`` is one timepoint of a labels layer (3-D or 2-D). Returns ``None`` when
+    the label has no voxel there, or the volume is empty or not an array. Pure helper so
+    the IPC focus-by-object logic is unit-testable without a live napari viewer.
+    """
+    try:
+        arr = np.asarray(volume)
+    except Exception:
+        return None
+    if arr.ndim < 2 or arr.size == 0:
+        return None
+    hits = np.nonzero(arr == int(label))
+    if not len(hits[0]):
+        return None
+    return tuple(float(axis.mean()) for axis in hits)
+
+
+def segmentation_labels_layer(viewer: Any) -> Any:
+    """The labels layer whose pixel values are object ids (a ``... masks`` layer), or ``None``.
+
+    A tracked layer's values are track ids, so it never answers an object-id focus
+    (:func:`select_track_at_timepoint` is its counterpart).
+    """
+    for layer in getattr(viewer, "layers", []) or []:
+        name = (getattr(layer, "name", "") or "").lower()
+        if hasattr(layer, "selected_label") and name.endswith("masks") and "tracked" not in name:
+            return layer
+    return None
+
+
+def focus_object_label(
+    state: VisualizationState,
+    object_id: int,
+    timepoint: int | None = None,
+    *,
+    zoom: bool = True,
+    zoom_level: float = 8.0,
+) -> bool:
+    """Centre napari on one untracked object and select its label (the Data Viewer's object focus).
+
+    ``timepoint`` is the 1-based feature-table timepoint the dashboard sends (the
+    layer's time axis is 0-based). Steps the time and Z sliders to the object's
+    centroid, centres (and with ``zoom`` zooms) the camera on it and selects the label
+    in the segmentation layer. Returns ``False`` when there is no segmentation layer or
+    the label is not in that frame, so the caller can say so.
+    """
+    viewer = getattr(state, "viewer", None)
+    layer = segmentation_labels_layer(viewer) if viewer is not None else None
+    if layer is None:
+        print(f"[BFS IPC] no segmentation labels layer to focus object {object_id}")
+        return False
+    data = layer.data[0] if getattr(layer, "multiscale", False) else layer.data
+    timed = getattr(data, "ndim", 0) >= 3
+    step = list(viewer.dims.current_step)
+    tp0 = max(0, int(timepoint) - 1) if timepoint is not None else (int(step[0]) if step else 0)
+    if timed and tp0 >= int(data.shape[0]):
+        print(f"[BFS IPC] timepoint {timepoint} is outside the segmentation layer ({data.shape[0]} frames)")
+        return False
+    coord = label_centroid(data[tp0] if timed else data, int(object_id))
+    if coord is None:
+        print(f"[BFS IPC] object {object_id} is not in the segmentation layer at t={tp0}")
+        return False
+    if timed and step:
+        step[0] = tp0
+    if len(coord) == 3 and len(step) > 1:
+        step[1] = int(round(coord[0]))
+    viewer.dims.current_step = tuple(step)
+    # napari's scale/translate are numpy arrays: never truth-test them (ambiguous for 2+ elements).
+    raw_scale, raw_translate = getattr(layer, "scale", None), getattr(layer, "translate", None)
+    scale = (tuple(raw_scale) if raw_scale is not None else ())[-len(coord) :]
+    translate = (tuple(raw_translate) if raw_translate is not None else ())[-len(coord) :]
+    scale = scale if len(scale) == len(coord) else (1.0,) * len(coord)
+    translate = translate if len(translate) == len(coord) else (0.0,) * len(coord)
+    world = tuple(float(c) * float(s) + float(t) for c, s, t in zip(coord, scale, translate, strict=True))
+    if int(getattr(viewer.dims, "ndisplay", 2)) == 3:
+        viewer.camera.center = world
+    else:
+        viewer.camera.center = world[-2:]
+    if zoom:
+        viewer.camera.zoom = zoom_level
+    layer.show_selected_label = True
+    # napari only emits selected_label on a change: bounce through the background so a
+    # repeat focus re-fires the annotation handlers too.
+    if int(getattr(layer, "selected_label", -1)) == int(object_id):
+        layer.selected_label = 0
+    layer.selected_label = int(object_id)
+    return True
+
+
 def update_track_filter_choices(state: VisualizationState):
     """
     Update track filter widget when new track data is loaded.

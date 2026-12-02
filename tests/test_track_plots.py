@@ -521,6 +521,72 @@ def test_customdata_rows_carry_track_time_class_y(chart_type):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("chart_type", ["scatter", "line", "trellis"])
+def test_customdata_carries_scene_and_object(chart_type):
+    # P1-13: a frame with object ids puts each point's scene and object id after the Y
+    # value, so a box/lasso maps back to (scene, timepoint, object_id) keys.
+    from bfs2.analytics.track_plots import CUSTOMDATA_OBJECT_SLOT, CUSTOMDATA_SCENE_SLOT
+
+    df = _ts_df().assign(scene_key=["S0", "S0", "S1", "S1"], object_id=[1, 2, 3, 4])
+    spec = ChartSpec(chart_type=chart_type, x="timepoint", y="volume", color_by="predicted_class")
+    fig = build_figure(df, spec)
+    rows = [tuple(r) for tr in fig.data if tr.customdata is not None for r in tr.customdata]
+    assert (CUSTOMDATA_SCENE_SLOT, CUSTOMDATA_OBJECT_SLOT) == (4, 5)
+    assert (200, 1, "M", 21.0, "S1", 4) in rows and all(len(r) == 6 for r in rows)
+    # Without a scene column the slot is None (the dashboard fills in the view's scene).
+    fig = build_figure(df.drop(columns="scene_key"), spec)
+    rows = [tuple(r) for tr in fig.data if tr.customdata is not None for r in tr.customdata]
+    assert (100, 0, "G1", 10.0, None, 1) in rows
+    # A comparison's frame carries dataset_id: the slot names the project's scene.
+    fig = build_figure(df.assign(dataset_id=["L3", "L3", "L25", "L25"]), spec)
+    rows = [tuple(r) for tr in fig.data if tr.customdata is not None for r in tr.customdata]
+    assert (200, 1, "M", 21.0, "L25::S1", 4) in rows
+
+
+@pytest.mark.unit
+def test_point_scenes_is_composite_only_with_a_dataset_column():
+    from bfs2.analytics.track_plots import point_scenes
+
+    df = pd.DataFrame({"scene_key": ["S0", None, "S2"], "dataset_id": ["L3", "L3", None]}, dtype=object)
+    assert point_scenes(df) == ["L3::S0", None, "S2"]
+    assert point_scenes(df.drop(columns="dataset_id")) == ["S0", None, "S2"]
+    assert point_scenes(df.drop(columns="scene_key")) == [None, None, None]
+    # A missing value of a pandas string column stays missing (NaN), never "L3::nan".
+    composite = point_scenes(pd.DataFrame({"scene_key": ["S0", None], "dataset_id": ["L3", "L3"]}))
+    assert composite[0] == "L3::S0" and pd.isna(composite[1])
+
+
+@pytest.mark.unit
+def test_scatter3d_object_rows_carry_their_key_for_a_napari_double_click():
+    # Per-object centroids (untracked data, no track_id) had no customdata, so a 3-D
+    # double-click could not focus napari on the object's label.
+    from bfs2.analytics.track_plots import CUSTOMDATA_OBJECT_SLOT, CUSTOMDATA_SCENE_SLOT
+
+    df = pd.DataFrame(
+        {
+            "scene_key": ["S0", "S1"],
+            "object_id": [11, 12],
+            "timepoint": [0, 0],
+            "centroid_x": [1.0, 2.0],
+            "centroid_y": [3.0, 4.0],
+            "centroid_z": [5.0, 6.0],
+            "dataset_id": ["L3", "L25"],
+        }
+    )
+    fig = build_scatter3d(df, ChartSpec(chart_type="scatter3d"))
+    (trace,) = [tr for tr in fig.data if tr.customdata is not None]
+    rows = [list(r) for r in trace.customdata]
+    assert [(r[CUSTOMDATA_SCENE_SLOT], r[1], r[CUSTOMDATA_OBJECT_SLOT]) for r in rows] == [
+        ("L3::S0", 0, 11),
+        ("L25::S1", 0, 12),
+    ]
+    assert rows[0][0] is None and trace.hovertemplate.startswith("Object %{customdata[5]}")
+    # A tracked frame keeps [track_id, timepoint] and the track hovertemplate.
+    tracked = build_scatter3d(_centroids_df(), ChartSpec(chart_type="scatter3d"))
+    assert all(len(r) == 1 for tr in tracked.data if tr.customdata is not None for r in tr.customdata)
+
+
+@pytest.mark.unit
 def test_customdata_track_id_at_index_zero_for_selection():
     # selection_to_track_ids reads customdata[0] -> must be the track id.
     spec = ChartSpec(chart_type="scatter", x="timepoint", y="volume", color_by="predicted_class")

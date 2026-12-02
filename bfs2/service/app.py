@@ -19,6 +19,7 @@ Endpoints:
     POST /api/v1/track - Start tracking job
     POST /api/v1/features - Start feature extraction job
     POST /api/v1/pipeline - Run full pipeline
+    POST /api/v1/qc-report - Batch-effect QC report over one or more projects
 
     GET /api/v1/jobs/{job_id} - Get job status
     GET /api/v1/jobs/{job_id}/result - Get job result
@@ -245,6 +246,14 @@ class ProfilingRequestModel(BaseModel):
     """API request for profiling (params = the project's prof_* rows; output_dir = the project root)."""
 
     output_dir: str
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class QCReportRequestModel(BaseModel):
+    """API request for a batch-effect QC report (params = the qc_* rows; output_dir default <first root>/qc_reports)."""
+
+    project_roots: list[str]
+    output_dir: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -1098,6 +1107,44 @@ async def _run_classification_job(job_id: str, request: ClassificationRequestMod
         job.error = str(e)
 
 
+async def _run_qc_report_job(job_id: str, qc_request: Any):
+    """Run a batch-effect QC report in the background (the request is built and confined by the endpoint)."""
+    job = _jobs[job_id]
+    if job_id in _cancelled_jobs:
+        _release_cancelled(job_id)
+        return  # cancelled while PENDING: keep CANCELLED and run nothing
+    job.status = JobStatus.RUNNING
+    job.started_at = datetime.now()
+    try:
+        from bfs2.api import run_qc_report
+
+        def on_progress(stage: str, current: int, total: int, message: str = ""):
+            if total > 0:
+                job.progress = current / total
+                job.message = f"{stage}: {message}"
+
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, lambda: run_qc_report(qc_request, progress_callback=on_progress))
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
+        if result.success:
+            job.status = JobStatus.COMPLETED
+            job.progress = 1.0
+        else:
+            job.status = JobStatus.FAILED
+            job.error = result.error_message
+        job.completed_at = datetime.now()
+        job.result = result.to_dict()
+    except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return
+        job.status = JobStatus.FAILED
+        job.completed_at = datetime.now()
+        job.error = str(e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler."""
@@ -1295,6 +1342,27 @@ def create_app() -> FastAPI:
         validate_params_paths(request.params, output_dir)
         job = _create_job("profiling", output_dir)
         background_tasks.add_task(_run_profiling_job, job.job_id, request)
+        return job
+
+    @app.post("/api/v1/qc-report", response_model=JobInfo)
+    async def start_qc_report(request: QCReportRequestModel, background_tasks: BackgroundTasks):
+        """Start a batch-effect QC report over one or more projects (reads them; writes only the report)."""
+        from bfs2.adapters.params_adapter import params_to_qc_report_request
+
+        validate_request_paths(request)
+        roots = [confine_path(root, service_root(), "project_roots") for root in request.project_roots]
+        try:
+            qc_request = params_to_qc_report_request(
+                {k: "" if v is None else str(v) for k, v in request.params.items()},
+                roots,
+                Path(request.output_dir).expanduser().resolve() if request.output_dir else None,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        if qc_request.batch_map is not None:
+            confine_path(qc_request.batch_map, service_root(), "params['qc_batch_map']")
+        job = _create_job("qc_report", qc_request.output_dir)
+        background_tasks.add_task(_run_qc_report_job, job.job_id, qc_request)
         return job
 
     @app.post("/api/v1/pipeline", response_model=JobInfo)

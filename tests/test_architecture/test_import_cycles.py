@@ -624,3 +624,31 @@ def test_tach_declares_every_subpackage_bfs2_types_imports():
         f"bfs2.types depends_on = {sorted(declared_deps)}. Add the package(s) there, "
         f"or move the import so the declaration stays true."
     )
+
+
+@pytest.mark.unit
+def test_tach_declares_that_bfs2_api_depends_on_bfs2_analytics():
+    """``bfs2.api`` reaches ``bfs2.analytics`` (batch QC, the multi-project store) lazily.
+
+    tach models a function-local import as an edge too, so the declaration must name it. Scope is
+    this one edge: ``bfs2.api``'s entry has older drift (``bfs2.plugins``, ``bfs2.postprocessing``)
+    that is not this test's to settle.
+    """
+    import tomllib
+
+    config = tomllib.loads((BFS2_ROOT.parent / "tach.toml").read_text(encoding="utf-8"))
+    declared = next(set(m.get("depends_on", [])) for m in config["modules"] if m["path"] == "bfs2.api")
+    tree = ast.parse((BFS2_ROOT / "api.py").read_text(encoding="utf-8"))
+    imports_analytics = any(
+        isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and (
+            (node.level == 1 and node.module.split(".")[0] == "analytics")
+            or (node.level == 0 and node.module.split(".")[:2] == ["bfs2", "analytics"])
+        )
+        for node in ast.walk(tree)
+    )
+    assert imports_analytics, "bfs2/api.py no longer imports bfs2.analytics; drop this test and the declaration"
+    assert "bfs2.analytics" in declared, (
+        f"bfs2/api.py imports bfs2.analytics, but tach.toml declares bfs2.api depends_on = {sorted(declared)}."
+    )

@@ -919,6 +919,13 @@ def render_napari_tab(params: dict, project_root: Path):
             dv_session,
         )
 
+    # ==================== QC REPORT ====================
+    # Also before the mask guard: the report reads only the features tables.
+    st.divider()
+    from .qc_report_panel import render_qc_report_panel
+
+    render_qc_report_panel(project_root)
+
     if not mask_dirs:
         st.error("Cannot launch visualization without mask data. Select at least one mask source.")
         return

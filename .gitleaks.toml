@@ -54,3 +54,26 @@ condition = "AND"
 regexTarget = "match"
 paths = ['''^bfs_pr_audit\.csv$''']
 regexes = ['''api","''']
+
+[[allowlists]]
+description = "Data Viewer explore cache's key-value names, e.g. _KV_KEY = \"bfs2_explore_key\""
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^bfs2/analytics/explore/views\.py$''']
+regexes = ['''_KV_KEY = "bfs2_explore_key"''']
+
+[[allowlists]]
+description = "Provenance-diff tests: feature keys such as \"const_ch0_raw_max\" and file-stem tokens"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = [
+  '''^tests/test_analytics/test_provenance_diff\.py$''',
+  '''^tests/test_ui/test_assistant_data_tools\.py$''',
+]
+regexes = [
+  '''key": "const_ch\d+_[a-z_]+"''',
+  '''key == "const_ch\d+_[a-z_]+"''',
+  '''name_tokens": "[A-Za-z0-9_]+"''',
+]

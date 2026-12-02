@@ -742,6 +742,7 @@ class FeatureExtractionParameters:
     feat_plate_metadata_csv: str = ""  # Site table: scene_id -> Metadata_Source/Batch/Plate/Well/Site
     feat_plate_annotations: str = ""  # Per-well perturbation table joined on plate + well
     feat_plate_annotation_columns: str = ""  # Annotation columns to carry (empty = all)
+    feat_write_batch_metadata: bool = False  # features/batch_metadata.csv for batch QC (bfs2.io.batch_metadata)
 
     # --- embeddings (W5): bfs2.features.embeddings ---
     emb_enabled: bool = False
@@ -814,6 +815,33 @@ class ProfilingParameters:
     prof_engine: str = "dense"
     prof_embedding_methods: str = "umap,tsne"
     prof_seed: int = 0
+
+
+@dataclass
+class QCReportParameters:
+    """Batch-effect QC report (``bfs qc_report``): batch definition, sampling, rubric, outputs."""
+
+    qc_chain: str = ""
+    qc_predictions_name: str = ""
+    qc_batch_columns: str = "auto"
+    qc_batch_map: str = ""
+    qc_biology_columns: str = "auto"
+    qc_control_column: str = ""
+    qc_control_label: str = ""
+    qc_unit_column: str = "scene_key"
+    qc_bridge_column: str = "Metadata_Well"
+    qc_feature_families: str = "all"
+    qc_max_cells_per_batch: int = 3000
+    qc_eps2_thresholds: str = "0.01,0.06,0.14"
+    qc_unit_omega2_thresholds: str = "0.1,0.25,0.5"
+    qc_classifier_skill_thresholds: str = "0.1,0.3,0.6"
+    qc_embedding_methods: str = "pca"
+    qc_candidate_corrections: str = "robust_z,ratio_median,quantile,combat"
+    qc_run_classifier_gap: bool = True
+    qc_hash_inputs: str = "fast"
+    qc_report_formats: str = "html,json,csv"
+    qc_seed: int = 0
+    qc_title: str = ""
 
 
 @dataclass
@@ -974,6 +1002,7 @@ class BFS2Configuration:
     visualization: VisualizationParameters = field(default_factory=VisualizationParameters)
     classification: ClassificationParameters = field(default_factory=ClassificationParameters)
     profiling: ProfilingParameters = field(default_factory=ProfilingParameters)  # W6
+    qc: QCReportParameters = field(default_factory=QCReportParameters)
     plugins: PluginsParameters = field(default_factory=PluginsParameters)
     postprocess: PostprocessParameters = field(default_factory=PostprocessParameters)
     analytics: AnalyticsParameters = field(default_factory=AnalyticsParameters)

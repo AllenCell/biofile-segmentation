@@ -160,18 +160,25 @@ def load_lineage_graph_from_json(json_path: str) -> dict[int, list[int]]:
     # Return a FRESH dict of fresh lists each call so callers (e.g.
     # add_tracks_layer, which filters/reassigns the graph in place) can't
     # corrupt the cached parse. Mirrors bfs2.analytics.lineage.load_lineage.
-    return {k: list(v) for k, v in _load_lineage_graph_cached(json_path).items()}
+    try:
+        st = os.stat(json_path)
+        stamp: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        stamp = None
+    return {k: list(v) for k, v in _load_lineage_graph_cached(json_path, stamp).items()}
 
 
 @functools.lru_cache(maxsize=16)
-def _load_lineage_graph_cached(json_path: str) -> dict[int, tuple[int, ...]]:
+def _load_lineage_graph_cached(json_path: str, stamp: tuple[int, int] | None = None) -> dict[int, tuple[int, ...]]:
     """Parse + cache the lineage graph for ``json_path`` (immutable tuple values).
 
     Backs :func:`load_lineage_graph_from_json`. Splitting the parse out lets
     repeat ``add_tracks_layer`` calls (scene switches, re-loads) reuse a single
     full parse of ``tracking_data.json`` instead of re-reading + double-iterating
     the file every time. Values are tuples so the cached entry stays immutable;
-    the public wrapper rebuilds fresh lists per call.
+    the public wrapper rebuilds fresh lists per call. ``stamp`` (the file's mtime
+    and size) is part of the key, so a re-run that rewrites the file in place is
+    parsed again rather than served the old graph.
     """
     if not os.path.exists(json_path):
         return {}

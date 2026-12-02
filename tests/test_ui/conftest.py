@@ -33,6 +33,9 @@ def _isolated_memory(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("BFS_MEMORY_DIR", str(tmp_path_factory.mktemp("bfs_memory")))
     # The shipped library is data these tests do not own; each starts with an empty one.
     monkeypatch.setenv("BFS_RECIPE_LIBRARY", str(tmp_path_factory.mktemp("recipe_library")))
+    # The key that signs Ask Claude requests lives in the home folder too.
+    key = tmp_path_factory.mktemp("bfs2_home") / "viewer_inbox.key"
+    monkeypatch.setattr("bfs2.ui.assistant.viewer_inbox.ask_key_path", lambda: key)
 
 
 @pytest.fixture

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import plotly.graph_objects as go
 import pytest
@@ -427,6 +429,160 @@ def test_resolve_lineage_json_finds_scene_folder(tmp_path):
 def test_resolve_lineage_json_missing_returns_none(tmp_path):
     """No tracked/ tree (or no matching scene) returns None."""
     assert resolve_lineage_json(tmp_path, "S0") is None
+
+
+def _write_run_folder(folder, scene_id: str, mtime: int, *, with_json: bool = True) -> None:
+    """A tracking output folder: a one-row LUT (stamped ``mtime``) and optionally its tracking_data.json."""
+    folder.mkdir(parents=True)
+    lut = folder / "object_id_to_track_id.csv"
+    lut.write_text(f"scene_id,timepoint,object_id,track_id,parent_id\n{scene_id},0,1,1,\n", encoding="utf-8")
+    os.utime(lut, (mtime, mtime))
+    if with_json:
+        _write_tracking_json(folder / "tracking_data.json", _LINEAR_GRAPH)
+
+
+@pytest.mark.unit
+def test_resolve_lineage_json_follows_the_joined_lut_run(tmp_path):
+    """Follow-up 14: the lineage comes from the run whose LUT the store joins (the newest), not the first folder."""
+    from bfs2.analytics.track_data import discover_sources
+
+    old = tmp_path / "tracked" / "a_tracked" / "stem_S0"
+    new = tmp_path / "tracked" / "b_tracked" / "stem_S0"
+    _write_run_folder(old, "stem_S0", 1_000_000)
+    _write_run_folder(new, "stem_S0", 2_000_000)
+
+    resolved = resolve_lineage_json(tmp_path, "S0")
+    assert resolved == str(new / "tracking_data.json")
+    assert Path(resolved).parent == Path(discover_sources(tmp_path).lut_globs[0]).parent
+
+
+@pytest.mark.unit
+def test_resolve_lineage_json_never_takes_another_runs_json(tmp_path, caplog):
+    """The joined run wrote no tracking_data.json: no lineage, and the reason is logged."""
+    _write_run_folder(tmp_path / "tracked" / "a_tracked" / "stem_S0", "stem_S0", 1_000_000)
+    _write_run_folder(tmp_path / "tracked" / "b_tracked" / "stem_S0", "stem_S0", 2_000_000, with_json=False)
+    legacy = tmp_path / "tracked" / "c_tracked" / "stem_S0"  # a JSON with no LUT beside it
+    legacy.mkdir(parents=True)
+    _write_tracking_json(legacy / "tracking_data.json", _LINEAR_GRAPH)
+
+    with caplog.at_level("WARNING", logger="bfs2.analytics.lineage"):
+        assert resolve_lineage_json(tmp_path, "Position_S0") is None
+    assert "b_tracked/stem_S0" in caplog.text
+
+
+@pytest.mark.unit
+def test_resolve_lineage_json_without_scene_takes_a_joined_run(tmp_path):
+    """With no scene, the first scene's joined run answers, never an older run of it."""
+    _write_run_folder(tmp_path / "tracked" / "a_tracked" / "stem_S0", "stem_S0", 1_000_000)
+    _write_run_folder(tmp_path / "tracked" / "b_tracked" / "stem_S0", "stem_S0", 2_000_000)
+    _write_run_folder(tmp_path / "tracked" / "a_tracked" / "stem_S1", "stem_S1", 1_000_000)
+
+    expected = tmp_path / "tracked" / "b_tracked" / "stem_S0" / "tracking_data.json"
+    assert resolve_lineage_json(tmp_path, None) == str(expected)
+
+
+@pytest.mark.unit
+def test_resolve_lineage_json_position_without_scene_token(tmp_path):
+    """Follow-up 15: ``Pos1_C1``/``Pos1_C2`` are runs of position ``Pos1``; the newest one's JSON answers."""
+    _write_run_folder(tmp_path / "tracked" / "Raw_tracked" / "Pos1_C1", "Pos1", 1_000_000)
+    _write_run_folder(tmp_path / "tracked" / "Raw_tracked" / "Pos1_C2", "Pos1", 2_000_000)
+
+    expected = tmp_path / "tracked" / "Raw_tracked" / "Pos1_C2" / "tracking_data.json"
+    assert resolve_lineage_json(tmp_path, "Pos1") == str(expected)
+
+
+def _write_features(root, scene_id: str) -> None:
+    """A one-object features table for ``scene_id``, so a TrackDataStore can be built over ``root``."""
+    import pandas as pd
+
+    (root / "features").mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({"scene_id": [scene_id], "timepoint": [0], "object_id": [1]}).to_parquet(
+        root / "features" / "features.parquet"
+    )
+
+
+@pytest.mark.unit
+def test_resolve_lineage_json_follows_a_store_rebuild_onto_a_newer_run(tmp_path):
+    """Follow-up 6: the resolution was cached per (root, scene) for the life of the process.
+
+    After a newer tracking run and a store rebuild, the store joined the new run's tracks while
+    the lineage stayed on the old run's JSON until a restart. It now follows the runs the latest
+    store joined: the old run until the rebuild, the new one after it.
+    """
+    from bfs2.analytics.track_data import TrackDataStore, discover_sources
+
+    _write_features(tmp_path, "stem_S0")
+    old = tmp_path / "tracked" / "a_tracked" / "stem_S0"
+    new = tmp_path / "tracked" / "b_tracked" / "stem_S0"
+    _write_run_folder(old, "stem_S0", 1_000_000)
+    TrackDataStore(discover_sources(tmp_path), use_cache=False).close()
+    assert resolve_lineage_json(tmp_path, "S0") == str(old / "tracking_data.json")
+
+    _write_run_folder(new, "stem_S0", 2_000_000)
+    # Not rebuilt yet: the store still joins the old run's track ids, and so does the lineage.
+    assert resolve_lineage_json(tmp_path, "S0") == str(old / "tracking_data.json")
+
+    TrackDataStore(discover_sources(tmp_path), use_cache=False).close()
+    assert resolve_lineage_json(tmp_path, "S0") == str(new / "tracking_data.json")
+
+
+@pytest.mark.unit
+def test_resolve_lineage_json_skips_a_run_written_after_the_store_was_built(tmp_path):
+    """A scene the store joined no LUT for gets no lineage from a run tracked after the build.
+
+    The legacy scan excluded only the store's own LUT folders, so a newer ``stem_S1`` run
+    (LUT and JSON) passed as a legacy folder and its lineage numbered tracks the store never
+    joined. A legacy folder holding only a JSON still answers.
+    """
+    from bfs2.analytics.track_data import TrackDataStore, discover_sources
+
+    _write_features(tmp_path, "stem_S0")
+    _write_run_folder(tmp_path / "tracked" / "a_tracked" / "stem_S0", "stem_S0", 1_000_000)
+    TrackDataStore(discover_sources(tmp_path), use_cache=False).close()
+
+    _write_run_folder(tmp_path / "tracked" / "a_tracked" / "stem_S1", "stem_S1", 2_000_000)
+    assert resolve_lineage_json(tmp_path, "S1") is None
+
+    legacy = tmp_path / "tracked" / "a_tracked" / "stem_S2"
+    legacy.mkdir()
+    _write_tracking_json(legacy / "tracking_data.json", _LINEAR_GRAPH)
+    assert resolve_lineage_json(tmp_path, "S2") == str(legacy / "tracking_data.json")
+
+
+@pytest.mark.unit
+def test_load_lineage_rereads_a_json_a_rerun_rewrote_in_place(tmp_path):
+    """A re-run into the same folder rewrites tracking_data.json at the same path.
+
+    The parse caches were keyed on the path alone, so the old graph and spans were served for
+    the rest of the process. They are keyed on the file's mtime and size too.
+    """
+    from bfs2.analytics.track_data import TrackDataStore, discover_sources
+
+    _write_features(tmp_path, "stem_S0")
+    run = tmp_path / "tracked" / "a_tracked" / "stem_S0"
+    _write_run_folder(run, "stem_S0", 1_000_000)
+    TrackDataStore(discover_sources(tmp_path), use_cache=False).close()
+    assert load_lineage(tmp_path, "S0") == {2: [1], 3: [2]}
+    assert load_track_time_spans(tmp_path, "S0") == {1: (1, 1), 2: (1, 1), 3: (1, 1)}
+
+    _write_tracking_json_with_times(run / "tracking_data.json", {4: [0, 3]})
+    os.utime(run / "tracking_data.json", (2_000_000, 2_000_000))
+    os.utime(run / "object_id_to_track_id.csv", (2_000_000, 2_000_000))
+    TrackDataStore(discover_sources(tmp_path), use_cache=False).close()
+    assert load_lineage(tmp_path, "S0") == {}
+    assert load_track_time_spans(tmp_path, "S0") == {4: (0, 3)}
+
+
+@pytest.mark.unit
+def test_file_stamp_is_mtime_and_size_or_none(tmp_path):
+    from bfs2.analytics.lineage import _file_stamp
+
+    path = tmp_path / "tracking_data.json"
+    path.write_text("{}", encoding="utf-8")
+    os.utime(path, (1_000_000, 1_000_000))
+    assert _file_stamp(str(path)) == (1_000_000 * 10**9, 2)
+    assert _file_stamp(str(tmp_path / "missing.json")) is None
+    assert _file_stamp(None) is None
 
 
 @pytest.mark.unit

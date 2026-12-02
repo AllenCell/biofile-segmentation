@@ -21,6 +21,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
 | Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
 | Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
+| Batch effects across projects | `qc_report` (graded batch-QC report), `batch_correct` (a corrected copy of the features for the viewer), `data_viewer` (the interactive Data Viewer on one project or several compared; see [Data Viewer](data-viewer.md#comparing-projects)) |
 | luxar (Gaussian splats) | `luxar_tracks`, `luxar_qc` |
 | Feature catalog | `analytics list/register/unregister/tag/untag/tags/export_training_set`, `query` (per-project SQL) |
 | Cluster | `beaker spec/train_spec/hello/submit/status` |
@@ -1167,6 +1168,73 @@ The command warns about:
 
 The same run is available as `run_denoise_profile` in `bfs2.api`, as `POST /api/v1/denoise/profile`, and
 on the Preprocess page under **Cross-project normalisation**.
+
+---
+
+## Batch-effect QC across projects
+
+`bfs qc_report` measures how much the features of several projects (or the scenes of one project) differ
+by batch, and says what to do about it:
+
+```bash
+# One project: per-scene QC
+bfs qc_report /data/plates/P1
+
+# The same plate imaged at four laser powers, read on one preprocessing chain, report outside the projects
+bfs qc_report /data/plates/P1 --project_roots "/data/plates/P1;/data/plates/P2;/data/plates/P3;/data/plates/P4" \
+    --qc_chain BROffsetCorrected_Crop --output_dir /data/reports
+
+# Batches defined by a column instead (here: one batch per project)
+bfs qc_report /data/plates/P1 --project_roots "/data/plates/P1;/data/plates/P2" --qc_batch_columns dataset_id
+```
+
+Settings come from the first project's `qc_*` rows, and any `--qc_<name>=<value>` flag overrides one for
+this run. The settings:
+
+- **Batch** (`qc_batch_columns`). `auto` uses the harvested instrument and acquisition date when every
+  scene has both and they differ. Otherwise each project is one batch, and a single project has one
+  batch per scene. You can also name columns (several are combined) or give `qc_batch_map`, a
+  `project,batch` CSV.
+- **Biology** (`qc_biology_columns`). `auto` checks treatment-like columns and `predicted_class` when
+  they have values in every batch. A biology column that goes with the batch makes a correction unsafe,
+  and the report says so.
+- **Bridges** (`qc_bridge_column`, default `Metadata_Well`). A well imaged in two batches is the only
+  evidence that separates a technical shift from a difference between the samples.
+- **Grades** (`qc_eps2_thresholds`, `qc_unit_omega2_thresholds`, `qc_classifier_skill_thresholds`). Each
+  is three cut-offs for mild, moderate and severe. The report prints every grade next to its number and
+  cut-off.
+- **Corrections** (`qc_candidate_corrections`). These are tried on a seeded sample and measured again
+  before one is recommended.
+
+The report folder `<output_dir>/qc_report_<label>_<timestamp>/` (default `<first project>/qc_reports`)
+holds:
+- `report.html`, which opens offline and prints to PDF from the browser;
+- `report.json`, `provenance.json` (BFS version, git state, input hashes) and `request.json`;
+- `per_feature.csv`, `groups.csv`, `completeness.csv` and `corrections.csv`.
+
+The command prints the overall grade and the top recommendation. It never changes a project's input
+tables. Parquet copies of CSV feature tables, and the header cache, go to
+`~/.bfs2/cache/data_viewer/batch_qc`. The only thing written into a project is the report folder
+under the default `output_dir`; pass an `--output_dir` outside the projects to leave them untouched.
+
+A recommended correction comes with its command:
+
+```bash
+bfs batch_correct "/data/plates/P1;/data/plates/P2" --method quantile --group intensity:C0 \
+    --chain BROffsetCorrected_Crop --batch_column dataset_id
+```
+
+`bfs batch_correct` writes `<output_dir>/<timestamp>_<method>/features_corrected.parquet` with a
+`provenance.json` beside it. The provenance records the inputs with size and mtime, the fitted
+parameters per batch, and the batch-effect metrics before and after. The default `output_dir` is
+`~/.bfs2/data_viewer/workspaces/<workspace>/batch_corrected`, and an output inside a project's
+`features/` folder is refused. `--group` limits the correction to one QC feature group; every other
+column is copied unchanged. The methods are `robust_z`, `control_robust_z`, `ratio_median`,
+`ratio_control`, `quantile`, `combat` (the in-house ComBat, with `--covariates` protected), `sphering`
+and `harmony`. Harmony is GPL and needs `bfs2[harmony]`.
+
+The same runs are available as `run_qc_report` and `run_batch_correct` in `bfs2.api`, and the report as
+`POST /api/v1/qc-report`.
 
 ---
 

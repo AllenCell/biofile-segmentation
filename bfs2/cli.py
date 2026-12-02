@@ -235,6 +235,62 @@ def _comma_items(value) -> list[str]:
     return [str(v).strip() for v in items if str(v).strip()]
 
 
+def _fire_text(value: Any) -> str:
+    """A text option as typed: Fire turns ``--control_label 0`` into the int ``0`` and ``a,b`` into a tuple.
+
+    A label compared with a table's text column must stay text, or ``0`` matches no row. ``None`` is ``""``.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return ",".join(map(str, value))
+    return str(value)
+
+
+def _project_roots_arg(value: str | Sequence[str]) -> list[Path]:
+    """``"A;B;C"`` (the ``--project_roots`` convention) as paths; Fire may already hand back a tuple."""
+    items = value if isinstance(value, (list, tuple)) else str(value).split(";")
+    return [Path(str(v).strip()) for v in items if str(v).strip()]
+
+
+def _data_viewer_argv(
+    project: str,
+    project_roots: str | Sequence[str],
+    workspace: str,
+    *,
+    chain: str = "",
+    mode: str = "auto",
+    session_id: str,
+    port: int = 0,
+    debug: bool = False,
+) -> list[str]:
+    """``bfs2.ui.dashboard.launch`` arguments for ``bfs data_viewer`` (pure).
+
+    Exactly one of ``project``, ``project_roots`` (``"A;B"``) or ``workspace``;
+    a single ``project_roots`` entry opens that one project.
+    """
+    roots = [p.as_posix() for p in _project_roots_arg(project_roots)]
+    given = [bool(project), bool(roots), bool(workspace)]
+    if sum(given) != 1:
+        raise ValueError(
+            'Give exactly one of a project folder, --project_roots "A;B;..." (projects to compare) or '
+            "--workspace <saved workspace name>."
+        )
+    argv = ["--session-id", session_id, "--mode", mode or "auto"]
+    if chain:
+        argv += ["--chain", chain]
+    if port:
+        argv += ["--port", str(int(port))]
+    if debug:
+        argv.append("--debug")
+    if workspace:
+        return [*argv, "--workspace", workspace]
+    if project or len(roots) == 1:
+        return [*argv, "--project-root", Path(project).as_posix() if project else roots[0]]
+    # The nargs list goes last so argparse cannot swallow a scalar flag into it.
+    return [*argv, "--project-roots", *roots]
+
+
 def _parse_base_models(base_models: str) -> list[str]:
     """Parse the ``--base-models`` value into a list of base-model names.
 
@@ -3753,6 +3809,61 @@ class BFS2CLI:
         print(f"Report: {result.json_path}")
         return 0
 
+    # --- interactive Data Viewer (P3-10)
+    def data_viewer(
+        self,
+        project: str = "",
+        project_roots: str | Sequence[str] = "",
+        workspace: str = "",
+        chain: str = "",
+        mode: str = "auto",
+        port: int = 0,
+        debug: bool = False,
+    ) -> int:
+        """Open the interactive Data Viewer on one project, on several projects compared, or on a saved workspace.
+
+        Several projects open as one table with a ``dataset_id`` column: a Projects
+        selector in the rail, scenes listed as ``<project> :: S0``, a Dataset colour and
+        the Batch QC drawer preset to them. A comparison writes nothing into the
+        projects: CSV feature tables are read through parquet copies under
+        ~/.bfs2/cache/data_viewer/batch_qc, and the viewer's presets and logs go to
+        ~/.bfs2/data_viewer/workspaces/<name>.
+
+        Args:
+            project: The project folder to open.
+            project_roots: ';'-separated project folders to compare instead.
+            workspace: A saved workspace (its name, or the path of its workspace.json) instead.
+            chain: Preprocessing chain the compared projects' features tables are read on
+                (e.g. BROffsetCorrected_Crop); default: one every project has, non-denoised first.
+            mode: View mode (auto, tracking, timelapse, plate or single).
+            port: Serve on this port (default: a free one).
+            debug: Dash dev tools and verbose logging.
+
+        Examples:
+            bfs data_viewer D:\\plates\\P1
+            bfs data_viewer --project_roots "D:\\plates\\P1;D:\\plates\\P2;D:\\plates\\P3" --chain BROffsetCorrected_Crop
+            bfs data_viewer --workspace laser-series
+        """
+        import uuid
+
+        from bfs2.ui.dashboard.launch import main as launch_main
+
+        try:
+            argv = _data_viewer_argv(
+                project,
+                project_roots,
+                workspace,
+                chain=chain,
+                mode=mode,
+                session_id=uuid.uuid4().hex,
+                port=port,
+                debug=debug,
+            )
+        except ValueError as e:
+            print(f"Error: {e}")
+            return 1
+        return launch_main(argv)
+
     # --- profiling (W6)
     def profile(self, project: str, params_csv: str = "", verbose: bool = False, **overrides: Any) -> int:
         """Build well-level profiles and score retrieval (PNSB / PNSBW / NSCB) from a project's features.
@@ -3802,6 +3913,205 @@ class BFS2CLI:
         return 0
 
     # --- end profiling (W6)
+
+    # --- batch-effect QC report and batch correction (P3-13)
+    def qc_report(
+        self,
+        project: str,
+        project_roots: str | Sequence[str] = "",
+        output_dir: str = "",
+        params_csv: str = "",
+        verbose: bool = False,
+        **overrides: Any,
+    ) -> int:
+        """Write a batch-effect QC report over one or more projects (HTML, JSON and CSV tables).
+
+        Grades how much each feature group (per-channel intensity, morphology, density) differs
+        between batches, with effect sizes and the cut-off next to every grade, separates technical
+        shifts from biology using bridge wells, tries the candidate corrections on a sample, and
+        recommends one with the exact ``bfs batch_correct`` command. The batch is, by default, the
+        harvested instrument + acquisition date, else one batch per project, and per scene for a
+        single project. The projects' input tables are never changed: parquet copies of CSV tables
+        are cached under ~/.bfs2/cache/data_viewer/batch_qc, and the only thing written into a
+        project is the report folder under the default ``--output_dir`` (<first project>/qc_reports).
+
+        Settings come from the project's ``qc_*`` rows (``--params_csv``, default
+        ``<project>/configs/processing_parameters.csv``); any ``--qc_<name>=<value>`` flag overrides
+        its row for this run only.
+
+        Args:
+            project: Project root; its CSV supplies the qc_* settings, and it is the only project
+                unless --project_roots is given.
+            project_roots: ';'-separated project roots to compare (default: just the project).
+            output_dir: Where the report folder goes (default: <first project>/qc_reports).
+            params_csv: Parameter CSV (default: the project's configs/processing_parameters.csv, if any).
+            verbose: Show progress.
+            **overrides: qc_* parameters, e.g. --qc_chain=BROffsetCorrected_Crop --qc_batch_columns=dataset_id.
+
+        Examples:
+            bfs qc_report D:\\plates\\P1
+            bfs qc_report D:\\plates\\P1 --project_roots "D:\\plates\\P1;D:\\plates\\P2" --qc_chain BROffsetCorrected_Crop --output_dir D:\\reports
+        """
+        from bfs2.adapters.params_adapter import params_to_qc_report_request
+        from bfs2.api import run_qc_report
+
+        root = Path(project).resolve()
+        params = self._qc_params(root, params_csv, overrides)
+        if params is None:
+            return 1
+        roots = [r.resolve() for r in _project_roots_arg(project_roots)] or [root]
+        try:
+            request = params_to_qc_report_request(params, roots, Path(output_dir).resolve() if output_dir else None)
+        except ValueError as e:
+            print(f"Error: {e}")
+            return 1
+        print(f"QC report over {len(roots)} project(s) -> {request.output_dir}")
+        result = run_qc_report(
+            request, progress_callback=_progress_callback if verbose else None, output_callback=print
+        )
+        if not result.success:
+            print(f"QC report failed: {result.error_message}")
+            return 1
+        print(
+            f"{result.n_batches} batches, {result.n_objects:,} objects, {result.n_features_scored} features scored; "
+            f"overall {result.overall_grade}" + (f" ({result.overall_group})" if result.overall_group else "")
+        )
+        if result.batch_classifier_balanced_accuracy is not None and result.chance_accuracy is not None:
+            print(
+                f"Batch classifier balanced accuracy {result.batch_classifier_balanced_accuracy:.2f} "
+                f"(chance {result.chance_accuracy:.2f})"
+            )
+        top = next((r for r in result.recommendations if r.get("action_kind") != "none"), None)
+        if top is not None:
+            print(f"Top recommendation: {top['title']}")
+            if top.get("cli"):
+                from bfs2.analytics.batch_qc.recommend import command_shell_label
+
+                # On its own line, so the command line still pastes as printed.
+                shell = command_shell_label(top["cli"])
+                if shell:
+                    print(f"  {shell}:")
+                print(f"  {top['cli']}")
+        if result.warnings:
+            print(f"{len(result.warnings)} warning(s); see the report's summary.")
+        for section, why in result.skipped_sections.items():
+            print(f"Skipped {section}: {why}")
+        print(f"Report: {result.html_path or result.output_dir}")
+        return 0
+
+    @staticmethod
+    def _qc_params(root: Path, params_csv: str, overrides: dict[str, Any]) -> dict[str, str] | None:
+        """The project's qc_* settings with ``--qc_*`` overrides applied; None (after printing why) on a bad flag."""
+        csv_path = Path(params_csv) if params_csv else root / "configs" / "processing_parameters.csv"
+        params: dict[str, str] = {}
+        if params_csv or csv_path.exists():
+            params = {k: str(v) for k, v in load_params_csv(csv_path).items()}
+        unknown = sorted(k for k in overrides if not k.startswith("qc_"))
+        if unknown:
+            print(f"Error: unknown option(s) {unknown}; only qc_* parameters can be overridden here")
+            return None
+        for key, value in overrides.items():
+            # Fire hands back "a,b" as a tuple; the CSV cell is comma-separated text.
+            params[key] = ",".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
+        return params
+
+    def batch_correct(
+        self,
+        project_roots: str | Sequence[str],
+        method: str = "robust_z",
+        group: str = "",
+        exclude_columns: str | Sequence[str] = "",
+        batch_column: str | Sequence[str] = "auto",
+        batch_map: str = "",
+        chain: str = "",
+        feature_families: str | Sequence[str] = "all",
+        control_column: str = "",
+        control_label: str = "",
+        covariates: str | Sequence[str] = "",
+        reference_batch: str = "",
+        predictions_name: str = "",
+        workspace: str = "default",
+        output_dir: str = "",
+        verbose: bool = False,
+    ) -> int:
+        """Write a batch-corrected copy of one or more projects' features (parquet + provenance.json).
+
+        The usual input is the command a ``bfs qc_report`` recommendation prints. The corrected table
+        is for the Data Viewer and the QC report: it is written to
+        ``<output_dir>/<timestamp>_<method>/features_corrected.parquet`` (default output_dir
+        ``~/.bfs2/data_viewer/workspaces/<workspace>/batch_corrected``), never into a project's
+        features/, with every loaded column and the batch-effect metrics before and after.
+
+        Args:
+            project_roots: ';'-separated project roots.
+            method: robust_z, control_robust_z, ratio_median, ratio_control, quantile, combat, sphering
+                or harmony (GPL, needs bfs2[harmony]).
+            group: Correct only this QC feature group, e.g. intensity:C1 (default: every feature column).
+            exclude_columns: Columns left uncorrected (comma-separated), e.g. the zero-inflated ones a
+                qc_report recommendation names.
+            batch_column: The batch: a column, columns joined with '+' (Metadata_Instrument+Metadata_AcquisitionDate),
+                or auto (as in bfs qc_report).
+            batch_map: CSV of project,batch grouping projects into batches (with batch_column=auto).
+            chain: Preprocessing chain of the features table to read in every project.
+            feature_families: gpu, cp, emb, emb:<model> (comma-separated) or all.
+            control_column: Column marking negative-control rows (control-based methods).
+            control_label: Value of control_column on negative-control rows.
+            covariates: Biology columns ComBat protects (comma-separated; combat only).
+            reference_batch: Batch the others are matched to (default: the method decides).
+            predictions_name: Classifier run whose predicted_class is read (covariate).
+            workspace: Viewer workspace whose folder holds the default output_dir.
+            output_dir: Folder for the run folder (never inside a project's features/).
+            verbose: Show progress.
+
+        Examples:
+            bfs batch_correct "D:\\plates\\P1;D:\\plates\\P2" --method quantile --group intensity:C0 --chain BROffsetCorrected_Crop
+            bfs batch_correct "D:\\plates\\P1;D:\\plates\\P2" --method robust_z --group intensity:C0 --exclude_columns cp_Intensity_MinIntensity_C0_nuclei
+        """
+        from bfs2.api import run_batch_correct
+        from bfs2.types import BatchCorrectionRequest
+        from bfs2.types.requests import CORRECTION_METHODS
+
+        roots = _project_roots_arg(project_roots)
+        extra: dict[str, Any] = {"output_dir": Path(output_dir).resolve()} if output_dir else {}
+        try:
+            request = BatchCorrectionRequest(
+                project_roots=[r.resolve() for r in roots],
+                method=as_literal(method, CORRECTION_METHODS, field="method"),
+                chain=_fire_text(chain),
+                predictions_name=_fire_text(predictions_name),
+                # The report names a combined batch "a+b"; either separator lists its columns.
+                batch_columns=tuple(p for item in _comma_items(batch_column) for p in item.split("+") if p)
+                or ("auto",),
+                batch_map=Path(batch_map).resolve() if batch_map else None,
+                feature_families=tuple(_comma_items(feature_families)) or ("all",),
+                group=_fire_text(group),
+                exclude_columns=tuple(_comma_items(exclude_columns)),
+                control_column=_fire_text(control_column),
+                control_label=_fire_text(control_label),
+                covariates=tuple(_comma_items(covariates)),
+                reference_batch=_fire_text(reference_batch),
+                workspace=_fire_text(workspace),
+                **extra,
+            )
+        except ValueError as e:
+            print(f"Error: {e}")
+            return 1
+        result = run_batch_correct(
+            request,
+            progress_callback=_progress_callback if verbose else None,
+            output_callback=print,
+        )
+        if not result.success:
+            print(f"Batch correction failed: {result.error_message}")
+            return 1
+        print(f"{result.method}: {result.n_features_corrected} column(s) corrected over {result.n_rows:,} rows")
+        for warning in result.warnings:
+            print(f"WARNING: {warning}")
+        print(f"Corrected table: {result.corrected_path}")
+        print(f"Provenance: {result.provenance_path}")
+        return 0
+
+    # --- end batch-effect QC report and batch correction (P3-13)
 
     def classifier_benchmark(
         self,

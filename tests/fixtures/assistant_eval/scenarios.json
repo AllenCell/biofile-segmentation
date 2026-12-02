@@ -1,0 +1,194 @@
+{
+ "version": 1,
+ "about": "Canonical questions about real projects, the assistant tool call that grounds each answer, and checks on the tool result measured on those projects (2026-11-12, BFS 2.41; the primary classifier is the run with the newest predictions, so copies must keep file times). Run by tests/test_ui/test_assistant_data_eval.py with BFS_ASSISTANT_EVAL=1; BFS_ASSISTANT_EVAL_DATA lists the folders holding the source projects (os.pathsep-separated). Sources are copied first (features hard-linked when possible), so nothing is written into them.",
+ "projects": {
+  "plate25": {"source": "live_singletp25"},
+  "mitotic90": {"source": "live_mitotic90"},
+  "laser_3.15": {
+   "source": "Project_3.13_single tp_3.15%_488_40.7%_640",
+   "features": ["BROffsetCorrected_Crop_features.csv", "processing_parameters_*.csv"]
+  },
+  "laser_6.3": {
+   "source": "Project_3.13_single tp_6.3%_488_40.7%_640",
+   "features": ["BROffsetCorrected_Crop_features.csv", "processing_parameters_*.csv"]
+  },
+  "laser_12.6": {
+   "source": "Project_3.13_single tp_12.6%_488_40.7%_640",
+   "features": ["BROffsetCorrected_Crop_features.csv", "processing_parameters_*.csv"]
+  },
+  "laser_25": {
+   "source": "Project_3.13_single tp_25%_488_40.6%_640",
+   "features": ["BROffsetCorrected_Crop_features.csv", "processing_parameters_*.csv"]
+  },
+  "dose_plate": {
+   "synthetic": "dose_response",
+   "ec50_um": 1.0,
+   "hill": 1.2,
+   "bottom": 200.0,
+   "top": 1000.0,
+   "doses_um": [0.0, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0],
+   "wells_per_dose": 3,
+   "cells_per_well": 40,
+   "cv": 0.08,
+   "seed": 7
+  }
+ },
+ "scenarios": [
+  {
+   "id": "plate-object-count",
+   "question": "How many nuclei did BFS find on my plate, and in how many scenes?",
+   "project": "plate25",
+   "tool": "bfs_describe_features",
+   "args": {},
+   "checks": [
+    {"path": "projects.0.objects", "eq": 9815},
+    {"path": "projects.0.scenes.count", "eq": 25},
+    {"path": "projects.0.data_type", "eq": "single_timepoint_multiscene"},
+    {"path": "projects.0.scenes.smallest.0", "eq": ["S12", 114]}
+   ]
+  },
+  {
+   "id": "plate-missing-measurements",
+   "question": "Are any measurements missing?",
+   "project": "plate25",
+   "tool": "bfs_describe_features",
+   "args": {},
+   "checks": [
+    {"path": "projects.0.missing_patterns.0.rows_missing", "eq": 1549},
+    {"path": "projects.0.missing_patterns.0.fraction", "approx": 0.1578, "abs": 0.0005},
+    {"path": "projects.0.missing_patterns.0.columns", "ge": 300}
+   ]
+  },
+  {
+   "id": "plate-class-fractions",
+   "question": "What fraction of the nuclei are apoptotic, mitotic and interphase?",
+   "project": "plate25",
+   "tool": "bfs_query_features",
+   "args": {"measures": ["count(*)"], "group_by": ["predicted_class"]},
+   "checks": [
+    {"path": "rows[0=interphase].1", "eq": 8973},
+    {"path": "rows[0=apoptotic].1", "eq": 630},
+    {"path": "rows[0=mitotic].1", "eq": 136},
+    {"path": "rows[0=<none>].1", "eq": 72},
+    {"path": "objects_used", "eq": 9815},
+    {"path": "rows[0=apoptotic].1", "over": "objects_used", "approx": 0.0642, "abs": 0.0005},
+    {"path": "rows[0=mitotic].1", "over": "objects_used", "approx": 0.0139, "abs": 0.0005}
+   ]
+  },
+  {
+   "id": "plate-classifier-runs",
+   "question": "Which classifier runs does this project have, and how do their class counts differ?",
+   "project": "plate25",
+   "tool": "bfs_describe_features",
+   "args": {},
+   "checks": [
+    {"path": "projects.0.classifiers", "len": 3},
+    {"path": "projects.0.classifiers[primary=True].run", "eq": "classifier_predictions/random_forest_classifier_20260414_133003"},
+    {"path": "projects.0.classifiers[primary=True].classes", "eq": {"interphase": 8973, "apoptotic": 630, "mitotic": 136, "<none>": 72, "uncertain": 4}},
+    {"path": "projects.0.classifiers[run=classifier_predictions/random_forest_classifier_20260329_215617].classes", "eq": {"interphase": 7808, "apoptotic": 1459, "uncertain": 376, "mitotic": 100, "<none>": 72}},
+    {"path": "projects.0.classifiers.0.training_features", "eq": "unknown"}
+   ]
+  },
+  {
+   "id": "plate-apoptotic-smaller",
+   "question": "Are apoptotic nuclei smaller than interphase nuclei?",
+   "project": "plate25",
+   "tool": "bfs_compare_groups",
+   "args": {"feature": "gpu_volume_um3_C0_nuclei", "group_by": "predicted_class", "groups": ["apoptotic", "interphase"], "reference": "interphase"},
+   "checks": [
+    {"path": "replicate_unit", "eq": "scene_key"},
+    {"path": "contrasts.0.n", "eq": 24},
+    {"path": "contrasts.0.ratio", "approx": 0.3034, "abs": 0.002},
+    {"path": "contrasts.0.p_adjusted", "lt": 0.001},
+    {"path": "objects_excluded_missing", "eq": 1549},
+    {"path": "warnings", "contains": "circularity"}
+   ]
+  },
+  {
+   "id": "plate-no-dose-column",
+   "question": "Fit a dose response to my plate.",
+   "project": "plate25",
+   "tool": "bfs_fit_curve",
+   "args": {"x": "scene_key", "y": "gpu_volume_um3_C0_nuclei", "model": "hill4", "plot": false},
+   "expect_ok": false,
+   "checks": [
+    {"path": "error", "contains": "identifier, not a quantity"}
+   ]
+  },
+  {
+   "id": "mitotic90-outlier-wells",
+   "question": "Which wells look wrong?",
+   "project": "mitotic90",
+   "tool": "bfs_qc_checks",
+   "args": {},
+   "checks": [
+    {"path": "projects.0.findings[check=scene_object_count].numbers.outliers.0.scene", "eq": "S37"},
+    {"path": "projects.0.findings[check=scene_object_count].numbers.outliers.0.objects", "eq": 563.0},
+    {"path": "projects.0.findings[check=scene_object_count].numbers.outliers.0.z", "approx": 3.776, "abs": 0.01},
+    {"path": "projects.0.findings[check=scene_object_count].numbers.borderline.0.scene", "eq": "S33"},
+    {"path": "projects.0.findings[check=scene_object_count].numbers.outliers", "len": 1}
+   ]
+  },
+  {
+   "id": "mitotic90-debris",
+   "question": "How much debris or over-segmentation is there?",
+   "project": "mitotic90",
+   "tool": "bfs_qc_checks",
+   "args": {},
+   "checks": [
+    {"path": "projects.0.findings[check=debris_and_oversize].numbers.size_column", "eq": "gpu_volume_um3_C2_nuclei"},
+    {"path": "projects.0.findings[check=debris_and_oversize].numbers.n_small", "eq": 1029},
+    {"path": "projects.0.findings[check=debris_and_oversize].numbers.fraction_small", "approx": 0.065, "abs": 0.001},
+    {"path": "projects.0.findings[check=debris_and_oversize].numbers.n_large", "eq": 18}
+   ]
+  },
+  {
+   "id": "laser-processing-differs",
+   "question": "Before I compare the four laser powers: were they processed the same way?",
+   "project": "laser_3.15",
+   "tool": "bfs_compare_projects",
+   "args": {"projects": ["{root:laser_3.15}", "{root:laser_6.3}", "{root:laser_12.6}", "{root:laser_25}"]},
+   "checks": [
+    {"path": "projects", "len": 4},
+    {"path": "processing.settings.intensities.count", "ge": 1},
+    {"path": "processing.settings.intensities.differ", "contains": "blackref_channels"},
+    {"path": "processing.projects[label=laser_25].upstream_settings", "eq": "unverified"}
+   ]
+  },
+  {
+   "id": "laser-batch-effect-severity",
+   "question": "Is there a batch effect between the laser-power projects, and in which features?",
+   "project": "laser_3.15",
+   "tool": "bfs_batch_effect_report",
+   "args": {"projects": [{"path": "{root:laser_6.3}"}, {"path": "{root:laser_12.6}"}, {"path": "{root:laser_25}"}]},
+   "checks": [
+    {"path": "chain.name", "eq": "BROffsetCorrected_Crop"},
+    {"path": "projects", "len": 4},
+    {"path": "groups[group=intensity:C0].grade", "eq": "severe"},
+    {"path": "groups[group=intensity:C0].eps2_median", "ge": 0.14},
+    {"path": "groups[group=intensity:C0].classifier_skill", "ge": 0.6},
+    {"path": "groups[group=intensity:C0].attribution", "eq": "unattributable"},
+    {"path": "groups[group=morphology].grade", "eq": "none"},
+    {"path": "groups[group=morphology].eps2_median", "lt": 0.01},
+    {"path": "headline", "contains": "severe"}
+   ]
+  },
+  {
+   "id": "dose-ec50",
+   "question": "What is the EC50 of the compound on nuclear intensity?",
+   "project": "dose_plate",
+   "tool": "bfs_fit_curve",
+   "args": {"x": "Metadata_Dose", "y": "gpu_int_mean_C0_nuclei", "model": "hill4", "plot": false},
+   "checks": [
+    {"path": "replicate", "eq": "Metadata_Well"},
+    {"path": "dose_unit", "eq": "uM"},
+    {"path": "x_range_tested.levels", "eq": 10},
+    {"path": "fits.0.derived.ec50", "approx": 1.0, "rel": 0.1},
+    {"path": "fits.0.derived.ec50_ci_low", "le": 1.0},
+    {"path": "fits.0.derived.ec50_ci_high", "ge": 1.0},
+    {"path": "fits.0.params.hill.0", "approx": 1.2, "rel": 0.15},
+    {"path": "fits.0.r2", "ge": 0.99}
+   ]
+  }
+ ]
+}

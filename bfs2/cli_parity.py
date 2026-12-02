@@ -19,11 +19,13 @@ import csv
 import functools
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import fire
+from fire import decorators as fire_decorators
+from fire import parser as fire_parser
 
 from bfs2.api import _resolve_classifier_type, load_params_csv
 from bfs2.cli import BFS2CLI as _BaseBFS2CLI
@@ -33,6 +35,8 @@ from bfs2.config.voxel_sampling import VOXEL_METADATA_KEYS, voxel_file_updates, 
 from bfs2.types.requests import as_literal
 
 logger = logging.getLogger(__name__)
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 _PARAM_ALIASES: dict[str, str] = {
     "project_dir": "project_root",
@@ -291,6 +295,22 @@ def _channel_index_for_name(name: str, params: dict[str, Any], input_path: str) 
     )
 
 
+def _text_as_typed(*flags: str) -> Callable[[_F], _F]:
+    """Fire decorator: every value reaches the command as the text typed, except the boolean ``flags``.
+
+    Fire otherwise evaluates each value as a Python literal, so ``--control_label 1.50`` arrives as
+    1.5, ``1_000`` as 1000, ``None`` as None and ``a,b`` as the tuple ``('a', 'b')``: a label no text
+    column holds, or a project folder named ``a,b`` read as two. ``flags`` keep Fire's parser, which
+    reads ``--verbose`` as True and ``--noverbose`` as False.
+    """
+
+    def decorate(fn: _F) -> _F:
+        fn = fire_decorators.SetParseFn(str)(fn)
+        return fire_decorators.SetParseFns(**dict.fromkeys(flags, fire_parser.DefaultParseValue))(fn)
+
+    return decorate
+
+
 #: Keys ``install.ps1`` rewrites inside the packaged CSV with absolute paths, so the
 #: file's value is more specific than the registry's and has to survive the merge.
 _INSTALLER_PATCHED_PARAMS = frozenset({"cp3_python", "cp3_env_path"})
@@ -448,6 +468,31 @@ class CSVParityBFS2CLI:
         """
         return self._base.assistant_mcp(*args, **kwargs)
 
+    # --- interactive Data Viewer (P3-10)
+    def data_viewer(
+        self,
+        project: str = "",
+        project_roots: str | Sequence[str] = "",
+        workspace: str = "",
+        chain: str = "",
+        mode: str = "auto",
+        port: int = 0,
+        debug: bool = False,
+    ) -> int:
+        # Fire only routes commands defined on the console class, and builds `--help` from this
+        # signature and docstring, so both mirror BFS2CLI.data_viewer rather than taking *args.
+        return self._base.data_viewer(
+            project,
+            project_roots=project_roots,
+            workspace=workspace,
+            chain=chain,
+            mode=mode,
+            port=port,
+            debug=debug,
+        )
+
+    data_viewer.__doc__ = _BaseBFS2CLI.data_viewer.__doc__
+
     # --- profiling (W6)
     def profile(self, project: str, params_csv: str = "", verbose: bool = False, **overrides: Any) -> int:
         # Fire only routes commands defined on the console class, and builds `--help` from this
@@ -455,6 +500,73 @@ class CSVParityBFS2CLI:
         return self._base.profile(project, params_csv=params_csv, verbose=verbose, **overrides)
 
     profile.__doc__ = _BaseBFS2CLI.profile.__doc__
+
+    # --- batch-effect QC report and batch correction (P3-13)
+    # Text options arrive as typed: a control label 1.50 or 0 is text in the table, and so is a qc_* cell.
+    @_text_as_typed("verbose")
+    def qc_report(
+        self,
+        project: str,
+        project_roots: str | Sequence[str] = "",
+        output_dir: str = "",
+        params_csv: str = "",
+        verbose: bool = False,
+        **overrides: Any,
+    ) -> int:
+        # Fire only routes commands defined on the console class, and builds `--help` from this
+        # signature and docstring, so both mirror BFS2CLI.qc_report rather than taking *args.
+        return self._base.qc_report(
+            project,
+            project_roots=project_roots,
+            output_dir=output_dir,
+            params_csv=params_csv,
+            verbose=verbose,
+            **overrides,
+        )
+
+    qc_report.__doc__ = _BaseBFS2CLI.qc_report.__doc__
+
+    @_text_as_typed("verbose")
+    def batch_correct(
+        self,
+        project_roots: str | Sequence[str],
+        method: str = "robust_z",
+        group: str = "",
+        exclude_columns: str | Sequence[str] = "",
+        batch_column: str | Sequence[str] = "auto",
+        batch_map: str = "",
+        chain: str = "",
+        feature_families: str | Sequence[str] = "all",
+        control_column: str = "",
+        control_label: str = "",
+        covariates: str | Sequence[str] = "",
+        reference_batch: str = "",
+        predictions_name: str = "",
+        workspace: str = "default",
+        output_dir: str = "",
+        verbose: bool = False,
+    ) -> int:
+        # Mirrors BFS2CLI.batch_correct for Fire's routing and --help (see qc_report above).
+        return self._base.batch_correct(
+            project_roots,
+            method=method,
+            group=group,
+            exclude_columns=exclude_columns,
+            batch_column=batch_column,
+            batch_map=batch_map,
+            chain=chain,
+            feature_families=feature_families,
+            control_column=control_column,
+            control_label=control_label,
+            covariates=covariates,
+            reference_batch=reference_batch,
+            predictions_name=predictions_name,
+            workspace=workspace,
+            output_dir=output_dir,
+            verbose=verbose,
+        )
+
+    batch_correct.__doc__ = _BaseBFS2CLI.batch_correct.__doc__
 
     def classifier_benchmark(
         self,

@@ -2571,20 +2571,32 @@ def extract_scenes_to_tiff(
 
                         _max_ch = max([crop_roi_channel, *z_detect_channels])
                         _meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(_max_ch + 1)]
-                        # BR path: params override, else the per-file br_path from the file list.
-                        _br_path = params.get("black_reference_path") or params.get("br_path")
+                        # BR path: the per-file br_path from the file list, else the run's setting
+                        # (the per-file value overrides the global one, as in the orchestrator).
+                        # When the file's rows name scenes, only ref_scene's row counts: the first
+                        # row may be another scene's, with another reference. Rows that name no
+                        # scene number (a legacy per-file list) apply to the whole file. Among numbered
+                        # rows a blank one is scene 0, as for the crop coordinates above; a word such as
+                        # "all" is no scene number.
+                        _br_path = None
+                        _flc = params.get("file_list_csv", "")
+                        if _flc and Path(_flc).exists():
+                            try:
+                                _fldf = pd.read_csv(_flc)
+                                _fr = _fldf[_fldf["path"] == raw_path_str]
+                                _scol = next((c for c in ("scene_index", "scene") if c in _fr.columns), None)
+                                if _scol is not None:
+                                    _sn = pd.to_numeric(_fr[_scol], errors="coerce")
+                                    if _sn.notna().any():
+                                        _fr = _fr[_sn.mask(_fr[_scol].isna(), 0) == ref_scene]
+                                if len(_fr) and "br_path" in _fr.columns:
+                                    _bv = _fr.iloc[0]["br_path"]
+                                    if pd.notna(_bv) and str(_bv).strip():
+                                        _br_path = str(_bv).strip()
+                            except Exception:  # noqa: BLE001
+                                pass
                         if not _br_path:
-                            _flc = params.get("file_list_csv", "")
-                            if _flc and Path(_flc).exists():
-                                try:
-                                    _fldf = pd.read_csv(_flc)
-                                    _fr = _fldf[_fldf["path"] == raw_path_str]
-                                    if len(_fr) and "br_path" in _fr.columns:
-                                        _bv = _fr.iloc[0]["br_path"]
-                                        if pd.notna(_bv) and str(_bv).strip():
-                                            _br_path = str(_bv).strip()
-                                except Exception:  # noqa: BLE001
-                                    pass
+                            _br_path = params.get("black_reference_path") or params.get("br_path")
                         _br_path = str(_br_path).strip() if _br_path else None
                         crop_coords, orig_dims, cropped_dims = br_subtract_and_crop(
                             ref_volume,

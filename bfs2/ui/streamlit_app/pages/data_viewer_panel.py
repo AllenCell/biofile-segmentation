@@ -13,14 +13,41 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import streamlit as st
 
 from bfs2.analytics.track_data import discover_sources
+from bfs2.analytics.workspace import comparison_name, workspaces_home
 from bfs2.visualization import ipc
 
-__all__ = ["build_dashboard_launch_args", "render_data_viewer_launcher"]
+from ..assistant_panel import pressed_by_assistant
+
+__all__ = [
+    "build_dashboard_launch_args",
+    "compare_candidates",
+    "comparison_home",
+    "render_data_viewer_launcher",
+]
+
+
+def comparison_home(roots: Sequence[str | Path]) -> Path:
+    """The folder a comparison window of ``roots`` keeps its presets, logs and IPC in (never a project).
+
+    The same folder the launched viewer derives (``launch.build_config``), so the
+    panel finds the window's heartbeat there.
+    """
+    return workspaces_home() / comparison_name(roots)
+
+
+def compare_candidates(parent: str | Path, current: str | Path) -> list[str]:
+    """Projects (with a features table) inside ``parent``, the current project first, as posix paths."""
+    from bfs2.ui.dashboard.batch_qc_panel import discover_projects
+
+    here = Path(current).resolve().as_posix()
+    found = discover_projects([parent]) if str(parent).strip() else []
+    return list(dict.fromkeys([here, *found]))
 
 
 def build_dashboard_launch_args(
@@ -37,6 +64,8 @@ def build_dashboard_launch_args(
     annotation_add_timestamp: bool = True,
     annotation_file: str = "",
     debug: bool = False,
+    project_roots: Sequence[str | Path] = (),
+    chain: str = "",
 ) -> list[str]:
     """Build the ``-m bfs2.ui.dashboard.launch`` argument list (pure).
 
@@ -47,12 +76,17 @@ def build_dashboard_launch_args(
     Data Viewer's napari opens with the cell-annotation interface + training set.
     They are placed BEFORE the ``--image-dirs``/``--mask-dirs`` lists (which use
     ``nargs="*"``) so argparse can't swallow a scalar flag value into a dir list.
+
+    Two or more ``project_roots`` open a comparison of them (``--project-roots``,
+    a list like the dir lists, so it goes after every scalar flag, ``--chain``
+    included) instead of ``project_root``.
     """
+    roots = list(dict.fromkeys(str(r).replace("\\", "/") for r in project_roots))
+    target = ["--project-root", str(project_root).replace("\\", "/")] if len(roots) < 2 else []
     args = [
         "-m",
         "bfs2.ui.dashboard.launch",
-        "--project-root",
-        str(project_root).replace("\\", "/"),
+        *target,
         "--source-type",
         source_type if source_type in {"tif", "zarr"} else "tif",
         "--session-id",
@@ -70,6 +104,11 @@ def build_dashboard_launch_args(
             args.extend(["--annotation-file", str(annotation_file).replace("\\", "/")])
     if debug:
         args.append("--debug")
+    if chain and len(roots) >= 2:
+        args.extend(["--chain", chain])
+    if len(roots) >= 2:
+        args.append("--project-roots")
+        args.extend(roots)
     if image_dirs:
         args.append("--image-dirs")
         args.extend(str(d).replace("\\", "/") for d in image_dirs)
@@ -133,7 +172,10 @@ def render_data_viewer_launcher(
 
     with col1:
         label = "Update Data Viewer" if alive else "Open Data Viewer"
-        if st.button(label, key=f"dv_open_{session_id}", width="stretch"):
+        # Claude presses it (tools.TOOL_BUTTONS["open_data_viewer"]) only when the user's message asked.
+        if st.button(label, key=f"dv_open_{session_id}", width="stretch") or pressed_by_assistant(
+            f"dv_open_{session_id}"
+        ):
             if alive:
                 ipc.write_dashboard_command(
                     project_root,
@@ -177,3 +219,89 @@ def render_data_viewer_launcher(
                     pass
                 st.session_state.pop(proc_key, None)
             st.toast("Stopped Data Viewer.")
+
+    _render_compare_projects(project_root, image_dirs, mask_dirs, source_type, session_id)
+
+
+def _render_compare_projects(
+    project_root: Path,
+    image_dirs: list[Path],
+    mask_dirs: list[Path],
+    source_type: str,
+    session_id: str,
+) -> None:
+    """The "Compare projects" picker: open (or update) one Data Viewer over several projects."""
+    if not st.toggle(
+        "Compare projects",
+        key=f"dv_cmp_on_{session_id}",
+        help="Open one Data Viewer over several projects (e.g. the same plate imaged at several laser powers). "
+        "Nothing is written into the projects.",
+    ):
+        return
+    from bfs2.ui.dashboard.batch_qc_panel import common_chains, preferred_chain
+
+    parent = st.text_input(
+        "Folder holding the projects", value=Path(project_root).parent.as_posix(), key=f"dv_cmp_parent_{session_id}"
+    )
+    options = compare_candidates(parent, project_root)
+    picked_key = f"dv_cmp_projects_{session_id}"
+    # Drop a remembered pick the folder no longer offers before the widget is built.
+    if picked_key in st.session_state:
+        st.session_state[picked_key] = [p for p in st.session_state[picked_key] if p in options]
+    picked = st.multiselect(
+        "Projects",
+        options=options,
+        default=None if picked_key in st.session_state else options[:1],
+        format_func=lambda p: Path(p).name,
+        key=picked_key,
+    )
+    shared, _per_root = common_chains(picked) if picked else ([], {})
+    chain_key = f"dv_cmp_chain_{session_id}"
+    if st.session_state.get(chain_key) not in shared:
+        st.session_state.pop(chain_key, None)
+    preferred = preferred_chain(shared)
+    chain = st.selectbox(
+        "Features chain",
+        options=shared,
+        index=shared.index(preferred) if preferred in shared else None,
+        key=chain_key,
+        help="Every project is read on this preprocessing chain (non-denoised first for intensities).",
+    )
+    if len(picked) < 2:
+        st.caption("Pick two or more projects.")
+        return
+    if not shared:
+        st.warning("These projects have no features chain in common; pick projects measured on the same chain.")
+        return
+    live_key = f"dv_cmp_home_{session_id}"
+    live_home = st.session_state.get(live_key)
+    alive = bool(live_home) and ipc.is_alive(live_home, session_id, "dashboard")
+    label = "Update comparison" if alive else "Open comparison"
+    if st.button(label, key=f"dv_cmp_open_{session_id}", width="stretch"):
+        if alive:
+            ipc.write_dashboard_command(
+                live_home,
+                session_id,
+                action="set_sources",
+                image_dirs=[str(d) for d in image_dirs],
+                mask_dirs=[str(d) for d in mask_dirs],
+                source_type=source_type,
+                project_roots=list(picked),
+                chain=chain or "",
+            )
+            st.toast(f"Sent {len(picked)} projects to the running comparison.")
+        else:
+            args = build_dashboard_launch_args(
+                project_root,
+                image_dirs,
+                mask_dirs,
+                source_type,
+                session_id,
+                project_roots=picked,
+                chain=chain or "",
+            )
+            creationflags = subprocess.CREATE_NEW_CONSOLE if hasattr(subprocess, "CREATE_NEW_CONSOLE") else 0
+            proc = subprocess.Popen([sys.executable, *args], creationflags=creationflags)  # noqa: S603
+            st.session_state[f"dv_cmp_proc_{session_id}"] = proc
+            st.session_state[live_key] = comparison_home(picked).as_posix()
+            st.toast(f"Opening a Data Viewer over {len(picked)} projects…")
