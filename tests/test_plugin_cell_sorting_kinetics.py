@@ -25,6 +25,8 @@ from bfs2.plugins.plugin_cell_sorting_kinetics import (
     _plot_dashboard,
     _plot_morans_i,
     _plot_sorting_index,
+    _read_features,
+    _segmentation_channel,
 )
 
 # ============================================================================
@@ -265,7 +267,7 @@ class TestLoadAndMerge:
             ],
         )
 
-        df, ca, cb = _load_and_merge(cls_path, feat_path, 0.0, "", "")
+        df, ca, cb = _load_and_merge(cls_path, _read_features(feat_path), 0.0, "", "")
         assert len(df) == 3
         assert ca == "GFP"  # most frequent
         assert cb == "RFP"
@@ -290,7 +292,7 @@ class TestLoadAndMerge:
             ],
         )
 
-        df, ca, cb = _load_and_merge(cls_path, feat_path, 0.0, "", "")
+        df, ca, cb = _load_and_merge(cls_path, _read_features(feat_path), 0.0, "", "")
         assert {ca, cb} == {"A", "B"}
 
     def test_confidence_filter(self, tmp_path):
@@ -310,7 +312,7 @@ class TestLoadAndMerge:
             [{"object_id": i, "timepoint": 0, "centroid_z": 0, "centroid_y": i, "centroid_x": 0} for i in range(1, 4)],
         )
 
-        df, _, _ = _load_and_merge(cls_path, feat_path, 0.5, "A", "B")
+        df, _, _ = _load_and_merge(cls_path, _read_features(feat_path), 0.5, "A", "B")
         assert len(df) == 2  # cell 1 filtered out by confidence
 
     def test_gpu_centroid_um_columns_preferred(self, tmp_path):
@@ -339,20 +341,18 @@ class TestLoadAndMerge:
             ],
         )
 
-        df, _, _ = _load_and_merge(cls_path, feat_path, 0.0, "A", "B")
+        df, _, _ = _load_and_merge(cls_path, _read_features(feat_path), 0.0, "A", "B")
         assert "cz" in df.columns
         assert "cy" in df.columns
         assert "cx" in df.columns
 
     def test_missing_file(self, tmp_path):
-        with pytest.raises(FileNotFoundError):
-            _load_and_merge(
-                tmp_path / "nonexistent.csv",
-                tmp_path / "also_nonexistent.csv",
-                0.0,
-                "",
-                "",
-            )
+        import pandas as pd
+
+        with pytest.raises(FileNotFoundError, match="Classification file not found"):
+            _load_and_merge(tmp_path / "nonexistent.csv", pd.DataFrame(), 0.0, "", "")
+        with pytest.raises(FileNotFoundError, match="Features file not found"):
+            _read_features(tmp_path / "also_nonexistent.csv")
 
 
 # ============================================================================
@@ -727,7 +727,7 @@ def test_recipe_rejects_ambiguous_sorting_inputs(tmp_path, case):
     classification.to_csv(cpath, index=False)
     features.to_csv(fpath, index=False)
     with pytest.raises(ValueError):
-        _load_and_merge(cpath, fpath, 0, "A", "B")
+        _load_and_merge(cpath, _read_features(fpath), 0, "A", "B")
 
 
 def test_recipe_uses_complete_physical_coordinate_family(tmp_path):
@@ -747,7 +747,7 @@ def test_recipe_uses_complete_physical_coordinate_family(tmp_path):
     cpath, fpath = tmp_path / "predictions.csv", tmp_path / "features.csv"
     classification.to_csv(cpath, index=False)
     features.to_csv(fpath, index=False)
-    merged, _, _ = _load_and_merge(cpath, fpath, 0, "A", "B")
+    merged, _, _ = _load_and_merge(cpath, _read_features(fpath), 0, "A", "B")
     assert merged.attrs["coordinate_units"] == "um"
     assert merged["cz"].tolist() == [2, 4]
 
@@ -925,6 +925,78 @@ class TestIntensityClassSource:
         assert replay.success, replay.error_message
         pd.testing.assert_frame_equal(pd.read_csv(replay.output_paths["kinetics_csv"]), kinetics)
 
+    def test_a_blank_features_file_reads_the_projects_own_table(self, tmp_path):
+        """The table is named after the chain the features stage measured; a recipe cannot ship that path."""
+        import os
+
+        import pandas as pd
+
+        features_dir = tmp_path / "features"
+        features_dir.mkdir()
+        older = features_dir / "Raw_Crop_features.parquet"
+        _intensity_features().iloc[:0].to_parquet(older)  # an older table for another chain
+        os.utime(older, (1, 1))
+        _intensity_features().to_parquet(features_dir / "FixedOffsetCorrected_Denoised_Crop_features.parquet")
+        pd.DataFrame({"Parameter": ["x"], "Value": ["1"]}).to_csv(features_dir / "processing_parameters.csv")
+        pd.DataFrame({"object_id": [1]}).to_csv(features_dir / "Raw_Crop_features_structure_nellie_C0.csv")
+        (features_dir / "Crop_features.csv").mkdir()  # a directory named like a table is never read
+
+        result = CellSortingKineticsPlugin().run(_intensity_run_params(Path("unused"), features_file=""), tmp_path, {})
+
+        assert result.success, result.error_message
+        kinetics = pd.read_csv(result.output_paths["kinetics_csv"])
+        assert kinetics["n_cells_A"].tolist() == [N_PER_CLASS, N_PER_CLASS]
+
+    def test_a_blank_features_file_without_a_table_says_to_run_features(self, tmp_path):
+        (tmp_path / "features").mkdir()
+
+        result = CellSortingKineticsPlugin().run(_intensity_run_params(Path("unused"), features_file=""), tmp_path, {})
+
+        assert not result.success
+        assert "run the features stage first" in result.error_message
+
+    def test_run_reads_the_features_table_once(self, tmp_path, monkeypatch):
+        """Classes and centroids come from one read, even when a features run rewrites the table mid-run."""
+        import pandas as pd
+
+        features_path = tmp_path / "features.csv"
+        _intensity_features().to_csv(features_path, index=False)
+        read_features = csk._read_features
+        reads = []
+
+        def read_then_rewrite(path):
+            frame = read_features(path)
+            reads.append(path)
+            # Same object ids and timepoints, every object 1000 um from the next: read again, no cell has a neighbor.
+            frame.assign(gpu_centroid_y_um=1000.0 * frame["object_id"]).to_csv(path, index=False)
+            return frame
+
+        monkeypatch.setattr(csk, "_read_features", read_then_rewrite)
+
+        result = CellSortingKineticsPlugin().run(_intensity_run_params(features_path), tmp_path, {})
+
+        assert len(reads) == 1
+        assert result.success, result.error_message
+        kinetics = pd.read_csv(result.output_paths["kinetics_csv"])
+        assert (kinetics["n_edges"] > 0).all()  # the centroids of the table the classes came from
+
+    def test_run_with_plain_centroids_needs_no_file_beside_the_table(self, tmp_path, monkeypatch):
+        """Only a table without a plain centroid triplet looks up the segmentation channel next to it."""
+        features_path = tmp_path / "features.csv"
+        _intensity_features().to_csv(features_path, index=False)
+        read_features = csk._read_features
+
+        def read_then_remove(path):
+            frame = read_features(path)
+            path.unlink()  # a later run or a cleanup removes the table after this run has read it
+            return frame
+
+        monkeypatch.setattr(csk, "_read_features", read_then_remove)
+
+        result = CellSortingKineticsPlugin().run(_intensity_run_params(features_path), tmp_path, {})
+
+        assert result.success, result.error_message
+
     def test_run_intensity_mode_drops_uncertain_objects(self, tmp_path):
         import pandas as pd
 
@@ -969,7 +1041,7 @@ class TestIntensityClassSource:
         assert not (
             tmp_path / "plugin_output" / "cell_sorting_kinetics" / "tables" / "intensity_predictions.csv"
         ).exists()
-        merged, _, _ = _load_and_merge(predictions_path, features_path, 0.0, "A", "B")
+        merged, _, _ = _load_and_merge(predictions_path, _read_features(features_path), 0.0, "A", "B")
         assert sorted(merged.loc[merged["predicted_class"] == "A", "object_id"].unique()) == list(range(7, 13))
         kinetics = pd.read_csv(result.output_paths["kinetics_csv"])
         assert kinetics["n_cells_A"].tolist() == [N_PER_CLASS, N_PER_CLASS]
@@ -999,6 +1071,7 @@ class TestIntensityClassSource:
         plugin = CellSortingKineticsPlugin()
 
         assert plugin.validate_inputs({"class_source": "intensity", "features_file": "f.csv"}, {}) is None
+        assert plugin.validate_inputs({"class_source": "intensity", "features_file": ""}, {}) is None  # finds its own
         assert "Classification CSV" in plugin.validate_inputs({"class_source": "predictions", "features_file": "f"}, {})
         assert "Class source must be one of" in plugin.validate_inputs(
             {"class_source": "ratio", "features_file": "f"}, {}
@@ -1131,7 +1204,14 @@ def _merge_bfs_table(tmp_path: Path, features):
     )
     predictions_path = tmp_path / "predictions.csv"
     predictions.to_csv(predictions_path, index=False)
-    merged, _, _ = _load_and_merge(predictions_path, features_path, 0.0, "A", "B")
+    merged, _, _ = _load_and_merge(
+        predictions_path,
+        _read_features(features_path),
+        0.0,
+        "A",
+        "B",
+        features_path=features_path,
+    )
     return merged
 
 
@@ -1270,8 +1350,12 @@ def test_load_and_merge_reads_numeric_looking_predicted_classes_as_names(tmp_pat
         {"object_id": [1, 2, 3], "timepoint": [0, 0, 0], "centroid_z": 0, "centroid_y": [0, 1, 2], "centroid_x": 0}
     ).to_csv(tmp_path / "features.csv", index=False)
 
-    merged, class_a, class_b = _load_and_merge(tmp_path / "predictions.csv", tmp_path / "features.csv", 0.0, "0", "1")
-    _, auto_a, auto_b = _load_and_merge(tmp_path / "predictions.csv", tmp_path / "features.csv", 0.0, "", "")
+    merged, class_a, class_b = _load_and_merge(
+        tmp_path / "predictions.csv", _read_features(tmp_path / "features.csv"), 0.0, "0", "1"
+    )
+    _, auto_a, auto_b = _load_and_merge(
+        tmp_path / "predictions.csv", _read_features(tmp_path / "features.csv"), 0.0, "", ""
+    )
 
     assert (class_a, class_b) == ("0", "1")
     assert (auto_a, auto_b) == ("1", "0")  # auto-detected, most frequent first, still names
@@ -1290,9 +1374,11 @@ def test_load_and_merge_keeps_missing_value_tokens_as_class_names_and_blank_cell
     ).to_csv(tmp_path / "features.csv", index=False)
 
     merged, class_a, class_b = _load_and_merge(
-        tmp_path / "predictions.csv", tmp_path / "features.csv", 0.0, "NA", "None"
+        tmp_path / "predictions.csv", _read_features(tmp_path / "features.csv"), 0.0, "NA", "None"
     )
-    _, auto_a, auto_b = _load_and_merge(tmp_path / "predictions.csv", tmp_path / "features.csv", 0.0, "", "")
+    _, auto_a, auto_b = _load_and_merge(
+        tmp_path / "predictions.csv", _read_features(tmp_path / "features.csv"), 0.0, "", ""
+    )
 
     assert (class_a, class_b) == ("NA", "None")
     assert (auto_a, auto_b) == ("NA", "None")  # the three blank cells are unclassified, not a class
@@ -1303,4 +1389,4 @@ def test_load_and_merge_keeps_missing_value_tokens_as_class_names_and_blank_cell
         "object_id,timepoint,predicted_class\nNA,0,NA\n2,0,None\n", encoding="utf-8"
     )
     with pytest.raises(ValueError, match="unique nonempty"):
-        _load_and_merge(tmp_path / "predictions.csv", tmp_path / "features.csv", 0.0, "NA", "None")
+        _load_and_merge(tmp_path / "predictions.csv", _read_features(tmp_path / "features.csv"), 0.0, "NA", "None")
