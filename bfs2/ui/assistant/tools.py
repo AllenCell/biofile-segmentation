@@ -15,6 +15,7 @@ Nothing here calls Streamlit: the tools run on the MCP server's worker threads.
 
 from __future__ import annotations
 
+import csv
 import enum
 import functools
 import logging
@@ -676,6 +677,93 @@ _FLOAT_RE = re.compile(r"-?(?:\d+\.\d*|\d*\.\d+)(?:[eE]-?\d+)?")
 _URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _TRUE = {"true", "1", "yes", "on"}
 _FALSE = {"false", "0", "no", "off"}
+#: The columns a file-list CSV may name its images in, in the order a run resolves them: the run
+#: renames 'File Path' to 'path' when there is no 'path', and `bfs batch` reads the rest in this order.
+_PATH_COLUMNS = ("scene_path", "path", "File Path", "file_path", "input_path")
+#: How many of the file list's selected rows, and of the other lists beside it, bfs_status shows
+#: (the status is sent every turn).
+FILE_LIST_ROWS_SHOWN = 10
+OTHER_FILE_LISTS_SHOWN = 5
+
+
+def _file_list_source(params: dict[str, str]) -> str | None:
+    """The file-list CSV a 'CSV File of Paths' project reads ("" when none is set); None in any other mode."""
+    if params.get("input_mode") != "CSV File of Paths":
+        return None
+    return params.get("file_list_csv") or params.get("raw") or ""
+
+
+def _file_list_rows(path: Path, active: Path) -> int | None:
+    """The row count of a regular CSV other than ``active`` that names images in a path column; None for
+    the active list under any name, a pipe or other non-file, or any other or unreadable CSV.
+
+    Only the header is parsed into a frame and the records counted by streaming, since bfs_status runs
+    every turn and the folder may hold large tables that are not file lists."""
+    try:
+        if not path.is_file() or path.samefile(active):
+            return None
+        if not any(c in pd.read_csv(path, nrows=0).columns for c in _PATH_COLUMNS):
+            return None
+        with open(path, encoding="utf-8", errors="replace", newline="") as handle:
+            # Skip blank and whitespace-only lines, as pandas does; a line of empty fields is a row.
+            return max(sum(1 for r in csv.reader(handle) if len(r) > 1 or "".join(r).strip()) - 1, 0)
+    except (OSError, ValueError, csv.Error):
+        return None
+
+
+def _file_name(path: str) -> str:
+    """The last component of a local, UNC or Windows path, or of a URL's path: never its authority
+    (user:password@host) or its query or fragment (a signature), so "" for a URL with no path. Never
+    raises, unlike urlsplit on a malformed host."""
+    if _URL_SCHEME.match(url := path.strip()):
+        # The authority runs from '://' to the first '/', '?' or '#'; the path from there to '?' or '#'.
+        path = re.split(r"[?#]", url, maxsplit=1)[0].split("://", 1)[1].partition("/")[2]
+    return path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+
+
+def file_list_summary(source: str) -> dict[str, Any]:
+    """What a file list restricts a run to: its row and selected-row counts, the first selected rows'
+    file, scene and timepoint range as written (blank: every scene or timepoint), and the other file
+    lists in its folder. A list that cannot be read is reported here, never raised."""
+    if not source:
+        return {"error": "The project is in file-list mode but file_list_csv is blank."}
+    listing = Path(source)
+    try:
+        if not listing.is_file():
+            return {"error": f"{source} is not a local file."}
+        frame = pd.read_csv(listing, dtype=str, keep_default_na=False)
+    except (OSError, ValueError) as exc:
+        return {"error": f"{source} could not be read ({type(exc).__name__}: {exc})."}
+    column = next((c for c in _PATH_COLUMNS if c in frame.columns), None)
+    if column is None:
+        return {"error": f"{source} has no path column (columns: {', '.join(map(str, frame.columns))})."}
+    chosen = frame
+    if "selected" in frame.columns:
+        chosen = frame[frame["selected"].str.strip().str.lower().isin(_TRUE)]
+    # `bfs batch` reads a row's scene from 'scene', else from 'scene_index'.
+    shown = [
+        {
+            "file": _file_name(row[column]),
+            "scene": next((row[c].strip() for c in ("scene", "scene_index") if row.get(c, "").strip()), ""),
+            "tp_start": row.get("tp_start", "").strip(),
+            "tp_end": row.get("tp_end", "").strip(),
+        }
+        for _, row in chosen.head(FILE_LIST_ROWS_SHOWN).iterrows()
+    ]
+    others = [
+        {"name": p.name, "rows": rows}
+        for p in sorted(listing.parent.glob("*.csv"))
+        if (rows := _file_list_rows(p, listing)) is not None
+    ]
+    summary: dict[str, Any] = {
+        "rows": len(frame),
+        "selected": len(chosen),
+        "first_selected_rows": shown,
+        "other_lists": others[:OTHER_FILE_LISTS_SHOWN],
+    }
+    if len(others) > OTHER_FILE_LISTS_SHOWN:
+        summary["other_lists_total"] = len(others)
+    return summary
 
 
 def _profile_descriptions() -> dict[str, str]:
@@ -1306,7 +1394,7 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
     # ------------------------------------------------------------------ inspect
     @structured_errors
     def bfs_status(self) -> dict[str, Any]:
-        """Project overview: input path and mode, channel and calibration settings, which stages have outputs on disk, which stages the Pipeline page runs, pending proposals, the run mode the user chose, the Pipeline page's run and every background job (yours and the pages'). Call this first."""
+        """Project overview: input path and mode, the file list's rows (counts; the first selected rows' file, scene, tp_start and tp_end as written, a blank scene or tp meaning all; other lists beside it), channel and calibration settings, which stages have outputs on disk, which stages the Pipeline page runs, pending proposals, the run mode the user chose, the Pipeline page's run and every background job (yours and the pages'). Call this first."""
         from bfs2.ui.streamlit_app.state import auto_detect_completed_stages
 
         params = self.session.current_params()
@@ -1339,6 +1427,9 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
             "pipeline_run": self._pipeline_view(),
             "jobs": [self._job_view(job, log_lines=3) for job in jobs_for_project(self.project_root)],
         }
+        source = _file_list_source(params)
+        if source is not None:
+            status["file_list"] = file_list_summary(source)
         if status["project_is_default"]:
             status["note"] = (
                 "No project folder is chosen (BFS2's default folder). Once you know the input, set one with "
@@ -3093,11 +3184,11 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
 
     def _first_input(self, params: dict[str, str] | None = None) -> str | None:
         params = params if params is not None else self.session.current_params()
-        if params.get("input_mode") == "CSV File of Paths":
-            source = params.get("file_list_csv") or params.get("raw")
+        source = _file_list_source(params)
+        if source is not None:
             if source and Path(source).is_file():
                 frame = pd.read_csv(source, dtype=str, keep_default_na=False)
-                for column in ("scene_path", "path", "file_path", "input_path", "File Path"):
+                for column in _PATH_COLUMNS:
                     if column in frame.columns and len(frame):
                         return str(frame.iloc[0][column])
             return None
@@ -3108,8 +3199,8 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
     ) -> Path:
         """Materialize the project's input as the dataset CSV ``bfs batch`` reads, optionally cut down to a trial subset."""
         params = self.session.current_params()
-        if params.get("input_mode") == "CSV File of Paths":
-            source = params.get("file_list_csv") or params.get("raw") or ""
+        source = _file_list_source(params)
+        if source is not None:
             if not source or not Path(source).is_file():
                 raise ValueError("The project is in file-list mode but file_list_csv does not point at a CSV.")
             frame = pd.read_csv(source, dtype=str, keep_default_na=False)

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -260,6 +263,153 @@ def test_status_reports_input_outputs_and_jobs(tools):
     assert out["ok"] and out["input"]["raw"] == "D:/data/a.nd2" and out["input"]["nuclei_channel_index"] == "1"
     assert "preprocessing" in out["stages_with_outputs"]
     assert "segment" in out["pipeline_stages_enabled"]
+    assert "file_list" not in out, "a single-path project reads no file list"
+
+
+def _use_file_list(tools, source):
+    update_params_in_csv(tools.session.params_csv, {"input_mode": "CSV File of Paths", "file_list_csv": str(source)})
+
+
+def test_status_shows_the_scenes_and_timepoints_the_file_list_runs_and_the_lists_beside_it(tools):
+    # The shape `bfs recipes prepare` writes: a one-row test list beside the full list.
+    lists = tools.project_root / "paths_csv"
+    lists.mkdir()
+    (lists / "file_list.csv").write_text(
+        "path,selected,tp_start,tp_end,scene\ns3://bucket/plate/x.nd2,True,1,30,0\n", encoding="utf-8"
+    )
+    full = "".join(f"s3://bucket/plate/x.nd2,True,,,{i}\n" for i in range(25))
+    (lists / "file_list_full.csv").write_text("path,selected,tp_start,tp_end,scene\n" + full, encoding="utf-8")
+    (lists / "notes.csv").write_text("a,b\n1,2\n", encoding="utf-8")  # no path column: not a file list
+    _use_file_list(tools, lists / "file_list.csv")
+    summary = tools.bfs_status()["file_list"]
+    assert summary["rows"] == 1 and summary["selected"] == 1
+    assert summary["first_selected_rows"] == [{"file": "x.nd2", "scene": "0", "tp_start": "1", "tp_end": "30"}]
+    assert summary["other_lists"] == [{"name": "file_list_full.csv", "rows": 25}]
+
+
+def test_status_shows_only_selected_rows_capped_and_reads_scene_index(tools):
+    rows = "".join(f"D:\\data\\plate\\well{i}.czi,{i > 0},{i}\n" for i in range(23))
+    source = tools.project_root / "files.csv"
+    source.write_text("path,selected,scene_index\n" + rows, encoding="utf-8")
+    _use_file_list(tools, source)
+    summary = tools.bfs_status()["file_list"]
+    assert summary["rows"] == 23 and summary["selected"] == 22
+    shown = summary["first_selected_rows"]
+    assert len(shown) == 10
+    assert shown[0] == {"file": "well1.czi", "scene": "1", "tp_start": "", "tp_end": ""}, "blank = every timepoint"
+    assert summary["other_lists"] == []
+
+
+def test_status_reports_an_unreadable_file_list_instead_of_failing(tools):
+    _use_file_list(tools, tools.project_root / "paths_csv" / "missing.csv")
+    out = tools.bfs_status()
+    assert out["ok"] and "missing.csv" in out["file_list"]["error"]
+    (tools.project_root / "bad.csv").write_text("x,y\n1,2\n", encoding="utf-8")
+    _use_file_list(tools, tools.project_root / "bad.csv")
+    assert "path column" in tools.bfs_status()["file_list"]["error"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX permissions; root ignores them")
+def test_status_reports_a_file_list_behind_an_untraversable_folder_instead_of_failing(tools):
+    locked = tools.project_root / "locked"
+    locked.mkdir()
+    (locked / "file_list.csv").write_text("path\nx.nd2\n", encoding="utf-8")
+    _use_file_list(tools, locked / "file_list.csv")
+    # Path.is_file() raises PermissionError under a folder it may not traverse (3.13; 3.14 returns False).
+    locked.chmod(0)
+    try:
+        out = tools.bfs_status()
+    finally:
+        locked.chmod(0o700)
+    assert out["ok"] and str(locked / "file_list.csv") in out["file_list"]["error"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are POSIX-only")
+def test_status_skips_a_named_pipe_beside_the_file_list_instead_of_blocking_on_it(tools):
+    lists = tools.project_root / "paths_csv"
+    lists.mkdir()
+    (lists / "file_list.csv").write_text("path\nx.nd2\n", encoding="utf-8")
+    pipe = lists / "pipe.csv"
+    os.mkfifo(pipe)  # opening it to read blocks until something opens it to write
+    out: list[dict] = []
+    reader = threading.Thread(
+        target=lambda: out.append(tools_mod.file_list_summary(str(lists / "file_list.csv"))), daemon=True
+    )
+    reader.start()
+    reader.join(10)
+    if reader.is_alive():
+        with contextlib.suppress(OSError):  # release the blocked open so the thread can end
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+        pytest.fail("file_list_summary blocked opening a named pipe beside the file list")
+    assert out[0]["other_lists"] == []
+
+
+def test_status_counts_a_sibling_list_in_records_as_the_active_list_is_counted(tools):
+    lists = tools.project_root / "paths_csv"
+    lists.mkdir()
+    (lists / "file_list.csv").write_text("path\nx.nd2\n", encoding="utf-8")
+    full = lists / "file_list_full.csv"
+    full.write_text('path,note\nx.nd2,"two\nlines"\n   \n,\n', encoding="utf-8")
+    _use_file_list(tools, lists / "file_list.csv")
+    rows = len(pd.read_csv(full, dtype=str, keep_default_na=False))
+    assert rows == 2, "a quoted newline ends no record and a blank line is no row; an all-empty one is"
+    assert tools.bfs_status()["file_list"]["other_lists"] == [{"name": "file_list_full.csv", "rows": rows}]
+
+
+def test_status_does_not_list_the_active_file_list_again_under_another_name(tools):
+    lists = tools.project_root / "paths_csv"
+    lists.mkdir()
+    (lists / "file_list.csv").write_text("path\nx.nd2\n", encoding="utf-8")
+    # A second name for the same file, as a differently cased spelling is on a case-insensitive volume.
+    (lists / "alias.csv").hardlink_to(lists / "file_list.csv")
+    _use_file_list(tools, lists / "file_list.csv")
+    assert tools.bfs_status()["file_list"]["other_lists"] == []
+
+
+def test_status_previews_the_column_the_run_reads_when_a_list_names_file_path_and_File_Path(tools):
+    source = tools.project_root / "files.csv"
+    source.write_text("file_path,File Path\nD:/a.nd2,D:/b.nd2\n", encoding="utf-8")
+    _use_file_list(tools, source)
+    # The run renames 'File Path' to 'path', and `bfs batch` reads 'path' before 'file_path'.
+    assert pd.read_csv(tools._dataset_csv(name="t"), dtype=str)["path"][0] == "D:/b.nd2"
+    assert tools.bfs_status()["file_list"]["first_selected_rows"][0]["file"] == "b.nd2"
+    assert tools._first_input() == "D:/b.nd2"
+
+
+def test_status_previews_a_url_by_its_file_name_never_its_query(tools):
+    source = tools.project_root / "files.csv"
+    urls = [
+        "https://host/bucket/x.nd2?X-Amz-Signature=secret#part",
+        " https://host/bucket/y.nd2?X-Amz-Signature=secret",  # a stray space before the scheme
+        "https://[host/bucket/z.nd2?X-Amz-Signature=secret",  # urlsplit raises on the unmatched '['
+        "/data/sample.nd2 ",  # a local name keeps its spaces: they can name a different file
+    ]
+    source.write_text("path\n" + "\n".join(urls) + "\n", encoding="utf-8")
+    _use_file_list(tools, source)
+    out = tools.bfs_status()
+    assert out["ok"], out
+    files = [row["file"] for row in out["file_list"]["first_selected_rows"]]
+    assert files == ["x.nd2", "y.nd2", "z.nd2", "sample.nd2 "]
+    assert "secret" not in json.dumps(out["file_list"])
+
+
+def test_status_never_previews_a_urls_credentials_even_when_it_has_no_path(tools):
+    source = tools.project_root / "files.csv"
+    urls = [
+        "https://user:password@example.com?signature=secret",
+        "https://user:password@example.com/",
+        "https://user:password@example.com#secret",
+        "https://user:password@[example.com",  # urlsplit raises on the unmatched '['
+        "https://user:password@example.com/bucket/w.nd2",
+    ]
+    source.write_text("path\n" + "\n".join(urls) + "\n", encoding="utf-8")
+    _use_file_list(tools, source)
+    out = tools.bfs_status()
+    assert out["ok"], out
+    files = [row["file"] for row in out["file_list"]["first_selected_rows"]]
+    assert files == ["", "", "", "", "w.nd2"], "a URL with no path names no file"
+    preview = json.dumps(out["file_list"])
+    assert "password" not in preview and "secret" not in preview and "example.com" not in preview
 
 
 def test_list_params_filters_and_reports_the_owning_page(tools):

@@ -30,7 +30,11 @@ The example dataset is `s3://production.files.allencell.org/064/a0d/912/7b0/14f/
 
 ```bash
 bfs recipes prepare lls-seg-track my-lls-seg-track
+# first one scene, to test the settings:
 bfs batch my-lls-seg-track/configs/processing_parameters.csv my-lls-seg-track/paths_csv/file_list.csv \
+  --output-dir my-lls-seg-track --stages preprocess,segment,features,track --gpu=True
+# then the full example, all 300 timepoints:
+bfs batch my-lls-seg-track/configs/processing_parameters.csv my-lls-seg-track/paths_csv/file_list_full.csv \
   --output-dir my-lls-seg-track --stages preprocess,segment,features,track --gpu=True
 ```
 

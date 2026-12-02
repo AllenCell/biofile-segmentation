@@ -1,0 +1,2 @@
+path,selected,tp_start,tp_end,scene
+s3://allencell/aics/emt_timelapse_dataset/data/3500006256_12_raw_converted.ome.zarr,True,1,1,0

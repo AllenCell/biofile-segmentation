@@ -1,0 +1,12 @@
+Parameter,Value,Stage,Description
+anisotropy_ratio,3.0769230769230766,metadata,Z/XY anisotropy ratio
+ch0_name,dummy,io,Channel 0 name
+ch1_name,TL,io,Channel 1 name
+ch2_name,488,io,Channel 2 name
+ch3_name,640,io,Channel 3 name
+channel_name_map,"{""C0"": ""dummy"", ""C1"": ""TL"", ""C2"": ""488"", ""C3"": ""640""}",io,JSON blob mapping channel index -> name (used for BR channel matching)
+channels_to_process,"1,2,3",io,Channels to process (comma-separated or 'all')
+crop_roi_channel,2,load_data,Channel for ROI detection
+nuclei_channel_index,3,io,Nuclei channel index (set in Load Data)
+seg_roi_source_channel_index,2,segment,Channel index for ROI detection
+voxel_z_um,0.5,metadata,Z step size in micrometers

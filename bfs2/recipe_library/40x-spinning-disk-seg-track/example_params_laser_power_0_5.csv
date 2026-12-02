@@ -1,0 +1,3 @@
+Parameter,Value,Stage,Description
+crop_roi_channel,1,load_data,Channel for ROI detection
+seg_roi_source_channel_index,1,segment,Channel index for ROI detection

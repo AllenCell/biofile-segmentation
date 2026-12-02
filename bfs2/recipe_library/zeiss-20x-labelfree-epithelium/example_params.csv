@@ -1,0 +1,13 @@
+Parameter,Value,Stage,Description
+anisotropy_ratio,10.633846153846154,metadata,Z/XY anisotropy ratio
+bf_channel_index,0,io,Brightfield channel index for label-free prediction (set in Load Data)
+ch0_name,Bright-field,io,Channel 0 name
+ch1_name,mEGFP,io,Channel 1 name
+ch2_name,CollagenIV,io,Channel 2 name
+channel_count,3,io,Number of channels in raw data
+channel_name_map,"{""C0"": ""Bright-field"", ""C1"": ""mEGFP"", ""C2"": ""CollagenIV""}",io,JSON blob mapping channel index -> name (used for BR channel matching)
+channels_to_process,"0,1,2",io,Channels to process (comma-separated or 'all')
+frame_interval_min,30,metadata,Minutes per frame (time axis for exports/metrics; blank = label frames by index)
+nuclei_channel_index,1,io,Nuclei channel index (set in Load Data)
+voxel_xy_um,0.2708333333333333,metadata,XY pixel size in micrometers
+voxel_z_um,2.88,metadata,Z step size in micrometers

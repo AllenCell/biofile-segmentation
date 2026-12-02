@@ -1,0 +1,2 @@
+path,selected,tp_start,tp_end,scene,channels
+s3://allencell/aics/emt_timelapse_dataset/data/3500007017_10_E2_Eomes_Brachyury_raw_converted.ome.zarr,True,1,1,0,"0,1,2,3"

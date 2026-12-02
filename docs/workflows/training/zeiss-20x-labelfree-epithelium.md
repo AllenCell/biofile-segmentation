@@ -32,6 +32,29 @@ The implementation measures each continuous foreground column between voxel face
 
 Nuclear masks count nuclear instances. They do **not** define the epithelial boundary. Thickness requires reviewed filled tissue/cell masks, not sparse nuclei or membrane outlines.
 
+## Run the EMT example data
+
+The shipped recipe is a **draft** bound to the live time-lapses of the hiPS cell EMT study ([Hookway et al., *Nature Methods* 2026](https://www.nature.com/articles/s41592-026-03096-9)), public on S3 as OME-Zarr ([release on Quilt](https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/)): 2D colonies of the H2B-mEGFP line imaged with a ZEISS 20x/0.8 objective on a spinning disk, bright-field on channel 0, 30 planes at 0.271 × 0.271 × 2.88 µm, 121 frames every 30 min. `paths_csv/file_list.csv` holds frame 1 of one colony (`3500006256_12`, the study's showcase 2D colony); `paths_csv/file_list_full.csv` holds all 121 frames of the 26 unperturbed colonies that ship an H2B nuclear segmentation, about 1.2 TB; the `2d-plf-colony` example holds the 22 colonies of the study's 2D PLF colony condition.
+
+Before either `bfs batch`, set `label_free_model_dir` in `my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv` to a label-free model validated on these images: BFS ships none for them. The `plugins` stage needs three more settings, which the model directory does not supply. The recipe leaves the labels path unset and both voxel sizes at 0.0, and the Epithelium Thickness plugin refuses to run until they are set:
+
+- `plugin_epithelium_thickness_labels_path`: a reviewed filled tissue/cell mask, one ZYX TIFF or a folder of them.
+- `plugin_epithelium_thickness_voxel_xy_um` and `plugin_epithelium_thickness_voxel_z_um`: that mask grid's sampling in µm, both positive. On the images' own grid they equal the project's `voxel_xy_um` and `voxel_z_um` (0.2708 and 2.88).
+
+To measure the cell masks this run segments, review them, set the labels path to them, and rerun the plugins stage alone as shown under CLI alternative.
+
+```bash
+bfs recipes prepare zeiss-20x-labelfree-epithelium my-zeiss-20x-labelfree-epithelium
+# first one frame of one colony, to test the settings:
+bfs batch my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv my-zeiss-20x-labelfree-epithelium/paths_csv/file_list.csv \
+  --output-dir my-zeiss-20x-labelfree-epithelium --stages preprocess,segment,features,plugins --gpu=True
+# then the full example, 26 colonies x 121 frames:
+bfs batch my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv my-zeiss-20x-labelfree-epithelium/paths_csv/file_list_full.csv \
+  --output-dir my-zeiss-20x-labelfree-epithelium --stages preprocess,segment,features,plugins --gpu=True
+```
+
+The release itself ships an all-cells mask and an H2B nuclear segmentation for each colony (`<id>_all_cells_mask.ome.zarr`, `<id>_H2B_nuclear_segmentation.ome.zarr`), and the H2B-mEGFP channel is there too, so predicted tissue and nuclear counts can be checked against them. Thickness is meaningful before migration onset (18.5–25 h after induction, about frame 37); later the colonies spread and the masks clip at the stack edges. With 2.88 µm planes a sheet is only 4–5 voxels thick, so read thickness differences of less than one plane with care.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.

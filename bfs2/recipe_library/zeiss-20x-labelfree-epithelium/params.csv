@@ -1,0 +1,33 @@
+Parameter,Value,Stage,Description
+blackref_enabled,False,preprocessing,Enable black reference correction
+cp_enable_intensity,True,features,"CP: Intensity statistics (mean, std, quartiles)"
+cp_enable_sizeshape,True,features,CP: Size and shape morphology
+cp_enable_texture,False,features,CP: Haralick texture (GLCM) - slow
+crop_enabled,False,load_data,Enable 3D bounding box cropping
+denoise_enabled,False,denoise,Run CP3 denoising
+feat_cp_enabled,True,features,Enable CellProfiler measurements
+feat_normalize_channel,False,features,Normalize intensity values per channel
+feature_output_format,parquet,features,"Output format: parquet, csv, hdf5"
+label_free_backend,pytorch,preprocessing,"Label-free inference backend (pytorch or tensorrt). tensorrt uses an engine only after it matches PyTorch in a post-build check, and runs on PyTorch when TensorRT, CUDA or a verified engine is unavailable"
+label_free_enabled,True,preprocessing,Enable label-free prediction from brightfield
+label_free_model_dir,,preprocessing,Directory containing label-free model subdirectories
+lf_cell_channel_index,,preprocessing,Virtual channel index for label-free cell (auto-set)
+lf_model_variant,,preprocessing,"Label-free model variant name (e.g., Nikon_40x_WI_case0)"
+lf_models_to_run,both,preprocessing,"Which label-free compartments to run: both, nuclei, or cell"
+lf_nuclei_channel_index,,preprocessing,Virtual channel index for label-free nuclei (auto-set)
+plugin_epithelium_thickness_voxel_xy_um,0.0,,
+plugin_epithelium_thickness_voxel_z_um,0.0,,
+plugin_selected,Epithelium Thickness,plugins,Comma-separated plugin names to run in the plugins stage
+save_raw,True,preprocessing,Save raw TIFFs
+seg_cell_input_source,Label-Free,segment,"Input source for cell segmentation. auto: the folder the enabled preprocessing writes, without denoising (brightfield is segmented un-denoised). Or name one, e.g. 'Fixed Offset Corrected'"
+seg_cell_method,3d_flows,segment,"Cell segmentation method: 2d_stitched, 3d_flows"
+seg_cell_min_size,100,segment,Cell minimum size (voxels)
+seg_model_cyto,cpsam,segment,"Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_model_nuc,cpsam,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_nuclei_input_source,Label-Free,segment,"Input source for nuclei segmentation. auto: the folder the enabled preprocessing writes (black reference, attenuation correction, denoising), so 'Raw (no preprocessing)' when none is enabled. Or name one, e.g. 'Raw Denoised'"
+seg_nuclei_method,3d_flows,segment,"Nuclei segmentation method: 2d_stitched, 3d_flows"
+seg_nuclei_min_size,100,segment,Nuclei minimum size (voxels)
+seg_run_cyto,True,segment,Run cell segmentation
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_use_denoised,False,segment,Segment from denoised outputs when available
+zatt_enabled,False,preprocessing,Enable z-attenuation correction
