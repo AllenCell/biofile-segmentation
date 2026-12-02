@@ -669,7 +669,7 @@ def test_run_z_normalization_cnr_pre_post_diverge(tmp_path: Path):
 
 @pytest.mark.unit
 def test_run_z_normalization_regenerate_plots_only_rebuilds_pdf(tmp_path: Path):
-    """regenerate_plots_only must rebuild the QC PDF from the pickle without KeyError.
+    """regenerate_plots_only must rebuild the QC PDF from the saved dump without KeyError.
 
     Regression: the regenerate path read zz["stat_post"]/zz["target_val"], but the
     producer stores "post"/"target_val", so it raised KeyError. Also exercises the
@@ -716,12 +716,12 @@ def test_run_z_normalization_regenerate_plots_only_rebuilds_pdf(tmp_path: Path):
         "prepass_fast": False,
         "dataset_modality": "epifluorescence",
         "plots_pdf_name": str(out_dir / "Normalization_QC.pdf"),
-        "diag_data_file": "z_attenuation_diag.pkl",
+        "diag_data_file": "z_attenuation_diag.npz",
     }
 
-    # First pass: write the diagnostic pickle and the QC PDF.
+    # First pass: write the diagnostic dump and the QC PDF.
     _run_z_normalization(save_plots=True, regenerate_plots_only=False, **common)
-    diag = out_dir / "z_attenuation_diag.pkl"
+    diag = out_dir / "z_attenuation_diag.npz"
     pdf = out_dir / "Normalization_QC.pdf"
     assert diag.exists()
     assert pdf.exists()
@@ -730,6 +730,206 @@ def test_run_z_normalization_regenerate_plots_only_rebuilds_pdf(tmp_path: Path):
     pdf.unlink()
     _run_z_normalization(save_plots=True, regenerate_plots_only=True, **common)
     assert pdf.exists()
+
+
+def _run_4d_two_plane_series(tmp_path: Path, **overrides) -> Path:
+    """Run z-attenuation on a 2-timepoint series of (2, Z, Y, X) TIFFs whose planes decay differently."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir(parents=True)
+    Z, H, W = 24, 16, 16
+    rng = np.random.default_rng(7)
+    for t in range(2):
+        vol = rng.normal(20.0, 1.0, size=(2, Z, H, W)).astype(np.float32)
+        for z in range(Z):
+            vol[0, z, 3 : H - 3, 3 : W - 3] += 200.0 * float(np.exp(-0.05 * z))
+            vol[1, z, 3 : H - 3, 3 : W - 3] += 80.0 * float(np.exp(-0.15 * z))
+        tifffile.imwrite(str(in_dir / f"vol_C1_T{t}.tif"), np.clip(vol, 0, 65535).astype(np.uint16))
+
+    out_dir = tmp_path / "out"
+    kwargs = {
+        "params_dict": {"channel_count": "1", "ch0_name": "C1"},
+        "input_dir": str(in_dir),
+        "output_dir": str(out_dir),
+        "pattern": "*_T*.tif",
+        "use_gpu": False,
+        "apply_gain": True,
+        "write_images": False,
+        "z_model": "exp",
+        "time_model": "auto",
+        "time_window": 3,
+        "max_gain": 50.0,
+        "boost_only_z": True,
+        "boost_only_t": "auto",
+        "target_percentile": 99.0,
+        "time_fit_auto": "max",
+        "nuclei_zrange_auto": True,
+        "nuclei_hi_frac": 0.5,
+        "workers": 1,
+        "save_fits": False,
+        "save_z_fits": True,
+        "z_fits_csv": "z_fit_params.csv",
+        "csv_name": str(out_dir / "z_time_gains.csv"),
+        "async_write": False,
+        "prepass_fast": False,
+        "dataset_modality": "epifluorescence",
+        "save_plots": True,
+        "plots_pdf_name": str(out_dir / "Normalization_QC.pdf"),
+        "diag_data_file": "z_attenuation_diag.npz",
+    }
+    kwargs.update(overrides)
+    _run_z_normalization(**kwargs)
+    return out_dir
+
+
+@pytest.mark.unit
+def test_run_z_normalization_4d_tiff_keeps_every_internal_plane_overlay(tmp_path: Path):
+    """A 4D TIFF must keep one Z fit and one Z overlay per internal plane.
+
+    Regression (#696): the 4D branch overwrote a single ``last_info`` per file, so
+    only the last plane's Z fit/overlay survived -- keyed by the outer channel --
+    and the QC plots drew that one plane's curve for every plane's rows.
+    """
+    from bfs2.preprocessing.z_attenuation import _load_diag_data
+
+    out_dir = _run_4d_two_plane_series(tmp_path)
+
+    with open(out_dir / "z_fit_params.csv", newline="", encoding="utf-8") as fh:
+        fits = list(csv.DictReader(fh))
+    assert sorted((r["channel"], int(r["time_index"])) for r in fits) == [
+        ("C1|C0", 0),
+        ("C1|C0", 1),
+        ("C1|C1", 0),
+        ("C1|C1", 1),
+    ]
+
+    dump = _load_diag_data(out_dir / "z_attenuation_diag.npz")
+    overlays = {(ch, int(t)): v for ch, t, v in dump["z_overlays"]}
+    assert set(overlays) == {("C1|C0", 0), ("C1|C0", 1), ("C1|C1", 0), ("C1|C1", 1)}
+    # The overlay keys agree with the row labels the plots iterate over.
+    assert {r["channel"] for r in dump["rows"]} == {"C1|C0", "C1|C1"}
+    # Each plane carries its own curve, not a copy of the last one.
+    assert not np.allclose(overlays[("C1|C0", 0)]["stat_model"], overlays[("C1|C1", 0)]["stat_model"])
+
+
+@pytest.mark.unit
+def test_run_z_normalization_4d_tiff_reuses_each_planes_own_z_fit(tmp_path: Path):
+    """reuse_z_fits must map each internal plane of a 4D TIFF to its own saved fit."""
+    from bfs2.preprocessing.z_attenuation import _load_diag_data
+
+    out_dir = _run_4d_two_plane_series(tmp_path / "first")
+    fits_csv = out_dir / "z_fit_params.csv"
+    reuse_out = _run_4d_two_plane_series(tmp_path / "second", reuse_z_fits=str(fits_csv), save_z_fits=False)
+
+    # Every plane took the reuse path (identical input would refit to the same
+    # gains, so the gain comparison alone cannot tell reuse from refit).
+    dump = _load_diag_data(reuse_out / "z_attenuation_diag.npz")
+    assert len(dump["z_overlays"]) == 4
+    assert all(overlay["reused"] for _ch, _t, overlay in dump["z_overlays"])
+
+    def _gains(path: Path) -> dict[tuple[str, int, int], float]:
+        with open(path, newline="", encoding="utf-8") as fh:
+            return {
+                (r["channel"], int(r["time_index"]), int(r["z_index"])): float(r["z_gain"]) for r in csv.DictReader(fh)
+            }
+
+    fitted, reused = _gains(out_dir / "z_time_gains.csv"), _gains(reuse_out / "z_time_gains.csv")
+    assert fitted.keys() == reused.keys()
+    assert np.allclose([reused[k] for k in fitted], [fitted[k] for k in fitted], rtol=1e-5)
+
+
+@pytest.mark.unit
+def test_save_and_load_diag_data_round_trips_arrays_scalars_and_none(tmp_path: Path):
+    """The plot-regeneration dump must round-trip what the pipeline puts in it."""
+    from bfs2.preprocessing.z_attenuation import _load_diag_data, _save_diag_data
+
+    data = {
+        "diag": {"C1": {"stats_t": np.arange(3, dtype=np.float32), "rmse_exp": np.float64(np.nan), "chosen": "exp"}},
+        "z_overlays": [["C1|C0", 0, {"stat": None, "z_indices": np.array([2, 5], dtype=np.int64), "reused": True}]],
+        "rows": [{"channel": "C1|C0", "time_index": 0, "stat": 1.5}],
+        "time_window": 3,
+    }
+    path = tmp_path / "diag.npz"
+    _save_diag_data(path, data)
+    back = _load_diag_data(path)
+
+    stats_t = back["diag"]["C1"]["stats_t"]
+    assert stats_t.dtype == np.float32
+    np.testing.assert_array_equal(stats_t, np.arange(3, dtype=np.float32))
+    assert np.isnan(back["diag"]["C1"]["rmse_exp"])
+    ch, t, overlay = back["z_overlays"][0]
+    assert (ch, t, overlay["stat"], overlay["reused"]) == ("C1|C0", 0, None, True)
+    np.testing.assert_array_equal(overlay["z_indices"], [2, 5])
+    assert back["rows"] == data["rows"]
+    assert back["time_window"] == 3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"x": np.array([object()], dtype=object)},
+        {"x": {1, 2}},
+        {1: "non-string key"},
+    ],
+)
+def test_save_diag_data_rejects_values_it_cannot_store_safely(tmp_path: Path, bad):
+    """Anything that would need pickling to store is refused at save time, not silently dropped."""
+    from bfs2.preprocessing.z_attenuation import _save_diag_data
+
+    with pytest.raises(TypeError):
+        _save_diag_data(tmp_path / "diag.npz", bad)
+
+
+class _PlantFileOnUnpickle:
+    """Unpickling this calls ``open(marker, "w")`` -- a stand-in for arbitrary code."""
+
+    def __init__(self, marker: Path):
+        self.marker = marker
+
+    def __reduce__(self):
+        return (open, (str(self.marker), "w"))
+
+
+@pytest.mark.unit
+def test_regenerate_plots_refuses_a_pickled_diag_file_without_running_it(tmp_path: Path):
+    """A planted pickle at the diag path must be refused, not executed (#696)."""
+    import pickle
+
+    from bfs2.preprocessing.z_attenuation import _regenerate_plots_from_diag
+
+    marker = tmp_path / "code_ran.txt"
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "z_attenuation_diag.npz").write_bytes(pickle.dumps(_PlantFileOnUnpickle(marker)))
+
+    with pytest.raises(ValueError, match="allow_pickle"):
+        _regenerate_plots_from_diag(
+            out_dir=out_dir,
+            diag_data_file="z_attenuation_diag.npz",
+            plots_pdf_name="qc.pdf",
+            save_plots=True,
+            time_window=3,
+        )
+    assert not marker.exists()
+
+
+@pytest.mark.unit
+def test_load_diag_data_refuses_an_npz_holding_an_object_array(tmp_path: Path):
+    """An .npz whose member is itself a pickled object array must not be unpickled."""
+    from bfs2.preprocessing.z_attenuation import _load_diag_data
+
+    marker = tmp_path / "code_ran.txt"
+    path = tmp_path / "diag.npz"
+    np.savez(path, __meta__=np.array("{}"), a0=np.array([_PlantFileOnUnpickle(marker)], dtype=object))
+
+    with pytest.raises(ValueError, match="allow_pickle"):
+        _load_diag_data(path)
+    assert not marker.exists()
 
 
 @pytest.mark.unit

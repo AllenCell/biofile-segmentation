@@ -34,8 +34,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ inputs.tag_name || github.run_id }}
   cancel-in-progress: false
 
+# No workflow-wide grant: each job names the scopes it uses. When called from
+# release-please.yml the caller's grant is the ceiling, so these can only narrow it.
+permissions: {}
+
 jobs:
   build:
+    # Checkout plus `gh release download` of wheel assets, which reads public
+    # releases in other repos -- no write scope anywhere in this job.
+    permissions:
+      contents: read
     strategy:
       matrix:
         include:
@@ -73,6 +81,14 @@ jobs:
 
       - name: Install uv
         run: pip install uv
+
+      - name: Install the interpreters the lockfiles are compiled for
+        # sync_deps compiles each lock with `--python <ver>+gil`, and uv's pip
+        # interface never downloads an interpreter, so on a fresh runner the full
+        # sync died with "No interpreter found for Python 3.14+gil" (since #765,
+        # which added the +gil pin). The list comes from sync_deps' LOCK_TARGETS.
+        shell: bash
+        run: uv python install $(python scripts/sync_deps.py --print-lock-pythons)
 
       - name: Sync dependency files from pyproject.toml
         run: python scripts/sync_deps.py

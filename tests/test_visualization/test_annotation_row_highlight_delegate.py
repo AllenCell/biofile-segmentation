@@ -25,27 +25,6 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-@pytest.fixture
-def qapp():
-    # qtpy itself imports without a binding and only raises on submodule
-    # access, so skipping on "qtpy" alone would ERROR on a bindingless CI
-    # rather than skip. Resolve the binding here.
-    pytest.importorskip(
-        "qtpy.QtWidgets",
-        reason="no Qt binding installed",
-        # qtpy raises QtBindingsNotFoundError — an ImportError, but NOT a
-        # ModuleNotFoundError. pytest 9.1 narrowed importorskip's default to
-        # ModuleNotFoundError, so without this it propagates and ERRORS.
-        exc_type=ImportError,
-    )
-    from qtpy.QtWidgets import QApplication
-
-    app = QApplication.instance()
-    if app is None:
-        app = QApplication([])
-    return app
-
-
 @pytest.mark.gui
 def test_highlight_delegate_paints_selected_row_without_error(qapp):
     """Test that the delegate paints a selected row without raising.

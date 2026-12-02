@@ -34,6 +34,7 @@ Usage:
   python scripts/sync_deps.py --check            # exit 1 if files would change
   python scripts/sync_deps.py --skip-locks       # skip the uv-pip-compile step
   python scripts/sync_deps.py --check --skip-locks  # what CI runs
+  python scripts/sync_deps.py --print-lock-pythons # interpreters a full sync needs
 
 CI uses --check --skip-locks because lockfile content depends on the live
 PyPI index + the installed uv version, which would cause spurious drift on
@@ -96,6 +97,18 @@ LOCK_TARGETS = [
     ("py314-windows.txt", "3.14", "x86_64-pc-windows-msvc"),
 ]
 
+
+def lock_pythons() -> list[str]:
+    """The interpreter versions the locks are compiled for, one per LOCK_TARGETS version.
+
+    compile_lock passes ``--python <ver>+gil``, and uv's pip interface never
+    downloads an interpreter, so each one must already be installed. The workflows
+    that run a full sync install exactly this list (``--print-lock-pythons``), so a
+    new lock target cannot be added without its interpreter.
+    """
+    return sorted({py for _name, py, _plat in LOCK_TARGETS}, key=lambda v: tuple(int(x) for x in v.split(".")))
+
+
 # Copied verbatim over requirements.txt so the historical default (used by
 # install/build_installer.py:123 and docs that say `pip install -r
 # requirements.txt`) keeps resolving the same set of pins.
@@ -149,6 +162,90 @@ def _analytics_pip_lines(opt: dict) -> str:
     return "\n".join(f"          - {pkg}{ver}" for pkg, ver in analytics_deps.items())
 
 
+# The main conda envs' interpreter. It selects which uncapped centrosome wheel
+# the pip section points at, so the two must move together.
+CONDA_MAIN_PYTHON = "3.13"
+
+# (sys_platform, platform_machine values) of the platforms an uncapped centrosome
+# wheel is pinned for. CPython on x86-64 Windows reports platform_machine "AMD64";
+# uv's `--python-platform x86_64-pc-windows-msvc` emulation reports "x86_64", so
+# both are accepted or a uv resolve could not verify these markers.
+_WIN_AMD64 = ("win32", ("AMD64", "x86_64"))
+_LINUX_X86_64 = ("linux", ("x86_64",))
+
+
+def _platform_marker(platform: tuple[str, tuple[str, ...]], negate: bool = False) -> str:
+    """PEP 508 marker for one pinned platform, or its complement (PEP 508 has no `not`)."""
+    sys_platform, machines = platform
+    if negate:
+        machine = " and ".join(f"platform_machine != '{m}'" for m in machines)
+        return f"(sys_platform != '{sys_platform}' or ({machine}))"
+    machine = " or ".join(f"platform_machine == '{m}'" for m in machines)
+    return f"(sys_platform == '{sys_platform}' and ({machine}))"
+
+
+def _centrosome_pip_lines(feat_deps: dict[str, str], python_minor: str = CONDA_MAIN_PYTHON) -> str:
+    """Render the conda pip-section lines that install centrosome WITHOUT its pillow cap.
+
+    Upstream centrosome declares ``pillow<12`` (#659), and pip -- which is what a
+    conda env's pip section runs -- has no override mechanism, so resolving it
+    from PyPI pins the env to a Pillow with ~25 open advisories. The installers
+    avoid that by installing the wheels published under the -pillow12 release
+    (bound rewritten out of METADATA by scripts/relax_centrosome_pillow_cap.py);
+    this points conda at the SAME wheels, read from the installer's own pins so
+    the URL and SHA256 cannot drift from what the installers verify.
+
+    This couples ``conda env create`` to that release asset being reachable, by
+    decision (#659). Platforms with no pinned wheel (macOS, aarch64) fall back to
+    PyPI centrosome and stay on Pillow 11.x; the Pillow floor is scoped to the
+    pinned platforms because it is unsatisfiable against the capped wheel.
+    """
+    constants = parse_installer_constants()
+    abi = "cp" + python_minor.replace(".", "")
+    tables = constants.get("CENTROSOME_SHA256")
+    pins = tables.get(abi) if isinstance(tables, dict) else None
+    if not isinstance(pins, dict) or not pins:
+        raise SystemExit(
+            f"ERROR: install/bfs2_installer.py pins no uncapped centrosome wheel for {abi} "
+            f"(CENTROSOME_SHA256['{abi}']), but the conda envs use Python {python_minor}.\n"
+            "Publish one (build-centrosome-wheels.yml) and pin it, or keep CONDA_MAIN_PYTHON in step."
+        )
+    release = constants["CENTROSOME_WHEEL_RELEASE"]
+    version = constants["CENTROSOME_VERSION"]
+
+    # The floor the uv paths already enforce, so conda cannot drift from it.
+    overrides = parse_pyproject()["tool"]["uv"]["override-dependencies"]
+    pillow_floor = next(
+        (dep for dep in overrides if parse_dep(dep)[0].lower() == "pillow"),
+        None,
+    )
+    if pillow_floor is None:
+        raise SystemExit("ERROR: pyproject.toml [tool.uv] override-dependencies has no pillow floor.")
+
+    platforms = []
+    lines = [
+        "          # centrosome from BFS's -pillow12 release, NOT PyPI: upstream caps",
+        "          # pillow<12 and pip cannot override it (#659). Same wheels and SHA256",
+        "          # pins as the installers (install/bfs2_installer.py).",
+    ]
+    for platform_tag, sha in pins.items():
+        if platform_tag == "win_amd64":
+            platform = _WIN_AMD64
+        elif platform_tag.startswith("manylinux") and platform_tag.endswith("x86_64"):
+            platform = _LINUX_X86_64
+        else:
+            raise SystemExit(f"ERROR: no conda marker for centrosome platform tag {platform_tag!r}.")
+        platforms.append(platform)
+        marker = _platform_marker(platform)
+        wheel = f"centrosome-{version}-{abi}-{abi}-{platform_tag}.whl"
+        lines.append(f"          - centrosome @ {release}/{wheel}#sha256={sha} ; {marker}")
+    pinned = " or ".join(_platform_marker(p) for p in platforms)
+    unpinned = " and ".join(_platform_marker(p, negate=True) for p in platforms)
+    lines.append(f"          - centrosome{feat_deps.get('centrosome', '>=1.3')} ; {unpinned}")
+    lines.append(f"          - {pillow_floor} ; {pinned}")
+    return "\n".join(lines)
+
+
 def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
     """Generate CPU-only conda environment YAML."""
     gpu_deps = deps_dict(opt.get("gpu", []))
@@ -157,7 +254,9 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
     torch_ver = gpu_deps.get("torch", ">=2.11")
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
 
+    feat_deps = deps_dict(opt.get("features", []))
     analytics_block = _analytics_pip_lines(opt)
+    centrosome_block = _centrosome_pip_lines(feat_deps)
 
     lines = textwrap.dedent(f"""\
     # BFS2 Main Environment (CPU-only)
@@ -174,7 +273,7 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
 
     dependencies:
       # Python
-      - python=3.13
+      - python={CONDA_MAIN_PYTHON}
 
       # Core scientific computing
       - numpy{core.get("numpy", "")}
@@ -254,6 +353,7 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
 
           # Feature extraction
           - cp_measure{core.get("cp_measure", "")}
+{centrosome_block}
 
           # GUI and visualization
           - streamlit{core.get("streamlit", "")}
@@ -323,6 +423,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
     triton_win_ver = compile_deps.get("triton-windows", "==3.7.0.post26")
 
     analytics_block = _analytics_pip_lines(opt)
+    centrosome_block = _centrosome_pip_lines(feat_deps)
 
     yaml_filename = f"environment-{env_name}.yml"
 
@@ -345,7 +446,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
 
     dependencies:
       # Python
-      - python=3.13
+      - python={CONDA_MAIN_PYTHON}
 
       # Core scientific computing
       - numpy{core.get("numpy", "")}
@@ -433,7 +534,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
 
           # Feature extraction
           - cp_measure{core.get("cp_measure", "")}
-          - centrosome{feat_deps.get("centrosome", ">=1.3")}
+{centrosome_block}
           - mahotas{feat_deps.get("mahotas", ">=1.4")}
 
           # GUI and visualization
@@ -1160,6 +1261,11 @@ def generate_requirements_ci(lock_text: str | None = None) -> str:
 
 
 def main():
+    if "--print-lock-pythons" in sys.argv:
+        # One per line: bash word-splits it and PowerShell turns it into an argument
+        # array, so `uv python install $(... --print-lock-pythons)` works in both.
+        print("\n".join(lock_pythons()))
+        return
     check_mode = "--check" in sys.argv
     skip_locks = "--skip-locks" in sys.argv
 

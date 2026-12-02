@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **731** — io: 21, preprocessing: 87, denoise: 56, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **733** — io: 21, preprocessing: 87, denoise: 56, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 5, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -727,7 +727,7 @@ _1 parameter(s) in stage `general`._
 
 ## Load_Data
 
-_34 parameter(s) in stage `load_data`._
+_36 parameter(s) in stage `load_data`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -750,6 +750,8 @@ _34 parameter(s) in stage `load_data`._
 | `crop_z_obj_min_count` | `1` | Only used when crop_z_obj_count=True: minimum number of compact objects a slice must have to be inside the Z-extent. 1 = most inclusive (stop at the last slice with any object). |
 | `crop_z_obj_min_count_frac` | `0.10` | Only used when crop_z_obj_count=True: a slice must also reach this fraction of the PEAK per-slice object count to be inside the Z-extent. Scales the floor to how dense the sample is, so a stack whose empty planes still yield a stray object or two does not extend the Z range to the full stack. 0 disables (crop_z_obj_min_count alone). |
 | `crop_z_obj_pad` | `4` | Only used when crop_z_obj_count=True: extend the object-count Z bounds by this many slices on each side (clamped to the stack). A small generous margin so dim boundary slices just past the last countable object are kept (bias toward more slices, never crop too early). |
+| `crop_z_scatter_fallback` | `True` | Only used when crop_z_obj_count=True: when the object-count Z-extent covers the WHOLE stack (no boundary found), trim the stack ends where the object count still sees objects but no nucleus-scale band-pass blob (DoG, thresholded per slice against its own noise) persists across 3 slices inside the XY box. Granular-scatter plates (e.g. 3500008806) make the far side's out-of-focus glow break into thousands of compact noise objects on every slice, which the object count cannot tell from nuclei. Only a run of >= crop_z_scatter_min_trim such end slices is trimmed; extents that already end inside the stack, and XY-only crops, are never changed. |
+| `crop_z_scatter_min_trim` | `10` | Only used by crop_z_scatter_fallback: the fewest contiguous end slices it may trim. A slice is trimmable only when the object count calls it occupied but it holds no band-pass blob persisting across 3 slices; a shorter run is left alone, so sparse real tissue at the stack ends is never shaved off. |
 | `crop_xy_mip_stretch_pct` | `98.5` | XY-crop detection: high percentile for contrast-stretching the ROI-channel Z-MIP before a low Otsu threshold finds the tissue edge. A LOW value (98-99) blows out the brightest few % of pixels so the DIM membrane edge survives — missing dim edge signal (cropping into tissue) is worse than saturating hot pixels. Robust to granular out-of-focus scatter that makes a raw percentile/robust threshold blow the XY box up to the full frame. |
 | `crop_xy_mip_close_iter` | `10` | XY-crop detection: binary_closing iterations to consolidate the fragmented membrane MIP mask into a solid tissue region before taking its largest-connected-component bbox. Larger = fills bigger gaps in the membrane network. |
 | `crop_xy_mip_open_iter` | `3` | XY-crop detection: binary_opening iterations to drop isolated scatter specks from the membrane MIP mask before the largest-connected-component bbox. Larger = removes bigger specks (raise if peripheral scatter still inflates the XY box). |

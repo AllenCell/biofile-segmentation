@@ -9,10 +9,18 @@ import pandas as pd
 import pytest
 import tifffile
 
+import bfs2.training.examples as examples_module
+import bfs2.training.examples_runner as examples_runner_module
 from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.config.params_io import load_params_csv, migrate_params_csv
 from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
-from bfs2.training.examples import EXAMPLE_RECIPES, TrainingExamplesRequest, prepare_training_examples
+from bfs2.training.examples import (
+    EXAMPLE_RECIPES,
+    TrainingExampleCommands,
+    TrainingExamplesRequest,
+    TrainingExamplesResult,
+    prepare_training_examples,
+)
 from bfs2.training.examples_runner import _validate_inputs, dry_run_training_examples
 
 
@@ -171,3 +179,69 @@ def test_fixed_cell_immunostain_dry_run_runs_in_the_default_ci_selection(tmp_pat
     assert any("all four channel means and physical volumes" in check for check in entry["checks"])
     assert entry["not_run"]
     _validate_inputs(root / recipe, recipe)
+
+
+@pytest.mark.unit
+def test_examples_prepare_wrapper_success_returns_zero_and_names_the_project(tmp_path, capsys):
+    root = tmp_path / "wrapper output with spaces"
+    recipe = "fixed-cell-immunostain"
+    assert TrainingExampleCommands().prepare(str(root), recipe) == 0
+    out, err = capsys.readouterr()
+    assert f"Prepared: {root / recipe}" in out
+    assert err == ""
+    assert (root / recipe / "example.json").is_file()
+
+
+@pytest.mark.unit
+def test_examples_prepare_wrapper_existing_project_returns_nonzero_with_error(tmp_path, capsys):
+    root = tmp_path / "wrapper output with spaces"
+    recipe = "fixed-cell-immunostain"
+    (root / recipe).mkdir(parents=True)
+    assert TrainingExampleCommands().prepare(str(root), recipe) != 0
+    out, err = capsys.readouterr()
+    assert "Prepared:" not in out
+    assert f"Error: Choose a fresh output directory; already exists: {root / recipe}\n" in err
+
+
+@pytest.mark.unit
+def test_examples_prepare_wrapper_write_failure_returns_nonzero_with_error(tmp_path, capsys, monkeypatch):
+    def fail_write(project, recipe):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(examples_module, "_write_project", fail_write)
+    root = tmp_path / "wrapper output with spaces"
+    assert TrainingExampleCommands().prepare(str(root), "fixed-cell-immunostain") != 0
+    err = capsys.readouterr().err
+    assert "Error: fixed-cell-immunostain: disk full; prepare again in a fresh directory." in err
+
+
+@pytest.mark.unit
+def test_examples_dry_run_wrapper_success_returns_zero_and_prints_report(tmp_path, capsys, monkeypatch):
+    root = tmp_path / "wrapper output with spaces"
+    report = root / "dry_run_fixed-cell-immunostain.json"
+    seen = []
+
+    def fake_dry_run(request):
+        seen.append(request)
+        return TrainingExamplesResult(True, projects=[request.output_dir / request.recipe], report_path=report)
+
+    monkeypatch.setattr(examples_runner_module, "dry_run_training_examples", fake_dry_run)
+    assert TrainingExampleCommands().dry_run(str(root), "fixed-cell-immunostain") == 0
+    out, err = capsys.readouterr()
+    assert f"Report: {report}" in out
+    assert err == ""
+    assert seen[0].output_dir == root.resolve() and seen[0].recipe == "fixed-cell-immunostain"
+
+
+@pytest.mark.unit
+def test_examples_dry_run_wrapper_missing_project_returns_nonzero_with_error(tmp_path, capsys):
+    """No neural stage runs: input validation fails before any batch stage starts."""
+    root = tmp_path / "wrapper output with spaces"
+    recipe = "fixed-cell-immunostain"
+    assert TrainingExampleCommands().dry_run(str(root), recipe) != 0
+    out, err = capsys.readouterr()
+    assert f"Report: {root / f'dry_run_{recipe}.json'}" in out
+    assert f"Error: {recipe}:" in err
+    assert "example.json" in err
+    report = json.loads((root / f"dry_run_{recipe}.json").read_text(encoding="utf-8"))
+    assert report["success"] is False and report["recipes"][0]["steps"] == []

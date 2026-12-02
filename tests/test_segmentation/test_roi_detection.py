@@ -1698,3 +1698,154 @@ def test_otsu_threshold_stretched_separates_bimodal():
     # thr in [20, 200): `s > thr` then keeps only the high mode (correct separation)
     assert 20 <= thr < 200
     assert (s > thr).sum() == 5000
+
+
+def _granular_scatter_stack(seed=0, z=30, n_tissue=12, size=256):
+    """Nuclei-sized blobs on the first ``n_tissue`` slices; the rest is a brighter glow whose
+    blurred noise forms compact grains above any low threshold (the 3500008806 far side)."""
+    from scipy import ndimage as ndi
+
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[:size, :size]
+    vol = np.zeros((z, size, size), np.float32)
+    for k in range(z):
+        plane = (
+            100.0 + (300.0 if k >= n_tissue else 0.0) + ndi.gaussian_filter(rng.normal(0, 1, (size, size)), 1.5) * 200
+        )
+        if k < n_tissue:
+            for _ in range(25):
+                cy, cx = rng.uniform(0.1 * size, 0.9 * size, 2)
+                plane += 800 * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * 6.0**2))
+        vol[k] = plane
+    return np.clip(vol, 0, 65535).astype(np.uint16)
+
+
+@pytest.mark.unit
+def test_bandpass_blob_count_per_slice_rejects_granular_glow_that_the_object_count_keeps():
+    """The glow's noise grains are compact objects to the threshold count but not nucleus-scale blobs."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_count_per_slice, _object_count_per_slice
+
+    vol = _granular_scatter_stack()
+    legacy = _object_count_per_slice(vol, 440.0, 30, 4000, False)  # threshold just above the glow mean
+    assert legacy[12:].min() >= 10  # every glow slice "has objects": the #540 failure
+
+    blobs = _bandpass_blob_count_per_slice(vol, use_gpu=False)
+    assert blobs[:12].min() >= 10  # nuclei are counted
+    assert blobs[12:].max() <= 2  # glow slices are empty
+
+
+def _nuclei_plane(size, centres, amp=800.0, rng=None, noise=200.0, background=100.0):
+    from scipy import ndimage as ndi
+
+    rng = rng or np.random.default_rng(0)
+    yy, xx = np.mgrid[:size, :size]
+    plane = background + ndi.gaussian_filter(rng.normal(0, 1, (size, size)), 1.5) * noise
+    for cy, cx in centres:
+        plane += amp * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * 6.0**2))
+    return plane
+
+
+@pytest.mark.unit
+def test_bandpass_blob_z_bounds_trims_a_long_granular_scatter_tail():
+    """Test that the glow tail (many objects, no persistent blob) is trimmed to the tissue + pad."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_z_bounds
+
+    vol = _granular_scatter_stack()
+    objects = np.full(vol.shape[0], 500)  # the glow's grains keep every slice "occupied"
+    assert _bandpass_blob_z_bounds([vol], False, objects, 50, pad=0) == (0, 12)
+    assert _bandpass_blob_z_bounds([vol], False, objects, 50, pad=4) == (0, 16)
+
+
+@pytest.mark.unit
+def test_bandpass_blob_z_bounds_keeps_sparse_real_tissue_at_both_stack_ends():
+    """Full-stack tissue whose first and last slices hold only one or two nuclei loses no slice,
+    even when the object count is at scatter level on every slice (the worst case)."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_z_bounds
+
+    rng = np.random.default_rng(3)
+    size, z = 256, 40
+    dense = [tuple(c) for c in rng.uniform(30, 226, (25, 2))]
+    vol = np.zeros((z, size, size), np.float32)
+    for k in range(z):
+        if k < 14:  # sparse top: one nucleus spanning these slices, then a second from slice 6
+            centres = [(60, 60)] + ([(190, 190)] if k >= 6 else [])
+        elif k >= z - 14:  # sparse bottom: a single nucleus persisting to the last slice
+            centres = [(128, 128)]
+        else:
+            centres = dense
+        vol[k] = _nuclei_plane(size, centres, rng=rng)
+    vol = np.clip(vol, 0, 65535).astype(np.uint16)
+    objects = np.full(z, 500)
+    assert _bandpass_blob_z_bounds([vol], False, objects, 50, pad=4) is None
+
+
+@pytest.mark.unit
+def test_bandpass_blob_z_bounds_keeps_empty_end_slices_the_object_count_calls_sparse():
+    """Empty end slices are only trimmed when the OBJECT count is at scatter level there: a tail
+    the object count itself sees as sparse is real tissue edge territory, not glow."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_z_bounds
+
+    vol = _granular_scatter_stack()
+    objects = np.r_[np.full(12, 500), np.full(vol.shape[0] - 12, 3)]
+    assert _bandpass_blob_z_bounds([vol], False, objects, 50, pad=0) is None
+
+
+@pytest.mark.unit
+def test_bandpass_blob_z_bounds_ignores_an_isolated_noise_blob_in_the_glow():
+    """A single-slice blob in the glow tail is noise (a nucleus spans several slices): it must not
+    stop the trim."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_z_bounds
+
+    vol = _granular_scatter_stack()
+    vol[25] = np.clip(_nuclei_plane(256, [(128, 128)], background=400.0), 0, 65535).astype(np.uint16)
+    objects = np.full(vol.shape[0], 500)
+    assert _bandpass_blob_z_bounds([vol], False, objects, 50, pad=0) == (0, 12)
+
+
+@pytest.mark.unit
+def test_bandpass_blob_z_bounds_leaves_a_short_scatter_run_alone():
+    """Test that an end run shorter than min_trim is not trimmed."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_z_bounds
+
+    vol = _granular_scatter_stack(z=20, n_tissue=12)  # 8-slice glow tail
+    objects = np.full(vol.shape[0], 500)
+    assert _bandpass_blob_z_bounds([vol], False, objects, 50, min_trim=10) is None
+    assert _bandpass_blob_z_bounds([vol], False, objects, 50, min_trim=8) == (0, 12)
+
+
+@pytest.mark.unit
+def test_bandpass_blob_z_bounds_none_on_pure_noise():
+    """Test that a stack with no nucleus-scale structure yields no extent."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_z_bounds
+
+    rng = np.random.default_rng(1)
+    vol = (200 + rng.normal(0, 20, (6, 128, 128))).astype(np.uint16)
+    assert _bandpass_blob_z_bounds([vol], False, np.full(6, 500), 50) is None
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_reports_counts_and_level_in_out_stats():
+    """Test that out_stats receives the combined per-slice counts and the in-extent floor."""
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    vol = np.zeros((10, 64, 64), np.uint16)
+    vol[3:7, 10:20, 10:20] = 1000
+    stats: dict = {}
+    _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False, pad=0, out_stats=stats)
+    assert stats["counts"].tolist() == [0, 0, 0, 1, 1, 1, 1, 0, 0, 0]
+    assert stats["level"] == 1
+
+
+@pytest.mark.unit
+def test_bandpass_blob_count_per_slice_counts_sparse_nuclei_on_a_zero_background():
+    """A BR-subtracted plane that is 0 except for a few nuclei has a DoG MAD of exactly 0; it must
+    still count those nuclei instead of being skipped as structureless."""
+    from bfs2.segmentation.roi_detection import _bandpass_blob_count_per_slice
+
+    yy, xx = np.mgrid[:512, :512]
+    plane = np.zeros((512, 512), np.float32)
+    for cy, cx in ((120, 120), (120, 380), (380, 256)):
+        plane += 500 * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * 6.0**2))
+    vol = np.stack([plane.astype(np.uint16), np.zeros((512, 512), np.uint16)])
+    counts = _bandpass_blob_count_per_slice(vol, use_gpu=False)
+    assert counts.tolist() == [3, 0]

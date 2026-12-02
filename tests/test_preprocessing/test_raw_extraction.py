@@ -291,9 +291,9 @@ def test_auto_tune_applies_the_remote_target():
 
 # --- CZI reader routing by URL scheme (#591) ---------------------------------
 #
-# libCZI's curl stream handles local paths and http(s) only. An s3:// CZI must
-# therefore go through BioImage + the opt-in bioio-czi plugin; routing it to
-# CZIReader makes libCZI treat the URL as a local filename and fail with an
+# libCZI's curl stream handles local paths and http(s), and CZIReader presigns
+# s3:// to https for it. Any other scheme (gs://) must go through BioImage + the
+# opt-in bioio-czi plugin; routing it to CZIReader makes libCZI fail with an
 # opaque "Error opening the file" instead of the actionable missing-extra
 # ImportError.
 
@@ -333,8 +333,8 @@ def _zstack_kwargs(tmp_path, raw_path):
 
 
 @pytest.mark.unit
-def test_s3_czi_zstack_read_does_not_use_czi_reader(tmp_path, spy_czi_reader, monkeypatch):
-    """An s3:// CZI falls through to the BioImage branch, not libCZI."""
+def test_gs_czi_zstack_read_does_not_use_czi_reader(tmp_path, spy_czi_reader, monkeypatch):
+    """A gs:// CZI falls through to the BioImage branch, not libCZI."""
 
     def _boom(path):
         raise ImportError("bioio-czi not installed")
@@ -342,18 +342,19 @@ def test_s3_czi_zstack_read_does_not_use_czi_reader(tmp_path, spy_czi_reader, mo
     monkeypatch.setattr(raw_extraction, "get_bioimage_kwargs", _boom)
 
     with pytest.raises(ImportError, match="bioio-czi not installed"):
-        raw_extraction._read_and_correct_zstack(**_zstack_kwargs(tmp_path, "s3://bucket/sample.czi"))
+        raw_extraction._read_and_correct_zstack(**_zstack_kwargs(tmp_path, "gs://bucket/sample.czi"))
 
     assert spy_czi_reader.calls == []
 
 
 @pytest.mark.unit
-def test_https_czi_zstack_read_still_uses_czi_reader(tmp_path, spy_czi_reader):
-    """http(s) keeps the plugin-free libCZI route — the spy proves it is reached."""
+@pytest.mark.parametrize("url", ["https://example.com/sample.czi", "s3://bucket/sample.czi"])
+def test_https_czi_zstack_read_still_uses_czi_reader(tmp_path, spy_czi_reader, url):
+    """http(s) and s3:// take the plugin-free libCZI route — the spy proves it is reached."""
     with pytest.raises(AssertionError, match="must not be constructed"):
-        raw_extraction._read_and_correct_zstack(**_zstack_kwargs(tmp_path, "https://example.com/sample.czi"))
+        raw_extraction._read_and_correct_zstack(**_zstack_kwargs(tmp_path, url))
 
-    assert spy_czi_reader.calls == ["https://example.com/sample.czi"]
+    assert spy_czi_reader.calls == [url]
 
 
 @pytest.mark.unit
@@ -367,8 +368,8 @@ def test_local_czi_zstack_read_still_uses_czi_reader(tmp_path, spy_czi_reader):
 
 
 @pytest.mark.unit
-def test_s3_czi_multichannel_falls_back_to_single_channel_path(tmp_path, spy_czi_reader, monkeypatch):
-    """The batched multi-channel path must route s3:// CZI away from libCZI too."""
+def test_gs_czi_multichannel_falls_back_to_single_channel_path(tmp_path, spy_czi_reader, monkeypatch):
+    """The batched multi-channel path must route gs:// CZI away from libCZI too."""
     seen: list[str] = []
 
     def _fake_single(**kwargs):
@@ -378,7 +379,7 @@ def test_s3_czi_multichannel_falls_back_to_single_channel_path(tmp_path, spy_czi
     monkeypatch.setattr(raw_extraction, "_extract_single_channel_timepoint", _fake_single)
 
     results = raw_extraction._extract_multi_channel_timepoint(
-        raw_path_str="s3://bucket/sample.czi",
+        raw_path_str="gs://bucket/sample.czi",
         raw_path_stem="sample",
         output_dir=tmp_path / "out",
         scene_idx=0,
@@ -393,18 +394,18 @@ def test_s3_czi_multichannel_falls_back_to_single_channel_path(tmp_path, spy_czi
     )
 
     assert results == [("C0", False), ("C1", False)]
-    assert seen == ["s3://bucket/sample.czi"] * 2
+    assert seen == ["gs://bucket/sample.czi"] * 2
     assert spy_czi_reader.calls == []
 
 
 @pytest.mark.unit
-def test_s3_czi_multichannel_real_fallback_never_constructs_czi_reader(tmp_path, spy_czi_reader, monkeypatch):
+def test_gs_czi_multichannel_real_fallback_never_constructs_czi_reader(tmp_path, spy_czi_reader, monkeypatch):
     """The same routing, but through the real single-channel helper.
 
     The stubbed variant above proves only which branch is chosen. This one lets
     _extract_multi_channel_timepoint call the genuine
     _extract_single_channel_timepoint and stubs the plugin boundary instead, so
-    the whole s3:// path is exercised end to end.
+    the whole gs:// path is exercised end to end.
     """
 
     def _boom(path):
@@ -414,7 +415,7 @@ def test_s3_czi_multichannel_real_fallback_never_constructs_czi_reader(tmp_path,
 
     with pytest.raises(ImportError, match="bioio-czi not installed"):
         raw_extraction._extract_multi_channel_timepoint(
-            raw_path_str="s3://bucket/sample.czi",
+            raw_path_str="gs://bucket/sample.czi",
             raw_path_stem="sample",
             output_dir=tmp_path / "out",
             scene_idx=0,
@@ -433,14 +434,14 @@ def test_s3_czi_multichannel_real_fallback_never_constructs_czi_reader(tmp_path,
 
 # --- plugin-backed CZI keeps the RAM-aware worker count --------------------
 #
-# s3:// CZI reads through BioImage, so use_parallel_reader is false. It must
+# gs:// CZI reads through BioImage, so use_parallel_reader is false. It must
 # still use the memory-tuned extraction_read_workers: each worker holds a full
 # Z-stack (~1.1 GB), which is exactly what io_workers does not account for.
 
 
 @pytest.mark.unit
 def test_plugin_backed_czi_keeps_the_tuned_worker_count():
-    """s3:// CZI is not a parallel-reader path but must still be RAM-tuned."""
+    """gs:// CZI is not a parallel-reader path but must still be RAM-tuned."""
     assert use_tuned_read_workers(is_czi=True, use_czi_reader=False, use_parallel_reader=False) is True
 
 

@@ -70,15 +70,8 @@ def test_multi_row_clear_proceeds_when_no_dialog_can_be_shown(monkeypatch, capsy
 
 
 @pytest.mark.gui
-def test_multi_row_clear_is_cancellable(monkeypatch):
-    # qtpy imports fine with no binding and only raises on submodule access,
-    # so skipping on "qtpy" alone would ERROR rather than skip on a
-    # bindingless runner. Resolve the binding here.
-    pytest.importorskip("qtpy.QtWidgets", exc_type=ImportError)
-    from qtpy.QtWidgets import QApplication, QMessageBox
-
-    app = QApplication.instance() or QApplication([])
-    assert app is not None
+def test_multi_row_clear_is_cancellable(qapp, monkeypatch):
+    from qtpy.QtWidgets import QMessageBox
 
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Cancel))
     assert confirm_bulk_clear([(5, 1, "scene_a"), (6, 1, "scene_b")]) is False

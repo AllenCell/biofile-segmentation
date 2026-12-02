@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import sys
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -398,7 +399,9 @@ def prepare_training_examples(request: TrainingExamplesRequest) -> TrainingExamp
     targets = [request.output_dir / recipe for recipe in request.recipes]
     existing = [str(path) for path in targets if path.exists()]
     if existing:
-        return TrainingExamplesResult(False, errors=[f"Choose a fresh output directory; already exists: {existing}"])
+        return TrainingExamplesResult(
+            False, errors=[f"Choose a fresh output directory; already exists: {', '.join(existing)}"]
+        )
     projects: list[Path] = []
     for recipe, project in zip(request.recipes, targets, strict=True):
         try:
@@ -421,7 +424,7 @@ class TrainingExampleCommands:
         for project in result.projects:
             print(f"Prepared: {project}")
         for error in result.errors:
-            print(f"Error: {error}")
+            print(f"Error: {error}", file=sys.stderr)
         return 0 if result.success else 1
 
     def dry_run(self, output_dir: str, recipe: str = "all") -> int:
@@ -430,4 +433,6 @@ class TrainingExampleCommands:
 
         result = dry_run_training_examples(TrainingExamplesRequest(Path(output_dir), recipe))
         print(f"Report: {result.report_path}")
+        for error in result.errors:
+            print(f"Error: {error}", file=sys.stderr)
         return 0 if result.success else 1

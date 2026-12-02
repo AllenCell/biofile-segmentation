@@ -1746,6 +1746,7 @@ def _object_count_z_bounds(
     diag_tag: str | None = None,
     diag_dir: str | None = None,
     min_count_frac: float = 0.0,
+    out_stats: dict | None = None,
 ) -> tuple[int, int] | None:
     """(z0, z1) Z-extent from the per-slice compact-object count, combined (max) across
     ``volumes`` (each thresholded at its own global robust threshold). ``z1`` is stop-exclusive.
@@ -1766,7 +1767,11 @@ def _object_count_z_bounds(
     single channel alone misses objects the other resolves, so passing all configured channels is
     what makes the deep Z-extent match. When ``diag_dir`` is set and ``diag_tag`` given, saves the
     per-slice thresholds/counts to ``<dir>/<diag_tag>.npz`` so the Z-extent detection can be
-    replayed and tuned offline on real volumes."""
+    replayed and tuned offline on real volumes.
+
+    When ``out_stats`` is given it receives ``counts`` (the combined per-slice count) and
+    ``level`` (the in-extent floor), which the granular-scatter fallback in
+    :func:`_bandpass_blob_z_bounds` needs to recognise the scatter signature."""
     counts = None
     # Only the volumes that produced a threshold, so the diagnostic dump can zip them
     # against per_vol_thr positionally. Zipping the ORIGINAL volumes would pair vol{i}
@@ -1789,6 +1794,9 @@ def _object_count_z_bounds(
         return None
     peak = int(counts.max())
     level = max(int(min_count), int(np.ceil(max(0.0, float(min_count_frac)) * peak)))
+    if out_stats is not None:
+        out_stats["counts"] = counts
+        out_stats["level"] = level
     idx = np.nonzero(counts >= level)[0]
     if len(idx) == 0:
         return None
@@ -1814,6 +1822,133 @@ def _object_count_z_bounds(
     else:
         logger.info(f"Object-count Z-extent: Z[{z0}:{z1}] of {Z} ({detail})")
     _dump_object_count_diag(diag_tag, kept_volumes, per_vol_thr, counts, z0, z1, min_area, max_area, diag_dir)
+    return z0, z1
+
+
+_BANDPASS_MIN_NOISE_SIGMA = 0.5  # half an intensity step; see _bandpass_blob_count_per_slice
+
+
+def _bandpass_blob_count_per_slice(
+    vol,
+    use_gpu: bool,
+    sigma_fine: float = 2.0,
+    sigma_coarse: float = 8.0,
+    k_sigma: float = 4.0,
+    min_area: int = 80,
+) -> np.ndarray:
+    """Per-slice count of nucleus-scale blobs in a band-passed slice, normalized to that slice's noise.
+
+    The tissue-vs-scatter discriminator for :func:`_object_count_z_bounds` (issue #540). On a
+    granular-scatter plate (3500008806) the tissue's far side is an out-of-focus glow whose shot
+    noise, thresholded globally, breaks into ~1000-1900 components of 30-100 px on EVERY slice —
+    as many as the in-focus slices produce, with the same size and intensity distribution, so no
+    per-component criterion separates them. What separates them is spatial scale: a difference of
+    Gaussians (``sigma_fine`` - ``sigma_coarse`` px) keeps nucleus/membrane-sized structure and
+    removes both the pixel-scale noise and the smooth glow, and each slice's DoG is then
+    thresholded at ``k_sigma`` robust standard deviations (MAD) of ITSELF — so the threshold
+    follows the glow down the stack instead of being one global value. Blobs of at least
+    ``min_area`` px are counted. In a pure-noise slice this is ~0; in resolvable tissue it is tens
+    to hundreds.
+
+    Gaussian filtering runs on the GPU when ``use_gpu`` (CPU fallback); connected-component
+    labelling always runs on the CPU, for the cudaErrorIllegalAddress reason documented on
+    :func:`_object_count_per_slice`.
+    """
+    from scipy import ndimage as ndi
+
+    xp, filt = np, ndi.gaussian_filter
+    if use_gpu:  # pragma: no cover — CI has no CuPy/GPU
+        try:
+            import cupy as cp
+            from cupyx.scipy import ndimage as cnd
+
+            xp, filt = cp, cnd.gaussian_filter
+        except Exception as exc:  # noqa: BLE001 — any GPU import/init failure falls back to CPU
+            logger.warning(f"GPU band-pass blob count unavailable ({exc}); using CPU")
+    Z = int(vol.shape[0])
+    counts = np.zeros(Z, np.int32)
+    for z in range(Z):
+        plane = xp.asarray(vol[z], dtype=xp.float32)
+        dog = filt(plane, sigma_fine) - filt(plane, sigma_coarse)
+        # Floor the noise estimate at half an intensity step. A black-reference-subtracted plane
+        # that is 0 except for a few nuclei has a DoG that is exactly 0 on most pixels, so its MAD
+        # is 0 (or float ripple ~1e-10) -- skipping it dropped real nuclei, and a ~0 threshold
+        # would count that ripple. Sub-step DoG responses cannot be signal in integer data.
+        sigma = max(1.4826 * float(xp.median(xp.abs(dog - xp.median(dog)))), _BANDPASS_MIN_NOISE_SIGMA)
+        mask = dog > k_sigma * sigma
+        mask_cpu = mask.get() if hasattr(mask, "get") else np.asarray(mask)
+        lab, n = ndi.label(mask_cpu)
+        if n:
+            sizes = np.bincount(lab.ravel())[1:]
+            counts[z] = int(np.sum(sizes >= min_area))
+    return counts
+
+
+def _bandpass_blob_z_bounds(
+    volumes,
+    use_gpu: bool,
+    object_counts,
+    object_level: int,
+    pad: int = 0,
+    min_trim: int = 10,
+    persist: int = 3,
+) -> tuple[int, int] | None:
+    """(z0, z1) Z-extent that trims ONLY decisive granular-scatter runs off the stack ends, or
+    ``None`` when nothing qualifies (the caller then keeps the object-count extent). ``z1`` is
+    stop-exclusive; ``pad`` extends the kept range (clamped).
+
+    Called when the compact-object count spans the whole stack. A slice is *scatter* when BOTH:
+
+    - it has no persistent nucleus-scale blob: the per-slice count of
+      :func:`_bandpass_blob_count_per_slice` (max across ``volumes``) is 0 after a
+      ``persist``-slice binary opening along Z. A real nucleus spans many slices at these Z steps,
+      so its blobs persist; an isolated noise blob in the glow does not, and must not block the
+      trim. A slice holding even one persistent blob is kept.
+    - the object count still calls it occupied (``object_counts >= object_level``): the glow's
+      noise grains are what put it in the object-count extent. A sparse real edge slice has few
+      objects AND few blobs, so it fails this test and is kept.
+
+    Only a contiguous run of scatter slices touching a stack end is trimmed, and only when it is
+    at least ``min_trim`` slices long, so this never shaves a few sparse slices off the tissue.
+    Sub-threshold data is not rescued either way: cropping into tissue is worse than keeping
+    empty planes, so every ambiguity resolves to keeping the slice.
+    """
+    from scipy import ndimage as ndi
+
+    counts = None
+    for vol in volumes:
+        c = _bandpass_blob_count_per_slice(vol, use_gpu)
+        counts = c if counts is None else np.maximum(counts, c)
+    if counts is None:
+        return None
+    Z = len(counts)
+    occupied = counts >= 1
+    if persist > 1:
+        occupied = ndi.binary_opening(occupied, structure=np.ones(int(persist), bool))
+    if not occupied.any():
+        return None
+    scatter = ~occupied & (np.asarray(object_counts)[:Z] >= int(object_level))
+
+    def _run_from_start(mask) -> int:
+        stops = np.nonzero(~mask)[0]
+        return int(stops[0]) if len(stops) else len(mask)
+
+    head = _run_from_start(scatter)
+    tail = _run_from_start(scatter[::-1])
+    z0 = head if head >= int(min_trim) else 0
+    z1 = Z - tail if tail >= int(min_trim) else Z
+    if (z0, z1) == (0, Z):
+        logger.info(
+            f"Band-pass blob fallback: no scatter run of >= {min_trim} slices at either end "
+            f"(head={head}, tail={tail}); keeping the object-count extent"
+        )
+        return None
+    z0, z1 = max(0, z0 - int(pad)), min(Z, z1 + int(pad))
+    logger.info(
+        f"Band-pass blob Z-extent: Z[{z0}:{z1}] of {Z} (trimmed scatter runs head={head if head >= min_trim else 0}, "
+        f"tail={tail if tail >= min_trim else 0} slices with no persistent blob and >= {object_level} objects; "
+        f"blob peak={int(counts.max())}, pad={pad})"
+    )
     return z0, z1
 
 

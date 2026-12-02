@@ -49,22 +49,6 @@ def test_predictions_table_never_calls_setmodel():
 
 
 @pytest.fixture
-def qapp():
-    # qtpy imports without a binding and only raises on submodule access, so
-    # skipping on "qtpy" alone would ERROR on a bindingless CI rather than skip.
-    pytest.importorskip(
-        "qtpy.QtWidgets",
-        reason="no Qt binding installed",
-        # qtpy raises QtBindingsNotFoundError — an ImportError but NOT a
-        # ModuleNotFoundError, which is all pytest 9.1 catches by default.
-        exc_type=ImportError,
-    )
-    from qtpy.QtWidgets import QApplication
-
-    yield QApplication.instance() or QApplication([])
-
-
-@pytest.fixture
 def configured_table(qapp):
     """A 3-row table put through the real configuration function."""
     from qtpy.QtWidgets import QTableWidget, QTableWidgetItem

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 # Import cross-platform path utilities
 from bfs2.io.formats import detect_file_type, is_directory_format, missing_plugin_hint
-from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
+from bfs2.io.remote_file_utils import czi_url_needs_bioio_plugin, get_bioimage_kwargs, get_file_extension
 from bfs2.utils.path_utils import (
     get_path_name,
     get_path_parent,
@@ -337,9 +337,10 @@ def extract_metadata(
     # CZI fast path — pylibczirw (LGPL) rather than the generic BioImage plugin
     # route, which needs the opt-in GPL-3.0 [czi] extra. Same motivation as the
     # ND2 path above: no BioImage open, and no bioio install required.
-    # libCZI streams local paths and http(s) URLs only, so other remote schemes
-    # (s3://, gs://) still fall through to BioImage + bioio-czi.
-    if get_file_extension(path) == "czi" and (not is_url or path.startswith(("http://", "https://"))):
+    # libCZI streams local paths and http(s) URLs, and CZIReader presigns s3://
+    # to https for it; other remote schemes (gs://) still fall through to
+    # BioImage + bioio-czi.
+    if get_file_extension(path) == "czi" and not czi_url_needs_bioio_plugin(path):
         return _extract_metadata_czi(path, scene=scene)
 
     # For all other files, BioImage is required
@@ -626,7 +627,7 @@ def _extract_metadata_czi(path: str, scene: int | None = None) -> ImageMetadata:
     Parameters
     ----------
     path : str
-        Local path or http(s) URL to the CZI file.
+        Local path, http(s) URL or ``s3://`` URL to the CZI file.
     scene : int, optional
         Scene to report. Frame dimensions come from this scene's bounding box,
         and only its name is returned.

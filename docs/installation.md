@@ -142,13 +142,36 @@ After installation, use the generated launchers:
 **Most CZI work needs nothing extra.** BFS2 reads `.czi` through `pylibczirw`
 (LGPLv3), which is installed by default. Preprocessing and extraction, metadata,
 the Load Data crop preview, black-reference projection, and filelist generation
-all work out of the box on local files and `http(s)://` URLs.
+all work out of the box on local files, `http(s)://` URLs and `s3://` URLs.
+An `s3://` CZI is handed to libCZI as a presigned `https://` URL (see
+[Reading CZI from s3://](#reading-czi-from-s3) below).
 
-You only need the `czi` extra for two things:
+You only need the `czi` extra for:
 
 1. **Converting a `.czi` to OME-Zarr** (Postprocessing page, or `bfs postprocess`).
-2. **Reading a `.czi` from an `s3://` URL.** A presigned `https://` URL works
-   without the extra — only the literal `s3://` scheme needs it.
+
+### Reading CZI from s3://
+
+libCZI streams local paths and `http(s)` URLs only, so BFS2 translates
+`s3://bucket/key` into an `https://` URL at the moment it opens the file:
+
+- **Credentials** come from the standard AWS chain (environment variables,
+  `~/.aws`, `AWS_PROFILE`, a role) — the same ones BFS2 uses for `s3://` ND2.
+  With none configured, the object is read anonymously through a plain
+  unsigned URL, which works for public buckets. `AWS_ENDPOINT_URL` and a
+  configured region are honoured; with no region set, the bucket's region is
+  looked up once.
+- **Expiry.** A signed URL is valid for **12 hours** and is reused by later
+  opens of the same object for at most 6 hours (5 minutes with temporary/STS
+  credentials, whose session can end sooner), so every open has hours of
+  validity left. Extraction and OME-Zarr conversion open the file once per
+  z-stack, so a job longer than that keeps getting fresh URLs. A single read
+  of one z-stack that outlives its URL will fail with an access error.
+- **Credential hygiene.** Logs, errors and manifests show the `s3://` form;
+  the signed URL, which carries credentials in its query string, is only ever
+  passed to libCZI.
+- `gs://` and other schemes are still not streamable by libCZI and need the
+  extra.
 
 ### Licence warning — read before installing
 
@@ -219,8 +242,7 @@ pip install ".[czi]"
 ~/BFS2/BFS/.venv/bin/python -m pip uninstall -y bioio-czi aicspylibczi
 ```
 
-Everything except OME-Zarr conversion of `.czi` and `s3://` CZI keeps working
-afterwards.
+Everything except OME-Zarr conversion of `.czi` keeps working afterwards.
 
 ---
 
@@ -240,9 +262,9 @@ folder-of-TIFFs, OME-Zarr/Zarr, DeltaVision `.dv`/`.r3d`**.
 Two caveats on that list:
 
 - **CZI** is read by BFS2's own reader (`bfs2/io/czi_reader.py`, built on LGPL
-  pylibczirw), which covers local paths and `http(s)` URLs — that is why no extra
-  is needed for ordinary use. The opt-in `bfs2[czi]` extra is required only for
-  two cases: OME-Zarr conversion of a `.czi`, and `s3://`-scheme CZI URLs.
+  pylibczirw), which covers local paths, `http(s)` URLs and `s3://` URLs — that
+  is why no extra is needed for ordinary use. The opt-in `bfs2[czi]` extra is
+  required only for OME-Zarr conversion of a `.czi`.
 - **Leica LIF** needs `bfs2[lif]` (see below). It is not in the default install.
 
 ## Optional: Leica LIF plugin support
@@ -471,28 +493,24 @@ pip install --no-deps "nellie>=1.0.3"
 conda env create -f install/environments/environment-cp3.yml
 ```
 
-!!! warning "Conda installs get an outdated Pillow"
-    These environment files install `centrosome` through their pip section, and
-    centrosome 1.3.3 caps `pillow<12`. Conda therefore resolves Pillow 11.x,
-    which carries roughly 25 open advisories (PYSEC-2026-165, -2249..-2257,
-    -2874, -3451..-3496).
+!!! note "Conda environments download centrosome from a BFS2 release"
+    centrosome 1.3.3 caps `pillow<12` on PyPI, and a conda environment's pip
+    section cannot override that, so resolving it from PyPI would pin Pillow
+    11.x (roughly 25 open advisories: PYSEC-2026-165, -2249..-2257, -2874,
+    -3451..-3496). On x86-64 Linux and Windows the environment files therefore
+    install centrosome from the
+    [`centrosome-wheels-v1.3.3-pillow12`](https://github.com/derekthirstrup/bfs2-wheels/releases/tag/centrosome-wheels-v1.3.3-pillow12)
+    release, the same SHA256-pinned wheels the installers use, with the bound
+    removed, and require `pillow>=12.3.0`. `conda env create` needs that release
+    to be reachable.
 
-    The installers and the Docker image avoid this with a uv dependency
-    override, but uv overrides do not apply to a conda environment file, and
-    there is no pin that both fixes the advisory and resolves under pip —
-    `pillow>=12.3.0` is unsatisfiable against centrosome's cap.
-
-    If that matters for your deployment, prefer the
-    [standalone installer](#standalone-installer-recommended) or
-    `install.sh` / `install.ps1`, which resolve with uv and get Pillow 12.3.0.
-    Alternatively, upgrade in place afterwards and accept the unsatisfied
-    centrosome constraint:
+    On other platforms (macOS, aarch64) no such wheel is published, so centrosome
+    comes from PyPI and Pillow stays on 11.x. To upgrade there, accept the
+    unsatisfied centrosome constraint:
 
     ```bash
     pip install --no-deps --upgrade "pillow>=12.3.0"
     ```
-
-    This clears once centrosome relaxes its upper bound.
 
 ### Step 4: Verify Installation
 

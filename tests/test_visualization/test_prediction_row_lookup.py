@@ -15,14 +15,6 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-@pytest.fixture
-def qapp():
-    pytest.importorskip("qtpy.QtWidgets", reason="no Qt binding installed", exc_type=ImportError)
-    from qtpy.QtWidgets import QApplication
-
-    yield QApplication.instance() or QApplication([])
-
-
 def _table(qapp, rows):
     """rows: list of (scene, object_id, timepoint)."""
     from qtpy.QtWidgets import QTableWidget, QTableWidgetItem

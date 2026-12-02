@@ -799,11 +799,12 @@ def get_cached_metadata(
             return meta
         except Exception as e:
             # Falling back to BioImage only helps where it can actually read the
-            # file. libCZI streams local paths and http(s), so for those the
-            # CZIReader failure above IS the failure — BioImage would just
-            # re-fail on the missing GPL plugin and bury the real cause behind
-            # "install the czi extra". Only s3://-style schemes, which libCZI
-            # cannot stream, have anything to gain from the fallback (#591).
+            # file. libCZI streams local paths and http(s), and CZIReader
+            # presigns s3:// to https, so for those the CZIReader failure above
+            # IS the failure — BioImage would just re-fail on the missing GPL
+            # plugin and bury the real cause behind "install the czi extra".
+            # Only gs://-style schemes, which libCZI cannot stream, have
+            # anything to gain from the fallback (#591).
             from bfs2.io.remote_file_utils import czi_url_needs_bioio_plugin
 
             if not czi_url_needs_bioio_plugin(file_path):

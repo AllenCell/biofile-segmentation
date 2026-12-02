@@ -272,6 +272,30 @@ def test_self_hosted_workflows_request_least_privilege(workflow):
     )
 
 
+def test_installer_workflow_scopes_the_token_per_job():
+    """build-installer.yml must not hand its jobs the repository default scope.
+
+    The `build` job freezes third-party wheels with PyInstaller and only checks
+    out and downloads public release assets, so it gets `contents: read`. Only
+    `upload-to-release` writes (it attaches the installers to the release).
+    """
+    wf = yaml.safe_load((WORKFLOW_DIR / "build-installer.yml").read_text(encoding="utf-8"))
+    assert wf.get("permissions") == {}, (
+        f"build-installer.yml: top-level permissions is {wf.get('permissions')!r}, "
+        "expected `permissions: {}` so no job inherits a workflow-wide grant."
+    )
+    for job, spec in wf["jobs"].items():
+        assert "permissions" in spec, (
+            f"build-installer.yml:{job}: no job-level `permissions:` block. "
+            "Declare the scopes this job uses explicitly."
+        )
+    build = wf["jobs"]["build"]["permissions"]
+    # Exactly this grant: `{}` would also have "no write scopes" and would break the
+    # checkout and the `gh release download` wheel staging, which need contents: read.
+    assert build == {"contents": "read"}, f"build-installer.yml:build must grant exactly contents: read, got {build!r}"
+    assert wf["jobs"]["upload-to-release"]["permissions"] == {"contents": "write"}
+
+
 @pytest.mark.parametrize("workflow", SELF_HOSTED_CAPABLE)
 def test_self_hosted_workflows_do_not_persist_checkout_credentials(workflow):
     """`persist-credentials` defaults to true, writing the token into .git/config.
@@ -653,3 +677,34 @@ def test_never_sync_strip_removes_a_planning_path_containing_a_space(tmp_path):
     )
     assert not list((repo / "planning").rglob("*.md")), "some planning file survived the strip"
     assert (repo / "bfs2" / "cli.py").exists(), "the strip removed ordinary source"
+
+
+def _runs_full_sync(run: str) -> bool:
+    """A step that compiles the lockfiles: sync_deps.py without --skip-locks."""
+    for line in run.splitlines():
+        if "scripts/sync_deps.py" in line and not line.lstrip().startswith("#"):
+            if "--skip-locks" not in line and "--print-lock-pythons" not in line:
+                return True
+    return False
+
+
+def test_every_full_dependency_sync_first_installs_the_lock_interpreters():
+    """sync_deps compiles each lock with ``--python <ver>+gil`` and uv never downloads one.
+
+    Since #765 added that pin, sync-main and build-installer both died on a fresh
+    runner with "No interpreter found for Python 3.14+gil" -- sync-main on every
+    pyproject push, build-installer on the next release. Any job running a full
+    sync must install ``sync_deps.py --print-lock-pythons`` in an earlier step.
+    """
+    offenders = []
+    for path in sorted(WORKFLOW_DIR.glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        for job_name, job in (workflow.get("jobs") or {}).items():
+            installed = False
+            for step in job.get("steps") or []:
+                run = step.get("run") or ""
+                if "uv python install" in run and "--print-lock-pythons" in run:
+                    installed = True
+                if _runs_full_sync(run) and not installed:
+                    offenders.append(f"{path.name}:{job_name}:{step.get('name', '?')}")
+    assert offenders == [], f"full sync without the lock interpreters installed first: {offenders}"

@@ -399,6 +399,7 @@ def denoise_all_channels_task(
     max_runtime_s: float = 0.0,
     tp_stride: int = 1,
     tp_offset: int = 0,
+    forward_tp_range: bool = True,
     task_id: str = "all_channels",
     output_callback=None,
     scene_manifest: list[dict] | None = None,
@@ -429,6 +430,10 @@ def denoise_all_channels_task(
         First timepoint (1-based)
     tp_end : int
         Last timepoint (1-based)
+    forward_tp_range : bool
+        Pass ``--tp_start/--tp_end`` to the runner. False when no range was requested:
+        the runner then processes every timepoint, and a real window starting at T0000
+        stays distinguishable from "no range".
     mode : str
         "dynamic" or "constant"
     norm : str
@@ -510,6 +515,9 @@ def denoise_all_channels_task(
     if tasks_file_path is not None:
         base_args.extend(["--tasks_file", str(tasks_file_path)])
 
+    if forward_tp_range:
+        base_args.extend(["--tp_start", str(tp_start), "--tp_end", str(tp_end)])
+
     base_args.extend(
         [
             "--channels",
@@ -520,10 +528,6 @@ def denoise_all_channels_task(
             str(file_workers),
             "--eval_mode",
             eval_mode,
-            "--tp_start",
-            str(tp_start),
-            "--tp_end",
-            str(tp_end),
             "--tp_stride",
             str(tp_stride),
             "--tp_offset",
@@ -1547,8 +1551,12 @@ def denoise_cp3_parallel(
     channels_to_process = list(channel_tasks.keys())
 
     logger.info(
-        f"[Parallel Denoise] Forwarding range tp_start={global_tp_start} tp_end={global_tp_end} "
-        f"(requested {requested_tp_start}-{requested_tp_end}, {to_process_count} task(s) across "
+        (
+            f"[Parallel Denoise] Forwarding range tp_start={global_tp_start} tp_end={global_tp_end} "
+            if tp_range
+            else "[Parallel Denoise] No range requested, none forwarded "
+        )
+        + f"(requested {requested_tp_start}-{requested_tp_end}, {to_process_count} task(s) across "
         f"{len(channel_tasks)} channel(s)); explicit task set sent via tasks-file"
     )
 
@@ -1564,6 +1572,7 @@ def denoise_cp3_parallel(
         "output_dir": str(output_dir),
         "tp_start": global_tp_start,
         "tp_end": global_tp_end,
+        "forward_tp_range": bool(tp_range),
         "channel_tasks": forwarded_channel_tasks,
         "mode": mode_str,
         "norm": norm,
