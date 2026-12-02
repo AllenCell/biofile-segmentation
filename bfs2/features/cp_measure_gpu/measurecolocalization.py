@@ -352,12 +352,22 @@ def get_correlation_costes_gpu(
         Intensity scale of the source image (255 for 8-bit, 65535 for 16-bit):
         the search tests thresholds in steps of 1/scale. None infers it from
         ``pixels_1``'s dtype, as cp_measure does -- which is 1 for an image
-        already scaled to 0-1, and stops the search at a zero threshold.
+        already scaled to 0-1, a one-step grid that would stop every search at
+        a zero threshold, so a 0-1 float image needs its source's scale passed.
 
     Returns
     -------
     dict
         Dictionary with Costes coefficients
+
+    Raises
+    ------
+    ValueError
+        If the scale is below 2 -- a 0-1 float image with no ``scale`` given, or
+        a float SOURCE image, whose ``cp_intensity_scale`` is 1. cp_measure 0.3
+        refuses the same inputs (``scale_max``); there is no acquisition scale to
+        recover for float data, so the pipeline fails the measurement instead of
+        searching a one-step grid.
     """
     from cp_measure.core.measurecolocalization import _costes_pair, _iter_label_pixels, infer_scale
 
@@ -366,6 +376,15 @@ def get_correlation_costes_gpu(
     masks_cpu = to_cpu(masks)
     if scale is None:
         scale = infer_scale(pixels_1_cpu)
+    if scale < 2:
+        # A float source has no quantization grid to search (the pipeline's
+        # cp_intensity_scale reports 1 for it), and the old one-step search
+        # returned coefficients that meant nothing. Fail where the user can act.
+        raise ValueError(
+            f"Costes needs the source image's intensity scale, got scale={scale}: a 0-1 float "
+            "image carries none. Pass the scale it was normalized from (65535 for 16-bit, 255 for 8-bit), "
+            "or leave Costes (cp_enable_costes) off for float source images."
+        )
 
     c1: list[float] = []
     c2: list[float] = []
@@ -374,7 +393,9 @@ def get_correlation_costes_gpu(
             c1.append(0.0)
             c2.append(0.0)
             continue
-        C1, C2 = _costes_pair(fi, si, scale, fast_costes)
+        # cp_measure (0.3) runs the search in float64 whatever the image dtype.
+        # Cast per object, so a float32 volume is not doubled in host memory.
+        C1, C2 = _costes_pair(fi.astype(np.float64, copy=False), si.astype(np.float64, copy=False), scale, fast_costes)
         c1.append(C1)
         c2.append(C2)
     return {f"{F_COSTES_FORMAT}_1": c1, f"{F_COSTES_FORMAT}_2": c2}

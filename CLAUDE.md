@@ -301,6 +301,41 @@ sorted(series.astype(str).unique())   # scene ids, one of them missing
   volume label syntax is incorrect`. Mark such a case `@pytest.mark.skipif(sys.platform == "win32")`
   rather than reshaping the scenario.
 
+### A dependency-sync commit runs no Tests and moves EVERY pin -- read its whole diff, then run the whole suite
+The sync bot push of 2026-10-28 (45bb2e5e3) left main red and the next PR to run Tests showed five
+failures. The hand-over named pandas 3.0.6 -> 3.1.0 as the likely cause; none of the five was pandas.
+The same commit moved **duckdb 1.5.6 -> 2.0.0**, **cp_measure 0.2.0 -> 0.3.0**, pyside6 6.11.2 -> 6.11.3
+and twelve more pins, and those three were the causes.
+- **Build the venv from `install/requirements/requirements-ci.txt` and run the SAME marker expression
+  CI runs** (`-m "not slow and not gpu and not requires_cellpose and not gui"`), not the five named
+  tests: CI passes `--maxfail=5`, so a red run with exactly five failures has been truncated, and
+  `test_colocalization_pipeline.py` was a sixth that the cap hid. On a machine that also has a 3.13t
+  interpreter, `generate_third_party_notices.py --from-lock` needs `UV_PYTHON=<gil python>` or uv
+  resolves cp313t wheels and fails.
+- **DuckDB 2.0: a SELECT alias referenced from `QUALIFY` is unreliable when the same aliases occur in
+  two subqueries of one statement.** The classifier-comparison join deduplicated each run with
+  `SELECT ..., x AS __scene_key, ... FROM src QUALIFY ROW_NUMBER() OVER (PARTITION BY __scene_key,
+  ...) = 1`; on 2.0 the second such subquery's partition collapsed to one row and every other feature
+  row read NULL for that run. The subquery alone was correct, which is why it looked like a join bug.
+  Root cause (#864): DuckDB 2.0 resolves a window's PARTITION BY names against the preceding join
+  items (implicit LATERAL) before the subquery's own SELECT aliases. Materialize the keys in an
+  inner SELECT and window over them in the outer one (`bfs2/analytics/track_data.py`).
+- **cp_measure 0.3 changed the Costes contract:** `get_correlation_costes` takes `scale_max`, refuses a
+  0-1 float image without it, validates `2 <= scale`, searches in float64 whatever the image dtype,
+  and returns NaN (not 0.0) for undefined objects. BFS2 passes the SOURCE scale, refuses a scale
+  below 2 itself and casts per object to float64; a float source image (scale 1) therefore fails
+  Costes with an actionable message instead of the silent zero-threshold search it ran before. #864
+  capped `cp_measure<0.3`; with the port the cap only holds cp_measure's NaN-for-undefined change
+  out of feature tables, and lifting it is a re-lock of its own (the first attempt also dragged
+  ome-zarr 0.21 -> 0.18 under a same-day pydantic 2.14 release). The test fixture
+  `cp_measure_costes_at_scale` drives whichever API is installed, so the parity tests hold on 0.2
+  and 0.3 -- run them against both (`uv pip install --target <dir> cp_measure==0.2.0 --no-deps`,
+  then `PYTHONPATH=<dir>`).
+- **A pyside6 cap at the next MINOR did not hold the py314 locks at the cp314t wheels' version**:
+  `test_pyside6_cp314t_version_matches_the_py314_locks` requires the exact patch, so the cap is
+  `<=6.11.2` (#864) until newer cp314t wheels are built and `PYSIDE6_CP314T_VERSION` moves with it.
+  Dependabot will keep proposing the cap bump; it cannot land without the wheels.
+
 ### A regression test that passes on the pre-fix tree is not a test — run it there first
 Non-negotiable for every new test in a fix PR: **check out the pre-fix code and watch the test fail.**
 The #742 review round shipped one that could never fail. It asserted that a genuine `predict_proba`
@@ -663,7 +698,11 @@ under a `<11.2` pin while the main env sat on 10.16, so it was already on that p
 - **Feature pipeline guards were undersized and failures silent.** CP measurement failures (OOM included)
   became NaN columns in a "successful" run -- they now fail it. Host-RAM peaks are 17-33 B/voxel (GPU) and
   37-110 (CPU), not the assumed 6-8. An int32 cast in the CP relabel wrapped ids >= 2^31 negative.
-- **pandas' CSV float parser is not round-trip exact** (1.8M of 10M doubles came back 1 ulp off). An
+- **pandas' CSV float parser is not round-trip exact before 3.1** (1.8M of 10M doubles came back 1 ulp
+  off; 3.1 parses the shortest-repr text `to_csv` writes back to the exact float64 and deprecates
+  `float_precision`; rounded or custom-formatted text still cannot). A float32 column comes back as
+  float64, and an arbitrary float32 value is not the float64 its decimal text parses to (300 of 300
+  in the classification fixture; only values with a short exact decimal, such as 1.0, survive). An
   "exact" refactor of a CSV-intermediate path must reproduce that, or switch to Parquet deliberately.
 - **`gh pr merge --delete-branch` from a checkout ON the PR branch** switches it to main, pulls and deletes
   the local branch. Merge via `gh api -X PUT repos/<o>/<r>/pulls/<n>/merge -f merge_method=squash -f sha=<head>`.

@@ -175,23 +175,21 @@ def test_pearson_gpu_with_no_objects_returns_empty_lists(numpy_gpu):
 
 
 @pytest.mark.unit
-def test_costes_at_the_source_scale_is_cp_measures_search(monkeypatch):
+def test_costes_at_the_source_scale_is_cp_measures_search(cp_measure_costes_at_scale):
     """Test that Costes at an explicit scale is exactly cp_measure's Costes for that scale."""
     p1, p2, mask = _objects()
     result = mc.get_correlation_costes_gpu(p1, p2, mask, scale=65535)
 
-    monkeypatch.setattr(cpm, "infer_scale", lambda _data: 65535)
-    expected = cpm.get_correlation_costes(p1, p2, mask)
-
-    assert result == expected
-    assert result != mc.get_correlation_costes_gpu(p1, p2, mask, scale=1), "the scale must reach the search"
+    assert result == cp_measure_costes_at_scale(p1, p2, mask, 65535)
+    assert result != mc.get_correlation_costes_gpu(p1, p2, mask, scale=255), "the scale must reach the search"
 
 
 @pytest.mark.unit
-def test_costes_without_a_scale_infers_it_like_cp_measure(numpy_gpu):
-    """Test that the GPU registry's Costes with no scale is exactly cp_measure's get_correlation_costes."""
+def test_costes_without_a_scale_refuses_a_float_image(numpy_gpu):
+    """Test that the registry's Costes on a 0-1 float image with no scale raises, naming the scale to pass."""
     p1, p2, mask = _objects()
-    assert mc.get_correlation_costes_gpu(p1, p2, mask, use_gpu=True) == cpm.get_correlation_costes(p1, p2, mask)
+    with pytest.raises(ValueError, match="intensity scale"):
+        mc.get_correlation_costes_gpu(p1, p2, mask, use_gpu=True)
 
 
 @pytest.mark.unit

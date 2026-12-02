@@ -524,3 +524,27 @@ def skip_if_no_gpu(gpu_available):
     """
     if not gpu_available:
         pytest.skip("GPU/CuPy not available")
+
+
+@pytest.fixture
+def cp_measure_costes_at_scale(monkeypatch):
+    """cp_measure's own Costes at an explicit intensity scale, on whichever API is installed.
+
+    cp_measure 0.3 takes ``scale_max``, refuses a 0-1 float image without it,
+    and searches in float64 whatever the image dtype. Earlier versions search
+    in the image dtype and infer the scale from it (1 for a float image), so
+    they are handed float64 copies with the inference pointed at the scale.
+    """
+    import inspect
+
+    cpm = pytest.importorskip("cp_measure.core.measurecolocalization")
+
+    def run(pixels_1, pixels_2, masks, scale):
+        if "scale_max" in inspect.signature(cpm.get_correlation_costes).parameters:
+            return cpm.get_correlation_costes(pixels_1, pixels_2, masks, scale_max=scale)
+        monkeypatch.setattr(cpm, "infer_scale", lambda _data: scale)
+        return cpm.get_correlation_costes(
+            np.asarray(pixels_1, dtype=np.float64), np.asarray(pixels_2, dtype=np.float64), masks
+        )
+
+    return run
