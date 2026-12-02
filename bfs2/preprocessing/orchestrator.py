@@ -549,11 +549,17 @@ def _get_scene_crop_region(
         detected_path = project / "configs" / "detected_crops.csv"
         if detected_path.exists():
             try:
-                stem = Path(str(file_path)).stem.replace(".ome", "")
+                from bfs2.utils.path_utils import scene_stem
+
+                # The TIFF route records the staged scene stem (``x.ome`` for x.ome.tif, a
+                # folder's name); older records stripped ``.ome``. Accept either.
+                stems = {Path(str(file_path)).stem.replace(".ome", ""), scene_stem(str(file_path))}
+                if Path(str(file_path)).is_dir():
+                    stems.add(Path(str(file_path)).name)
                 ddf = pd.read_csv(detected_path)
-                rows = ddf[ddf["file_stem"].astype(str) == stem]
+                rows = ddf[ddf["file_stem"].astype(str).isin(stems)]
                 if len(rows) > 0 and all(k in rows.columns for k in crop_keys):
-                    row = rows.iloc[0]
+                    row = rows.iloc[-1]  # appended per run: the last match is the newest record
                     if all(pd.notna(row.get(k)) for k in crop_keys):
                         region = {k: int(row[k]) for k in crop_keys}
                         log.info(
@@ -1724,6 +1730,11 @@ def _process_csv_row(
                 params=staging_params,
                 scenes=file_scene,
             )
+            # Staging computes a blank crop box into its COPY of the params; the
+            # black-reference stages of this row must crop to that same box.
+            for key in ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"):
+                if staging_params.get(key) not in (None, ""):
+                    file_params[key] = staging_params[key]
             # Staging applied the window; every later stage of this row reads the staged copy.
             file_params = _params_for_staged_input(
                 file_params, staged_timepoint_window(tiff_path, staging_params, file_scene)
@@ -4815,6 +4826,14 @@ def _ensure_canonical_tiff_input(tiff_dir: Path, output_dir: Path, params: dict)
         # scene in the folder.
         scenes=params.get("scene", "all") if params else "all",
     )
+    # Staging computes a blank crop box into ``params``; record it like ND2/CZI
+    # extraction does, so a re-run's black-reference crop can recover it. Keyed on the
+    # stem staging names the scene folders with, which scene_crop_origins and the CLI
+    # file-list merge match against (``x.ome.tif`` -> ``x.ome``, a folder -> its name).
+    from bfs2.utils.path_utils import scene_stem
+
+    stage_stem = scene_stem(str(tiff_dir)) if Path(tiff_dir).is_file() else Path(tiff_dir).name
+    _record_detected_crop(output_dir, stage_stem, params or {})
     return staged_root
 
 

@@ -1217,6 +1217,120 @@ def _staging_crop_box(params: dict[str, Any]) -> tuple[int, int, int, int, int, 
     return (values[0], values[1], values[2], values[3], values[4], values[5])
 
 
+def _compute_staging_crop_box(
+    src: Path,
+    layout: Any,
+    df: pd.DataFrame,
+    scene_idx: int,
+    params: dict[str, Any],
+    cache_dir: Path | None,
+) -> tuple[int, int, int, int, int, int]:
+    """Detect the crop box of one TIFF-folder scene, the way ND2/CZI extraction does headlessly.
+
+    Only the Load Data page used to compute a crop box for a TIFF input, so a headless
+    ``bfs preprocess`` / ``bfs batch`` with ``crop_enabled`` and a blank box staged
+    full-frame data into ``Raw_Crop`` and logged nothing. Reads the ROI channel (plus
+    ``crop_z_detect_channels``) at the crop timepoint and runs the shared
+    :func:`~bfs2.preprocessing.crop.br_subtract_and_crop`, so the box matches the GUI's.
+    The coords are written into ``params``, as extraction does, so the black-reference
+    stages crop to the same box.
+
+    Raises ``ValueError`` when the box cannot be computed: writing full-frame data into a
+    folder named ``*_Crop`` is the defect this exists to prevent.
+    """
+    from bfs2.io.tiff_folder import load_zstack_from_tiff_folder, read_tiff_axis_sizes, resolve_absolute_timepoint
+
+    from .crop import br_subtract_and_crop
+
+    crop_percentage = int(float(params.get("crop_percentage", 115)))
+    crop_xy_only = str(params.get("crop_xy_only", "false")).lower() in ("true", "1", "yes")
+    roi_channel = int(float(params.get("crop_roi_channel", 0) or 0))
+    use_specific_tp = str(params.get("crop_use_specific_timepoint", "false")).lower() in ("true", "1", "yes")
+    crop_tp = int(float(params.get("crop_timepoint", 0) or 0)) if use_specific_tp else 0
+    # A virtual label-free ROI channel has no file to read; fall back to brightfield as
+    # ND2/CZI extraction does. The count comes from the input, not ``channel_count``,
+    # which a TIFF project can leave at 0.
+    scene_df = df[df["scene_idx"] == scene_idx]
+    if scene_df["c"].notna().any():
+        n_real_channels = int(scene_df["c"].max()) + 1
+    else:
+        n_real_channels = int(read_tiff_axis_sizes(Path(scene_df.iloc[0]["file_path"])).get("C", 1))
+    if roi_channel >= n_real_channels:
+        bf_channel = int(float(params.get("bf_channel_index", 0) or 0))
+        logger.info(
+            f"crop_roi_channel={roi_channel} is a virtual channel ({src.name} has {n_real_channels} "
+            f"channel(s)). Using brightfield C={bf_channel} for crop."
+        )
+        roi_channel = bf_channel
+    z_str = str(params.get("crop_z_detect_channels", "") or "").strip()
+    z_detect_channels = [int(c.strip()) for c in z_str.split(",") if c.strip()] if z_str else [roi_channel]
+    z_extra_channels = [c for c in z_detect_channels if c != roi_channel]
+    t_abs = resolve_absolute_timepoint(df, scene_idx, crop_tp + 1)
+
+    def read(c: int) -> np.ndarray | None:
+        vol = load_zstack_from_tiff_folder(src, scene_idx=scene_idx, t=t_abs, c=c, layout=layout, df=df)
+        return vol[np.newaxis] if vol is not None and vol.ndim == 2 else vol
+
+    roi_volume = read(roi_channel)
+    if roi_volume is None:
+        raise ValueError(
+            f"crop_enabled is set but the crop box is blank, and it could not be computed: no volume for "
+            f"crop_roi_channel={roi_channel} at timepoint {crop_tp} in scene S{scene_idx} of {src}. "
+            f"Set crop_roi_channel / crop_timepoint to a channel and timepoint the input holds, fill "
+            f"crop_y_min/crop_y_max/crop_x_min/crop_x_max, or set crop_enabled=False."
+        )
+    extra_volumes: list[np.ndarray] = []
+    loaded_extra_channels: list[int] = []
+    for c in z_extra_channels:
+        try:
+            vol = read(c)
+        except Exception as exc:  # noqa: BLE001 — a bad extra channel never drops the primary crop
+            logger.warning(f"Crop Z-detect channel {c} read failed in {src} ({exc}); detecting without it")
+            continue
+        if vol is None:
+            logger.warning(f"Crop Z-detect channel {c} not found in {src}; detecting without it")
+            continue
+        extra_volumes.append(vol)
+        loaded_extra_channels.append(c)
+
+    br_path = params.get("black_reference_path") or params.get("br_path")
+    meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(max([roi_channel, *z_detect_channels]) + 1)]
+    logger.info(
+        f"Crop enabled but no coordinates provided - calculating from {src.name} "
+        f"(scene={scene_idx}, roi_ch={roi_channel}, z_detect={z_detect_channels}, tp={crop_tp})..."
+    )
+    try:
+        crop_coords, orig_dims, cropped_dims = br_subtract_and_crop(
+            roi_volume,
+            extra_volumes,
+            roi_channel,
+            loaded_extra_channels,
+            str(br_path).strip() if br_path else None,
+            meta_channels,
+            params,
+            crop_percentage,
+            crop_xy_only,
+            cache_dir=cache_dir,
+            obj_diag_tag=f"{scene_stem(str(src))}_S{scene_idx}",
+        )
+    except Exception as exc:
+        raise ValueError(
+            f"crop_enabled is set but the crop box is blank, and computing it for {src} failed: {exc}. "
+            f"Fill crop_y_min/crop_y_max/crop_x_min/crop_x_max (Load Data computes them), "
+            f"or set crop_enabled=False."
+        ) from exc
+
+    z_min, z_max, y_min, y_max, x_min, x_max = (int(v) for v in crop_coords)
+    params["crop_z_min"], params["crop_z_max"] = z_min, z_max
+    params["crop_y_min"], params["crop_y_max"] = y_min, y_max
+    params["crop_x_min"], params["crop_x_max"] = x_min, x_max
+    logger.info(
+        f"Crop calculated ({crop_percentage}% of ROI): Z[{z_min}:{z_max}], Y[{y_min}:{y_max}], "
+        f"X[{x_min}:{x_max}] ({orig_dims} -> {cropped_dims})"
+    )
+    return (z_min, z_max, y_min, y_max, x_min, x_max)
+
+
 def _apply_staging_crop(
     vol: np.ndarray, box: tuple[int, int, int, int, int, int] | None, *, skip_z: bool = False
 ) -> np.ndarray:
@@ -1547,6 +1661,20 @@ def stage_tiff_folder_to_canonical(
     # known here; not applying it left a folder-of-TIFFs input full-frame while
     # every later folder was still named *_Crop.
     staging_crop = _staging_crop_box(params)
+    crop_on = str(params.get("crop_enabled", "")).strip().lower() in ("true", "1", "yes")
+    if staging_crop is None and crop_on and selected_indices:
+        xy_keys = ("crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+        set_keys = [k for k in xy_keys if params.get(k) not in (None, "", "None")]
+        if set_keys:
+            raise ValueError(
+                f"crop_enabled is set but the crop box is incomplete or unreadable: "
+                f"{ {k: params.get(k) for k in xy_keys} }. Fill all four of {', '.join(xy_keys)} with "
+                f"integers, clear all four to have the box computed, or set crop_enabled=False."
+            )
+        # Like ND2/CZI extraction: one box, detected on the first selected scene.
+        staging_crop = _compute_staging_crop_box(
+            src, layout, df, selected_indices[0], params, cache_dir=output_dir.parent / "cache"
+        )
     if staging_crop is not None:
         logger.info(
             "stage_tiff_folder_to_canonical: cropping to Z[%d:%d] Y[%d:%d] X[%d:%d]",
