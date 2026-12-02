@@ -338,6 +338,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
@@ -1086,6 +1090,16 @@
     </li>
     </ul>
                 </li>
+                <li class="toctree-l2"><a class="reference internal" >Label-free design notes</a>
+    <ul>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-vs-cytodl/">Fine-tuning vs cyto-dl</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-oversample-report-spec/">Spec: oversampling, run report, early stop</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-performant-training-spec/">Spec: high-performance tiled fine-tuning</a>
+                </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -1093,6 +1107,8 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#preprocessing">Preprocessing</a>
@@ -1318,6 +1334,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -2244,6 +2262,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#image-architecture">Image Architecture</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#tensorrt-in-the-image">TensorRT in the image</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
@@ -2289,6 +2309,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
@@ -3687,9 +3709,12 @@ renamed file is handed to the wrong reader and fails differently.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>bfs<span class="w"> </span>formats
 </code></pre></div>
 ND2, CZI and OME-TIFF are read out of the box; <code>bfs formats</code> prints the exact
-<code>pip install</code> command for any plugin-backed format that is missing. Do not install
-<code>bioio-czi</code> to fix a CZI read: BFS2 reads CZI through pylibczirw, and the GPL
-<code>czi</code> extra is only needed for <code>gs://</code>/<code>az://</code> URLs (see
+<code>pip install</code> command for any plugin-backed format that is missing. Loading,
+extracting and converting a CZI do not need <code>bioio-czi</code>: BFS2 reads CZI through
+pylibczirw. The GPL <code>czi</code> extra is needed only where a <code>.czi</code> is still opened
+through BioIO: a <code>gs://</code>/<code>az://</code> URL, a <code>.czi</code> given directly as feature-extraction
+raw input (<code>scripts/measure_features.py --raw</code>), a <code>.czi</code> bead image for channel
+alignment, and <code>run_pixel_offset_subtraction</code> on raw <code>.czi</code> files (see
 <a href="../installation/#optional-zeiss-czi-plugin-support">Optional: Zeiss CZI plugin support</a>).</p>
 <p><strong>Solution 2: Check File Integrity</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a><span class="c1"># Try opening with bioio</span>
@@ -3892,7 +3917,8 @@ also makes the masks independent of where the ROI crop is cut, at about 3x the n
 <p>Check <code>python -c "import torch; print(torch.cuda.is_available())"</code> in the main
 environment. <code>seg_use_tensorrt</code> (default <code>True</code>), <code>seg_roi_enable</code> (default <code>True</code>) and
 <code>seg_downsample</code> (default <code>2</code>) are the largest segmentation levers; for denoise,
-<code>denoise_use_tensorrt</code>. See <a href="../performance-benchmark/">Performance Benchmark</a> for
+<code>denoise_use_tensorrt</code> (default <code>True</code>); for label-free prediction, <code>label_free_backend</code>
+(default <code>tensorrt</code>). See <a href="../performance-benchmark/">Performance Benchmark</a> for
 measured speedups.</p>
 <p><strong>2. Denoise GPUs sit near idle</strong></p>
 <p>Cellpose 3's tiling and tile averaging run in NumPy on the CPU, so more GPU slots barely

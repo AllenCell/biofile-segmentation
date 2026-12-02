@@ -338,6 +338,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
@@ -1086,6 +1090,16 @@
     </li>
     </ul>
                 </li>
+                <li class="toctree-l2"><a class="reference internal" >Label-free design notes</a>
+    <ul>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-vs-cytodl/">Fine-tuning vs cyto-dl</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-oversample-report-spec/">Spec: oversampling, run report, early stop</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-performant-training-spec/">Spec: high-performance tiled fine-tuning</a>
+                </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -1093,6 +1107,8 @@
               <ul class="current">
                   <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#preprocessing">Preprocessing</a>
@@ -1318,6 +1334,8 @@
     <li class="toctree-l2"><a class="reference internal" href="#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -2244,6 +2262,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#image-architecture">Image Architecture</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#tensorrt-in-the-image">TensorRT in the image</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
@@ -2289,6 +2309,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
@@ -3350,7 +3372,7 @@
 </tr>
 <tr>
 <td>Parameters and recipes</td>
-<td><code>params</code> (alias <code>parameters</code>), <code>presets</code>, <code>recipes list/check/prepare/draft/export</code>, <code>tune grid/analyze</code></td>
+<td><code>params</code> (alias <code>parameters</code>), <code>presets</code>, <code>recipes list/check/prepare/draft/export</code>, <code>memory where/export/merge</code> (the Claude assistant's memory), <code>tune grid/analyze</code></td>
 </tr>
 <tr>
 <td>Post-segmentation and QC</td>
@@ -3459,12 +3481,32 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 <td><code>denoise_enabled</code></td>
 </tr>
 <tr>
+<td><code>--method</code></td>
+<td><code>seg_nuclei_method</code></td>
+</tr>
+<tr>
 <td><code>--search-radius</code></td>
 <td><code>track_search_radius</code></td>
 </tr>
 <tr>
 <td><code>--masks-dir</code></td>
 <td><code>track_masks_folder</code></td>
+</tr>
+<tr>
+<td><code>--features-path</code></td>
+<td><code>cls_features_file</code></td>
+</tr>
+<tr>
+<td><code>--model-path</code></td>
+<td><code>cls_model_file</code></td>
+</tr>
+<tr>
+<td><code>--annotations-path</code></td>
+<td><code>cls_annotations_file</code></td>
+</tr>
+<tr>
+<td><code>--classifier-type</code></td>
+<td><code>cls_model_type</code></td>
 </tr>
 <tr>
 <td><code>--xy-chunk</code></td>
@@ -3477,6 +3519,20 @@ fitting are explicitly not run. See <a href="../workflows/training/#run-the-foll
 </tbody>
 </table>
 <p>A flag that matches no registered parameter is not rejected: it is stored under its own name and nothing reads it. Check unfamiliar names with <code>bfs params --search &lt;name&gt;</code> before relying on them, and confirm the run with <code>--save-params-csv</code>.</p>
+<p><code>--channel</code> takes a channel index (<code>--channel 1</code>) or a channel name (<code>--channel H2B</code>). A name is
+matched case-insensitively against the <code>ch&lt;i&gt;_name</code> parameters, then against the channel names
+the input file reports; the matching index fills <code>nuclei_channel_index</code>,
+<code>seg_nuclei_channel_index</code>, <code>seg_input_channel_index</code>, <code>seg_roi_source_channel_index</code> and
+<code>track_mask_channel_index</code>. Direct mode leaves <code>ch&lt;i&gt;_name</code> blank unless you pass it
+(<code>--ch1-name H2B</code>), so for an input that reports no names, such as a TIFF folder without embedded names,
+pass the index or a <code>--ch&lt;i&gt;-name</code>. A name that matches nothing is an error that lists the known
+names. With <code>--params-csv</code>, <code>--channel</code> is ignored like other direct flags.</p>
+<p>An explicit <code>--nuclei-channel-index</code> (or its older spellings <code>--seg-nuclei-channel-index</code> and
+<code>--seg-input-channel-index</code>) beats <code>--channel</code> and fills the same five keys, so segmentation,
+which reads <code>nuclei_channel_index</code>, and tracking's mask channel both use it:
+<code>--channel 1 --nuclei-channel-index 2</code> segments and tracks channel 2. Pass
+<code>--track-mask-channel-index</code> or <code>--seg-roi-source-channel-index</code> to set those two apart; they are
+applied last. Two nuclei-channel spellings that name different channels are an error.</p>
 <hr />
 <h2 id="custom-cellpose-models-from-cli">Custom Cellpose models from CLI<a class="headerlink" href="#custom-cellpose-models-from-cli" title="Permanent link">&para;</a></h2>
 <p>BFS2 supports fine-tuned Cellpose model files. The GUI auto-discovers them with the same model-discovery convention used for label-free models.</p>
@@ -3825,7 +3881,9 @@ through a full run.</p>
 <li><code>seg_tile_grid</code> (default <code>anchored</code>) lays Cellpose tiles on a fixed lattice at absolute coordinates, so content that moves with its crop gets the same masks. <code>cellpose</code> restores Cellpose's own tiling over the ROI crop, which reproduces the masks of BFS releases from before <code>anchored</code> became the default. <code>--seg-tile-grid-halo true</code> (anchored only) also makes the masks independent of where the ROI is cut, at about 3x the network time.</li>
 <li><code>seg_boundary_mode</code> (default <code>none</code>) decides how nuclei and cell masks are reconciled: <code>shave</code> nuclei, <code>reassign</code> nuclei, <code>expand_cells</code> to contain their matched nuclei, or <code>none</code>.</li>
 </ul>
-<p>Use <code>--seg-nuclei-method 3d_flows</code> or <code>2d_stitched</code> to choose the method; <code>--use-3d</code> does not change it once <code>seg_nuclei_method</code> is set, which it always is in direct CLI mode.</p>
+<p>Use <code>--seg-nuclei-method 3d_flows</code> or <code>2d_stitched</code> to choose the method (default <code>3d_flows</code>).
+<code>--use-3d true</code> / <code>--use-3d false</code> and <code>--method</code> set the same key. Without <code>--use-3d</code> the
+method comes from <code>--seg-nuclei-method</code>; passing both with different methods is an error.</p>
 <h3 id="4-segmentation-nuclei-cell">4. Segmentation: nuclei + cell<a class="headerlink" href="#4-segmentation-nuclei-cell" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="w">  </span>--input-path<span class="w"> </span>/analysis/experiment_001/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
@@ -3891,21 +3949,45 @@ through a full run.</p>
 <a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cp_
 </code></pre></div>
 <h3 id="7-classification">7. Classification<a class="headerlink" href="#7-classification" title="Permanent link">&para;</a></h3>
-<p>The classify stage reads the <code>cls_*</code> keys, so pass the model, its type and (optionally) the
-features table under those names:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>bfs<span class="w"> </span>classify<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="w">  </span>--features-path<span class="w"> </span>/analysis/experiment_001/features/Raw_Crop_features.parquet<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="w">  </span>--cls-features-file<span class="w"> </span>/analysis/experiment_001/features/Raw_Crop_features.parquet<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="w">  </span>--cls-model-file<span class="w"> </span>/models/classification/EMT_classifier/classifier.pkl<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="w">  </span>--cls-model-type<span class="w"> </span>random_forest<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="w">  </span>--gpu
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="w">  </span>--model-path<span class="w"> </span>/models/classification/EMT_classifier/classifier.pkl<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="w">  </span>--classifier-type<span class="w"> </span>random_forest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/experiment_001<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a><span class="w">  </span>--gpu
 </code></pre></div>
-<p><code>--features-path</code> is required in direct mode but only names the input; the stage itself reads
-<code>cls_features_file</code>, and when that is empty it takes the newest main features table in
-<code>&lt;output-dir&gt;/features/</code>. Predictions are written to <code>classification/predictions.csv</code>. The
-<code>--model-path</code>, <code>--annotations-path</code> and <code>--classifier-type</code> flags are stored under keys the stage does
-not read, so use <code>--cls-model-file</code>, <code>--cls-annotations-file</code> and <code>--cls-model-type</code> instead.</p>
+<p>The classify flags set the <code>cls_*</code> keys the stage reads:</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Parameter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--features-path</code></td>
+<td><code>cls_features_file</code></td>
+</tr>
+<tr>
+<td><code>--model-path</code></td>
+<td><code>cls_model_file</code></td>
+</tr>
+<tr>
+<td><code>--annotations-path</code></td>
+<td><code>cls_annotations_file</code></td>
+</tr>
+<tr>
+<td><code>--classifier-type</code></td>
+<td><code>cls_model_type</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>--features-path</code> (or <code>--cls-features-file</code>) is required in direct mode. <code>--classifier-type</code> takes a
+classifier the trainer has registered (<code>random_forest</code>, <code>gradient_boosting</code>, <code>logistic_regression</code>,
+<code>svm</code>, ... and <code>xgboost</code> / <code>lightgbm</code> when installed) or one of the request names <code>gradient_boost</code>,
+<code>logistic</code>, <code>ridge</code>; anything else is rejected before the run. Predictions are written to
+<code>classification/predictions.csv</code>.</p>
 <p>The GUI discovers classifier models as top-level <code>.pkl</code> files and one-level nested <code>name/classifier.pkl</code>
 layouts under <code>classification_model_dir</code>; on the command line pass the resolved file.</p>
 <p>To train one classifier pooled across several projects, see <code>bfs classify_multi</code> under
@@ -4233,6 +4315,16 @@ they validated, with its evidence). Both write into the <code>bfs2/recipe_librar
 checkout that is imported. <code>bfs assistant_mcp --project &lt;folder&gt;</code> serves the Claude
 window's tools over stdio for a Claude Code session. See
 <a href="../claude-assistant/#recipes-shipped-with-bfs2">the Claude assistant</a>.</p>
+<h2 id="assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)<a class="headerlink" href="#assistant-memory-moving-it-to-another-workstation" title="Permanent link">&para;</a></h2>
+<p>The Claude assistant's memory store (<code>BFS_MEMORY_DIR</code>, default <code>~/.bfs/memory</code>) holds its notes
+for all projects, the recipes, the run logs they are validated by, and known-bad settings:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>bfs<span class="w"> </span>memory<span class="w"> </span>where<span class="w">                       </span><span class="c1"># where the store is and what it holds</span>
+<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>bfs<span class="w"> </span>memory<span class="w"> </span><span class="nb">export</span><span class="w"> </span>my_bfs_memory.zip<span class="w">    </span><span class="c1"># one zip with everything above</span>
+<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>bfs<span class="w"> </span>memory<span class="w"> </span>merge<span class="w"> </span>my_bfs_memory.zip<span class="w">     </span><span class="c1"># on the new workstation: merge, never overwrite</span>
+</code></pre></div>
+<p><code>merge</code> skips what is already there, keeps a file that differs from the bundle and names it,
+and replaces a recipe only with a newer state of the same recipe. A project's own notes stay in
+its folder. See <a href="../claude-assistant/#notes-claude-keeps">the Claude assistant</a>.</p>
 <h2 id="timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)<a class="headerlink" href="#timelapse-interval-profiling-nd2-and-czi" title="Permanent link">&para;</a></h2>
 <p>The interval a file reports in its metadata (ND2 <code>TimeLoop.dPeriod</code>, shown in the
 UI as the time interval; CZI <code>Interval/Increment</code>) is the interval the
@@ -4271,11 +4363,11 @@ metadata — and reports what the run did:</p>
 </table>
 <p>The report names which record it used (<code>Measured from:</code>), and the CSV carries it
 in a <code>source</code> column.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.nd2<span class="w">                       </span><span class="c1"># scene 0</span>
-<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.czi<span class="w"> </span>--scene<span class="w"> </span>all
-<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>D:<span class="se">\T</span>imelapses<span class="w"> </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span>--output-csv<span class="w"> </span>timing.csv
-<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>file_list.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w">        </span><span class="c1"># a BFS file list</span>
-<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--path-column<span class="w"> </span><span class="s2">"File Path (Local VAST)"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.nd2<span class="w">                       </span><span class="c1"># scene 0</span>
+<a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>experiment.czi<span class="w"> </span>--scene<span class="w"> </span>all
+<a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>D:<span class="se">\T</span>imelapses<span class="w"> </span>--scene<span class="w"> </span><span class="m">0</span><span class="w"> </span>--output-csv<span class="w"> </span>timing.csv
+<a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>file_list.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w">        </span><span class="c1"># a BFS file list</span>
+<a id="__codelineno-46-5" name="__codelineno-46-5" href="#__codelineno-46-5"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--path-column<span class="w"> </span><span class="s2">"File Path (Local VAST)"</span>
 </code></pre></div>
 <p>A <code>.csv</code> input is read as a file list or FMS manifest. <strong>Each row is read from the
 fastest source it has</strong>, in this order:</p>
@@ -4292,18 +4384,18 @@ that mounts there. <code>--path-column</code> pins the run to a single column in
 <p>The <code>selected</code> column is honored if present, and repeated paths are profiled
 once, so a per-scene file list does not re-read the same file per row. The run
 reports where its paths came from:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>manifest.csv: 580 file(s) to profile (454 from 'File Path (Local VAST)', 126 from 'file_path')
+<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>manifest.csv: 580 file(s) to profile (454 from 'File Path (Local VAST)', 126 from 'file_path')
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>20260101_timelapse.nd2  [scene 0 of 4]
-<a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>  Dimensions:       30T x 2C x 41Z
-<a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>  Measured from:    AcqTimesCache
-<a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a>  Nominal interval: 600.00 s  (from metadata)
-<a id="__codelineno-47-5" name="__codelineno-47-5" href="#__codelineno-47-5"></a>  Measured:         median 656.00 s | min 600.00 | max 712.00 | first 600.00 | last 712.00
-<a id="__codelineno-47-6" name="__codelineno-47-6" href="#__codelineno-47-6"></a>  Median vs nominal: +9.3% (+56.00 s per timepoint)
-<a id="__codelineno-47-7" name="__codelineno-47-7" href="#__codelineno-47-7"></a>  Interval drift:   +4.000 s per timepoint (least-squares slope)
-<a id="__codelineno-47-8" name="__codelineno-47-8" href="#__codelineno-47-8"></a>  Stack duration:   median 87.25 s | first 80.00 | last 94.50
-<a id="__codelineno-47-9" name="__codelineno-47-9" href="#__codelineno-47-9"></a>  Total elapsed:    5.28 h over 30 timepoints
-<a id="__codelineno-47-10" name="__codelineno-47-10" href="#__codelineno-47-10"></a>  vs nominal total: 4.83 h  (+9.3%)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>20260101_timelapse.nd2  [scene 0 of 4]
+<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>  Dimensions:       30T x 2C x 41Z
+<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>  Measured from:    AcqTimesCache
+<a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a>  Nominal interval: 600.00 s  (from metadata)
+<a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a>  Measured:         median 656.00 s | min 600.00 | max 712.00 | first 600.00 | last 712.00
+<a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a>  Median vs nominal: +9.3% (+56.00 s per timepoint)
+<a id="__codelineno-48-7" name="__codelineno-48-7" href="#__codelineno-48-7"></a>  Interval drift:   +4.000 s per timepoint (least-squares slope)
+<a id="__codelineno-48-8" name="__codelineno-48-8" href="#__codelineno-48-8"></a>  Stack duration:   median 87.25 s | first 80.00 | last 94.50
+<a id="__codelineno-48-9" name="__codelineno-48-9" href="#__codelineno-48-9"></a>  Total elapsed:    5.28 h over 30 timepoints
+<a id="__codelineno-48-10" name="__codelineno-48-10" href="#__codelineno-48-10"></a>  vs nominal total: 4.83 h  (+9.3%)
 </code></pre></div>
 <ul>
 <li><strong>Interval drift</strong> is the number to watch: positive means each timepoint waits
@@ -4327,8 +4419,8 @@ each file normalised by its own median, the distribution of drift across the
 cohort, measured median against declared interval, and a per-file table sorted by
 drift. ND2 and CZI are coloured apart, so one report answers whether a drift is a
 Zeiss trait or a timelapse trait.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html
-<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html<span class="w">    </span><span class="c1"># re-render, no re-reading</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>manifest.csv<span class="w"> </span>--output-csv<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html
+<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>bfs<span class="w"> </span>profile-timing<span class="w"> </span>timing.csv<span class="w"> </span>--report-html<span class="w"> </span>timing.html<span class="w">    </span><span class="c1"># re-render, no re-reading</span>
 </code></pre></div>
 <p>Passing a CSV that <code>--output-csv</code> wrote re-renders from the saved rows instead of
 profiling the files again — the profiling is a network round-trip per file, which
@@ -4337,10 +4429,10 @@ are told apart by their columns, never by their name.</p>
 <p>The plots are inline SVG, so the report needs neither matplotlib nor plotly and
 opens anywhere, including on an acquisition workstation.</p>
 <p>The same measurement is available in Python:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.io.timelapse_timing</span><span class="w"> </span><span class="kn">import</span> <span class="n">profile_timing</span>
-<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>
-<a id="__codelineno-49-3" name="__codelineno-49-3" href="#__codelineno-49-3"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">profile_timing</span><span class="p">(</span><span class="s2">"experiment.czi"</span><span class="p">,</span> <span class="n">scene</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>   <span class="c1"># .nd2 or .czi</span>
-<a id="__codelineno-49-4" name="__codelineno-49-4" href="#__codelineno-49-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">drift_s_per_timepoint</span><span class="p">,</span> <span class="n">profile</span><span class="o">.</span><span class="n">intervals_s</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.io.timelapse_timing</span><span class="w"> </span><span class="kn">import</span> <span class="n">profile_timing</span>
+<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>
+<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a><span class="n">profile</span> <span class="o">=</span> <span class="n">profile_timing</span><span class="p">(</span><span class="s2">"experiment.czi"</span><span class="p">,</span> <span class="n">scene</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>   <span class="c1"># .nd2 or .czi</span>
+<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">drift_s_per_timepoint</span><span class="p">,</span> <span class="n">profile</span><span class="o">.</span><span class="n">intervals_s</span><span class="p">)</span>
 </code></pre></div>
 <p><strong>CZI caveats:</strong></p>
 <ul>
@@ -4377,15 +4469,15 @@ opens anywhere, including on an acquisition workstation.</p>
 <p>Self-calibrated denoising (<code>denoise_method=selfcal</code>) fits a recast per scene, so two plates imaged on
 different scopes, or on different days, come out on different intensity scales. <code>bfs denoise_profile</code>
 puts them on one scale:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="c1"># Every scene in this project's file list, first timepoint (the denoise_profile_* rows supply the defaults)</span>
-<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1
-<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>
-<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="c1"># One plate per project, 3 timepoints spread across each time-lapse, matched to the median plate</span>
-<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--scope<span class="w"> </span>projects<span class="w"> </span>--project-roots<span class="w"> </span><span class="s2">"/data/plates/P1;/data/plates/P2"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a><span class="w">    </span>--timepoints<span class="w"> </span><span class="m">3</span><span class="w"> </span>--reference<span class="w"> </span>median
-<a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a>
-<a id="__codelineno-50-8" name="__codelineno-50-8" href="#__codelineno-50-8"></a><span class="c1"># Profile and write the report, but leave every processing CSV unchanged</span>
-<a id="__codelineno-50-9" name="__codelineno-50-9" href="#__codelineno-50-9"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--dry-run
+<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="c1"># Every scene in this project's file list, first timepoint (the denoise_profile_* rows supply the defaults)</span>
+<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1
+<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a>
+<a id="__codelineno-51-4" name="__codelineno-51-4" href="#__codelineno-51-4"></a><span class="c1"># One plate per project, 3 timepoints spread across each time-lapse, matched to the median plate</span>
+<a id="__codelineno-51-5" name="__codelineno-51-5" href="#__codelineno-51-5"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--scope<span class="w"> </span>projects<span class="w"> </span>--project-roots<span class="w"> </span><span class="s2">"/data/plates/P1;/data/plates/P2"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-51-6" name="__codelineno-51-6" href="#__codelineno-51-6"></a><span class="w">    </span>--timepoints<span class="w"> </span><span class="m">3</span><span class="w"> </span>--reference<span class="w"> </span>median
+<a id="__codelineno-51-7" name="__codelineno-51-7" href="#__codelineno-51-7"></a>
+<a id="__codelineno-51-8" name="__codelineno-51-8" href="#__codelineno-51-8"></a><span class="c1"># Profile and write the report, but leave every processing CSV unchanged</span>
+<a id="__codelineno-51-9" name="__codelineno-51-9" href="#__codelineno-51-9"></a>bfs<span class="w"> </span>denoise_profile<span class="w"> </span>/data/plates/P1<span class="w"> </span>--dry-run
 </code></pre></div>
 <p>Each plate's sampled volumes are denoised with Cellpose 3. The command measures the selfcal background
 (mode + k·σ) and a bright-foreground anchor (a percentile of the debris-masked foreground, or of
@@ -4420,8 +4512,8 @@ frame index and the source timepoint is kept as the <code>timepoint</code> prope
 <code>--space voxel</code> (the default) keeps voxel coordinates and records the voxel size
 as each axis' scale, matching luxar's default voxel-space fits; <code>--space physical</code>
 writes micrometers, matching <code>batch-fit --physical</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking/tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.145<span class="w"> </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.4
-<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--timepoints<span class="w"> </span><span class="m">100</span>-149<span class="w">   </span><span class="c1"># only the fitted frames</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking/tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.145<span class="w"> </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.4
+<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>bfs<span class="w"> </span>luxar-tracks<span class="w"> </span>tracking_data.json<span class="w"> </span>tracks.geff<span class="w"> </span>--timepoints<span class="w"> </span><span class="m">100</span>-149<span class="w">   </span><span class="c1"># only the fitted frames</span>
 </code></pre></div>
 <p><code>bfs luxar-qc</code> flags nuclei a fit reproduced too faintly or dropped — luxar's
 documented failure mode on dim objects. It compares, per BFS mask label, the mean
@@ -4431,9 +4523,9 @@ that same basis, using the <code>image_min</code> each <code>*.gsplats.zarr</cod
 entirely below the floor is reported as <code>below_floor</code>. Files are matched by the
 <code>_T&lt;n&gt;</code> in their names. Always render with <code>--shape</code> equal to the source volume,
 or luxar sizes the render from the splats' bounding box.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>fit<span class="w"> </span>denoised/X_T0100.tif<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>--seeds<span class="w"> </span><span class="m">200000</span>
-<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>render<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>rendered/X_T0100.tif<span class="w"> </span>--shape<span class="w"> </span><span class="m">702</span>,970,1014
-<a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>bfs<span class="w"> </span>luxar-qc<span class="w"> </span>denoised/<span class="w"> </span>rendered/<span class="w"> </span>masks/<span class="w"> </span>luxar_qc.csv<span class="w"> </span>--gsplats-dir<span class="w"> </span>fits/<span class="w"> </span>--min-retention<span class="w"> </span><span class="m">0</span>.8
+<div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>fit<span class="w"> </span>denoised/X_T0100.tif<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>--seeds<span class="w"> </span><span class="m">200000</span>
+<a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a>luxar<span class="w"> </span>gsplat<span class="w"> </span>render<span class="w"> </span>fits/X_T0100.gsplats.zarr<span class="w"> </span>rendered/X_T0100.tif<span class="w"> </span>--shape<span class="w"> </span><span class="m">702</span>,970,1014
+<a id="__codelineno-53-3" name="__codelineno-53-3" href="#__codelineno-53-3"></a>bfs<span class="w"> </span>luxar-qc<span class="w"> </span>denoised/<span class="w"> </span>rendered/<span class="w"> </span>masks/<span class="w"> </span>luxar_qc.csv<span class="w"> </span>--gsplats-dir<span class="w"> </span>fits/<span class="w"> </span>--min-retention<span class="w"> </span><span class="m">0</span>.8
 </code></pre></div>
 <p>luxar chooses a splat count by blind-spot cross-validation (<code>luxar gsplat cal</code>),
 which assumes noise is independent between voxels. On denoised input that
@@ -4448,9 +4540,9 @@ picked by <code>--selected</code> (comma-separated scene names or 0-based indice
 runs <code>bfs batch</code> on that copy. <code>--stages</code> defaults to the <code>bfs batch</code> default. Cropping follows
 <code>crop_enabled</code> from the params CSV; <code>--crop</code> or <code>--nocrop</code> overrides it. <code>--dry-run</code> writes the file
 lists and stops.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>bfs<span class="w"> </span>run<span class="w"> </span>--path<span class="w"> </span>movie.czi<span class="w"> </span>--selected<span class="w"> </span><span class="s2">"0,2"</span><span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--output-dir<span class="w"> </span>out/
-<a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a>bfs<span class="w"> </span>run<span class="w"> </span>--paths-csv<span class="w"> </span>skeleton.csv<span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--output-dir<span class="w"> </span>out/<span class="w"> </span>--crop
-<a id="__codelineno-53-3" name="__codelineno-53-3" href="#__codelineno-53-3"></a>bfs<span class="w"> </span>run<span class="w"> </span>--path<span class="w"> </span>movie.czi<span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--dry-run
+<div class="highlight"><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>bfs<span class="w"> </span>run<span class="w"> </span>--path<span class="w"> </span>movie.czi<span class="w"> </span>--selected<span class="w"> </span><span class="s2">"0,2"</span><span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--output-dir<span class="w"> </span>out/
+<a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a>bfs<span class="w"> </span>run<span class="w"> </span>--paths-csv<span class="w"> </span>skeleton.csv<span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--output-dir<span class="w"> </span>out/<span class="w"> </span>--crop
+<a id="__codelineno-54-3" name="__codelineno-54-3" href="#__codelineno-54-3"></a>bfs<span class="w"> </span>run<span class="w"> </span>--path<span class="w"> </span>movie.czi<span class="w"> </span>--params-csv<span class="w"> </span>params.csv<span class="w"> </span>--dry-run
 </code></pre></div>
 <h3 id="bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks"><code>bfs merge_fragments</code> - merge over-segmented nuclei in saved masks<a class="headerlink" href="#bfs-merge_fragments-merge-over-segmented-nuclei-in-saved-masks" title="Permanent link">&para;</a></h3>
 <p>Works on label masks only (no Cellpose, no raw image). Input is one mask TIFF or a directory
@@ -4460,8 +4552,8 @@ are tuned with <code>--relative-volume-pct</code>, <code>--contact-fraction-min<
 <code>--cross-contact-*</code> and <code>--union-volume-max</code>; <code>--min-volume-abs</code> / <code>--min-volume-rel</code> drop small labels
 after merging. <code>--audit-csv</code> writes a per-pair audit table, <code>--workers</code> and <code>--gpu-devices</code> parallelise
 directory inputs, and <code>--compression zstd</code> compresses the output.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>bfs<span class="w"> </span>merge_fragments<span class="w"> </span>/analysis/exp/segmented/Raw_Crop_3d_flows/exp_S0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a><span class="w">  </span>--output<span class="w"> </span>/analysis/exp/segmented/Raw_Crop_3d_flows_merged/exp_S0<span class="w"> </span>--audit-csv<span class="w"> </span>--compression<span class="w"> </span>zstd
+<div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>bfs<span class="w"> </span>merge_fragments<span class="w"> </span>/analysis/exp/segmented/Raw_Crop_3d_flows/exp_S0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a><span class="w">  </span>--output<span class="w"> </span>/analysis/exp/segmented/Raw_Crop_3d_flows_merged/exp_S0<span class="w"> </span>--audit-csv<span class="w"> </span>--compression<span class="w"> </span>zstd
 </code></pre></div>
 <p><code>bfs merge_fragments --help</code> lists every rule threshold with its rationale.</p>
 <h3 id="bfs-review_sheets-review-exported-contact-sheets"><code>bfs review_sheets</code> - review exported contact sheets<a class="headerlink" href="#bfs-review_sheets-review-exported-contact-sheets" title="Permanent link">&para;</a></h3>
@@ -4469,23 +4561,23 @@ directory inputs, and <code>--compression zstd</code> compresses the output.</p>
 appended to a new datetime-stamped annotation file; the annotations file you pass is never modified.
 <code>--raw-dir</code> and <code>--mask-dir</code> enable the "open in napari" button; <code>--wait</code> blocks until the window
 closes.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>bfs<span class="w"> </span>review_sheets<span class="w"> </span>exports/contact_sheet_index.csv<span class="w"> </span>annotations.json<span class="w"> </span>--reviewer<span class="w"> </span>jdoe
+<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>bfs<span class="w"> </span>review_sheets<span class="w"> </span>exports/contact_sheet_index.csv<span class="w"> </span>annotations.json<span class="w"> </span>--reviewer<span class="w"> </span>jdoe
 </code></pre></div>
 <h3 id="bfs-align-bead-camerachannel-alignment"><code>bfs align</code> - bead camera/channel alignment<a class="headerlink" href="#bfs-align-bead-camerachannel-alignment" title="Permanent link">&para;</a></h3>
 <p>Fits a transform (<code>--transform affine</code> by default, or <code>translation</code>) from a bead image that maps each
 channel onto the reference camera, applies it to the denoised TIFFs, and crops every preprocessing
 output to the common valid field of view. Channel roles come from image metadata; set
 <code>--ref-camera-channels</code> / <code>--ref-channel</code> when they are not recognised.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates
-<a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates<span class="w"> </span>--barcodes<span class="w"> </span><span class="m">3500008771</span><span class="w"> </span>--dry-run
-<a id="__codelineno-56-3" name="__codelineno-56-3" href="#__codelineno-56-3"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates<span class="w"> </span>--transform<span class="w"> </span>translation<span class="w"> </span>--no-qc
+<div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates
+<a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates<span class="w"> </span>--barcodes<span class="w"> </span><span class="m">3500008771</span><span class="w"> </span>--dry-run
+<a id="__codelineno-57-3" name="__codelineno-57-3" href="#__codelineno-57-3"></a>bfs<span class="w"> </span>align<span class="w"> </span>--project-root<span class="w"> </span>/data/plates<span class="w"> </span>--transform<span class="w"> </span>translation<span class="w"> </span>--no-qc
 </code></pre></div>
 <h3 id="bfs-classify_multi-one-classifier-across-several-projects"><code>bfs classify_multi</code> - one classifier across several projects<a class="headerlink" href="#bfs-classify_multi-one-classifier-across-several-projects" title="Permanent link">&para;</a></h3>
 <p>Checks prerequisites, assembles the pooled training set, measures leave-one-plate-out accuracy, and
 applies per-batch normalisation only when that measurement calls for it (<code>--batch-normalize auto</code>).
 <code>--measure-only</code> reports the measurement without saving the model.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--measure-only<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/3500008816,/proj/3500008817"</span>
-<a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/a,/proj/b"</span><span class="w"> </span>--output<span class="w"> </span>/models/pooled.pkl
+<div class="highlight"><pre><span></span><code><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--measure-only<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/3500008816,/proj/3500008817"</span>
+<a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>bfs<span class="w"> </span>classify_multi<span class="w"> </span>--projects<span class="w"> </span><span class="s2">"/proj/a,/proj/b"</span><span class="w"> </span>--output<span class="w"> </span>/models/pooled.pkl
 </code></pre></div>
 <h3 id="bfs-tune-parameter-sweeps-and-checks"><code>bfs tune</code> - parameter sweeps and checks<a class="headerlink" href="#bfs-tune-parameter-sweeps-and-checks" title="Permanent link">&para;</a></h3>
 <p><code>bfs tune grid &lt;params_csv&gt; &lt;dataset_csv&gt; --stage segment --grid "param_a=1,2; param_b=3,4"</code> sweeps one
@@ -4531,9 +4623,9 @@ See <a href="../pipeline-tuning/">Pipeline tuning</a>.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="i-do-not-know-the-parameter-name">I do not know the parameter name<a class="headerlink" href="#i-do-not-know-the-parameter-name" title="Permanent link">&para;</a></h3>
 <p>Use the parameter lister:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
-<a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
-<a id="__codelineno-58-3" name="__codelineno-58-3" href="#__codelineno-58-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
+<div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
+<a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>model
+<a id="__codelineno-59-3" name="__codelineno-59-3" href="#__codelineno-59-3"></a>bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
 </code></pre></div>
 <h3 id="direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter<a class="headerlink" href="#direct-cli-is-not-applying-a-parameter" title="Permanent link">&para;</a></h3>
 <p>Use the canonical CSV parameter key as the flag name, for example <code>--seg-roi-enable true</code> or <code>--track-search-radius auto</code>. Then use <code>--save-params-csv</code> to inspect the final effective parameter set.</p>
@@ -4545,8 +4637,8 @@ See <a href="../pipeline-tuning/">Pipeline tuning</a>.</p>
 <p>Prefer absolute <code>--output-dir</code> paths. CSV-backed mode defaults to <code>project_root</code> from the saved CSV when <code>--output-dir</code> is left as <code>project</code>.</p>
 <h3 id="my-file-list-is-ignored">My file list is ignored<a class="headerlink" href="#my-file-list-is-ignored" title="Permanent link">&para;</a></h3>
 <p>Check that either:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>file_list_csv=/path/to/file_list.csv
-<a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>input_mode=CSV File of Paths
+<div class="highlight"><pre><span></span><code><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>file_list_csv=/path/to/file_list.csv
+<a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>input_mode=CSV File of Paths
 </code></pre></div>
 <p>is saved in <code>processing_parameters.csv</code>, or pass the file list positionally to <code>bfs batch</code>.</p>
 <h3 id="which-command-should-i-use">Which command should I use?<a class="headerlink" href="#which-command-should-i-use" title="Permanent link">&para;</a></h3>

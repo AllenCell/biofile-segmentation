@@ -338,6 +338,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="claude-assistant/#report-a-problem">Report a problem</a>
     </li>
@@ -1086,6 +1090,16 @@
     </li>
     </ul>
                 </li>
+                <li class="toctree-l2"><a class="reference internal" >Label-free design notes</a>
+    <ul>
+                <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-vs-cytodl/">Fine-tuning vs cyto-dl</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-oversample-report-spec/">Spec: oversampling, run report, early stop</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-performant-training-spec/">Spec: high-performance tiled fine-tuning</a>
+                </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -1093,6 +1107,8 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="BFS2_Parameter_Guide/#tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="BFS2_Parameter_Guide/#preprocessing">Preprocessing</a>
@@ -1318,6 +1334,8 @@
     <li class="toctree-l2"><a class="reference internal" href="cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="cli/#assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -2244,6 +2262,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#image-architecture">Image Architecture</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#tensorrt-in-the-image">TensorRT in the image</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
@@ -2289,6 +2309,8 @@
     <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
@@ -3501,5 +3523,5 @@
 
 <!--
 MkDocs version : 1.6.1
-Build Date UTC : 2026-12-02 21:03:41.565018+00:00
+Build Date UTC : 2026-12-02 21:04:41.036035+00:00
 -->

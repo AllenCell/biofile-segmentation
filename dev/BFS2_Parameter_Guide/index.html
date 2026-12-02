@@ -338,6 +338,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
@@ -1086,6 +1090,16 @@
     </li>
     </ul>
                 </li>
+                <li class="toctree-l2"><a class="reference internal" >Label-free design notes</a>
+    <ul>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-vs-cytodl/">Fine-tuning vs cyto-dl</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-oversample-report-spec/">Spec: oversampling, run report, early stop</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-performant-training-spec/">Spec: high-performance tiled fine-tuning</a>
+                </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -1093,6 +1107,8 @@
               <ul class="current">
                   <li class="toctree-l1 current"><a class="reference internal current" href="#">Parameter Guide</a>
     <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#io-input-selection">I/O &amp; Input Selection</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#preprocessing">Preprocessing</a>
@@ -1318,6 +1334,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -2244,6 +2262,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#image-architecture">Image Architecture</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#tensorrt-in-the-image">TensorRT in the image</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
@@ -2289,6 +2309,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
@@ -3322,9 +3344,112 @@ about isn't here, it isn't in the pipeline yet.</p>
   the defaults that haven't been re-rendered into this page</li>
 </ul>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
+<h2 id="tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads<a class="headerlink" href="#tracking-profiles-and-fiducial-beads" title="Permanent link">&para;</a></h2>
+<p>The tracking defaults in the tables below are the configuration the Cell Tracking Challenge
+benchmark runs on. Lattice light-sheet data gets a different, measured configuration
+automatically: the <strong><code>lattice</code> profile</strong> in <code>bfs2/tracking/auto_tuner.py</code> (<code>TRACKING_PROFILES</code>).
+It holds the complete Figure 5 lattice tracking settings, so registry + profile + the dataset's
+own rows rebuild that run's request exactly.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+<th>Lattice profile</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>track_physical_units</code> / <code>track_search_radius_um</code></td>
+<td><code>False</code> / <code>25.0</code></td>
+<td><code>True</code> / <code>9.5</code></td>
+</tr>
+<tr>
+<td><code>track_max_jump_factor</code></td>
+<td><code>1.5</code></td>
+<td><code>1.8</code></td>
+</tr>
+<tr>
+<td><code>track_max_z_step</code></td>
+<td><code>5.0</code></td>
+<td><code>10.0</code></td>
+</tr>
+<tr>
+<td><code>track_min_overlap_fraction</code></td>
+<td><code>0.03</code></td>
+<td><code>0.05</code></td>
+</tr>
+<tr>
+<td><code>track_dist_weight_in_cost</code></td>
+<td><code>0.10</code></td>
+<td><code>0.03</code></td>
+</tr>
+<tr>
+<td><code>track_size_weight</code></td>
+<td><code>0.3</code></td>
+<td><code>0.5</code></td>
+</tr>
+<tr>
+<td><code>track_min_length</code></td>
+<td><code>1</code></td>
+<td><code>3</code></td>
+</tr>
+<tr>
+<td><code>track_max_gap</code></td>
+<td><code>3</code></td>
+<td><code>6</code></td>
+</tr>
+<tr>
+<td><code>track_max_gap_frac</code></td>
+<td><code>1.0</code></td>
+<td><code>0.2</code></td>
+</tr>
+<tr>
+<td><code>track_fragment_rejoin</code> / <code>track_merge_split</code></td>
+<td><code>false</code> / <code>false</code></td>
+<td><code>True</code> / <code>True</code></td>
+</tr>
+<tr>
+<td><code>track_merge_continuations</code> / <code>track_division_recovery</code></td>
+<td><code>False</code> / <code>False</code></td>
+<td><code>True</code> / <code>True</code></td>
+</tr>
+<tr>
+<td><code>track_output_format</code></td>
+<td><code>csv</code></td>
+<td><code>parquet</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>When it applies.</strong> <code>track_profile</code> is <code>auto</code> in a new project. When tracking is set up for a
+run (the Track page, a run started from the Pipeline page, or <code>bfs batch</code>), BFS reads the raw
+input's header: a CZI whose <code>Instrument/Microscopes/Microscope@Name</code> is <code>Lattice Lightsheet</code> or
+whose channels' <code>AcquisitionMode</code> is <code>LatticeLightsheet</code>, or a stitched OME-TIFF carrying the same
+fields (<code>Microscope@Model</code>, <code>ChannelN.ZenAcquisitionMode</code>, written by
+<code>scripts/embed_czi_metadata_in_tiffs.py</code>), selects the profile. <code>dataset_modality =
+lattice_lightsheet</code> selects it too (<code>epifluorescence</code> there only picks the z-attenuation
+correction and does not rule the profile out). Isotropic voxels alone do not select it: any
+deskewed or resampled volume is isotropic. The profile is
+written only into settings still at their defaults (a value you changed is kept and reported),
+and <code>track_profile</code> then records <code>lattice</code>, after which the CSV is used as written.</p>
+<p><strong>Turning it off.</strong> Untick <strong>Use the lattice tracking profile</strong> in the Dataset section of the
+Track page: the settings still at the profile's values return to the defaults and
+<code>track_profile</code> becomes <code>none</code>. Set <code>track_profile = none</code> in a CSV to stop <code>bfs batch</code> from
+applying it.</p>
+<p><strong>Fiducial beads.</strong> <code>track_bead_filter</code> means "this dataset contains fiducial beads" (the Dataset
+section's checkbox). It is a property of the sample and has nothing to do with <code>bead_path</code>, the
+bead stack used for channel alignment on Load Data, which tracking never reads. The filter reads
+the intensity volumes the masks were segmented from: <code>track_bead_image_folder</code> when set, else
+<code>track_intensity_image_folder</code>, else the project's <code>preprocessed/&lt;P&gt;</code> folder for
+<code>segmented/&lt;P&gt;_&lt;method&gt;</code> masks. <code>track_bead_min_intensity</code> must be set for the dataset (48000 on
+the AICS61 lattice denoised volumes): it is an absolute p99 in the units of the preprocessed
+volumes, set by the camera, dye and denoise rescale, and the only data-derived form tried (a
+ratio to the frame median) missed 17% of the beads. When the threshold or the volumes are
+missing, the run logs what is missing and tracks without the filter (no second pass). The lattice
+profile does not turn the bead filter on; the AICS61 recipe does, because that sample has beads.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>808</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 223, track: 102, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>809</strong> — io: 22, preprocessing: 93, denoise: 70, segment: 223, track: 103, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -3786,8 +3911,8 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>label_free_backend</code></td>
-<td><code>pytorch</code></td>
-<td>Label-free inference backend (pytorch or tensorrt)</td>
+<td><code>tensorrt</code></td>
+<td>Label-free inference backend (pytorch or tensorrt). tensorrt uses an engine only after it matches PyTorch in a post-build check, and runs on PyTorch when TensorRT, CUDA or a verified engine is unavailable</td>
 </tr>
 <tr>
 <td><code>label_free_model_dir</code></td>
@@ -4090,7 +4215,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>denoise_trt_cache_dir</code></td>
 <td><code>_(empty)_</code></td>
-<td>Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)</td>
+<td>Override TensorRT .plan cache location (default: $BFS2_TRT_CACHE_DIR/denoise when set, as in the Docker image, else the Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)</td>
 </tr>
 <tr>
 <td><code>denoise_max_runtime_s</code></td>
@@ -4302,13 +4427,13 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tbody>
 <tr>
 <td><code>seg_nuclei_input_source</code></td>
-<td><code>Raw Denoised</code></td>
-<td>Input source for nuclei segmentation (denoised for fluorescent)</td>
+<td><code>auto</code></td>
+<td>Input source for nuclei segmentation. auto: the folder the enabled preprocessing writes (black reference, attenuation correction, denoising), so 'Raw (no preprocessing)' when none is enabled. Or name one, e.g. 'Raw Denoised'</td>
 </tr>
 <tr>
 <td><code>seg_cell_input_source</code></td>
-<td><code>Fixed Offset Corrected</code></td>
-<td>Input source for cell segmentation (non-denoised for brightfield)</td>
+<td><code>auto</code></td>
+<td>Input source for cell segmentation. auto: the folder the enabled preprocessing writes, without denoising (brightfield is segmented un-denoised). Or name one, e.g. 'Fixed Offset Corrected'</td>
 </tr>
 <tr>
 <td><code>seg_structure_enable</code></td>
@@ -5418,7 +5543,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="tracking">Tracking<a class="headerlink" href="#tracking" title="Permanent link">&para;</a></h2>
-<p><em>102 parameter(s) in stage <code>track</code>.</em></p>
+<p><em>103 parameter(s) in stage <code>track</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5456,17 +5581,17 @@ about isn't here, it isn't in the pipeline yet.</p>
 <tr>
 <td><code>track_bead_filter</code></td>
 <td><code>false</code></td>
-<td>After tracking, remove fiducial beads -- keeping the best track_bead_keep_fiducials of them as stage-drift references -- and TRACK AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Needs track_bead_image_folder. Measures intensity only for candidate labels the tracks already allow, plus a second tracking pass.</td>
+<td>This dataset contains fiducial beads: filter them out of tracking. A property of the SAMPLE, unrelated to the Load Data bead_path (the bead stack for channel alignment), which tracking never reads. After tracking, beads are removed -- keeping the best track_bead_keep_fiducials as stage-drift references -- and the masks are TRACKED AGAIN. A detection is removed only when its whole TRACK is bright and small: at least track_bead_min_run consecutive frames above track_bead_min_intensity and under track_bead_max_um3, and at least 80% of that track's own detections bead-like. One frame cannot separate a bead from an anaphase daughter -- both measure p99 48-55k at 326-548 um3 -- and neither can the run length alone; the track must also live track_bead_min_track_frames and move under track_bead_max_motion_um. Reads the intensity volumes the masks were segmented from (see track_bead_image_folder) and needs track_bead_min_intensity; when either is missing the run says so and tracks without it.</td>
 </tr>
 <tr>
 <td><code>track_bead_image_folder</code></td>
 <td><code>_(empty)_</code></td>
-<td>Folder of intensity volumes matching the masks by timepoint, required by track_bead_filter. Tracking otherwise reads only masks, and the bead test needs the raw brightness. Empty disables the filter rather than guessing a folder.</td>
+<td>Folder of intensity volumes for the bead filter, matching the masks by timepoint. Blank (the usual case): track_intensity_image_folder, else the project's preprocessed folder the masks were segmented from (segmented/<P>_<method> -&gt; preprocessed/<P>). Not the Load Data bead_path: that is the channel-alignment bead stack, a separate acquisition.</td>
 </tr>
 <tr>
 <td><code>track_bead_min_intensity</code></td>
 <td><code>0</code></td>
-<td>Absolute p99 intensity at or above which an object may be a bead. Absolute, NOT a ratio to the frame median: the ratio form missed 17% of bead detections on a real series, because a frame crowded with mitotic chromatin lifts the median. Must be set per acquisition; 0 disables the filter.</td>
+<td>Absolute p99 intensity at or above which an object may be a bead, in the units of the preprocessed volumes (48000 on the AICS61 lattice denoised data: beads 51-56k, interphase nuclei below ~37k). Set per dataset, not derived: it depends on the camera, the dye and the denoise rescale, and the one data-derived form tried, a ratio to the frame median, missed 17% of bead detections because a frame crowded with mitotic chromatin lifts the median. 0 with track_bead_filter on: the run says the threshold is missing and tracks without the filter.</td>
 </tr>
 <tr>
 <td><code>track_bead_min_track_frames</code></td>
@@ -5534,9 +5659,14 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>A piece is merged only when piece + parent stays below this, so a piece cannot be glued onto a nucleus that is already whole. Set just above the top of the interphase range.</td>
 </tr>
 <tr>
+<td><code>track_profile</code></td>
+<td><code>auto</code></td>
+<td>Tracking profile for this dataset. auto: when tracking is set up for a run, detect it from the acquisition -- Zeiss Lattice Lightsheet data (CZI Microscope 'Lattice Lightsheet' / AcquisitionMode 'LatticeLightsheet', also carried into stitched OME-TIFFs) or dataset_modality=lattice_lightsheet gets the 'lattice' profile, the Figure 5 lattice settings, written into every tracking setting still at its default; a setting you changed is kept. Anything else is left on the defaults. Once applied this row holds the profile name and the CSV is used as written. none: never apply a profile automatically (turning the profile off on the Track page also restores the defaults it replaced).</td>
+</tr>
+<tr>
 <td><code>track_method</code></td>
-<td><code>hybrid</code></td>
-<td>Method: overlap, hungarian, hybrid</td>
+<td><code>overlap</code></td>
+<td>Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only one implemented; hungarian and hybrid are older names for it and run the same matcher</td>
 </tr>
 <tr>
 <td><code>track_search_radius</code></td>
@@ -7591,7 +7721,7 @@ about isn't here, it isn't in the pipeline yet.</p>
             </div>
           </div><footer>
     <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
-        <a href="../workflows/training/tune-grid-search/" class="btn btn-neutral float-left" title="Pipeline tuning (grid search)"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../workflows/training/labelfree-performant-training-spec/" class="btn btn-neutral float-left" title="Spec: high-performance tiled fine-tuning"><span class="icon icon-circle-arrow-left"></span> Previous</a>
         <a href="../pipeline-tuning/" class="btn btn-neutral float-right" title="Pipeline Tuning (bfs tune)">Next <span class="icon icon-circle-arrow-right"></span></a>
     </div>
 
@@ -7620,7 +7750,7 @@ about isn't here, it isn't in the pipeline yet.</p>
         </span>
     
     
-      <span><a href="../workflows/training/tune-grid-search/" style="color: #fcfcfc">&laquo; Previous</a></span>
+      <span><a href="../workflows/training/labelfree-performant-training-spec/" style="color: #fcfcfc">&laquo; Previous</a></span>
     
     
       <span><a href="../pipeline-tuning/" style="color: #fcfcfc">Next &raquo;</a></span>

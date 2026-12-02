@@ -5,7 +5,7 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="Derek Thirstrup" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-oversample-report-spec/" />
       <link rel="shortcut icon" href="../../../img/favicon.ico" />
-    <title>Spec: Label-Free Training — Mitotic Oversampling, Run Report, Snapshots, Early-Stop - BFS2 Documentation</title>
+    <title>Spec: oversampling, run report, early stop - BFS2 Documentation</title>
     <link rel="stylesheet" href="../../../css/theme.css" />
     <link rel="stylesheet" href="../../../css/theme_extra.css" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
@@ -14,7 +14,7 @@
     
       <script>
         // Current page data
-        var mkdocs_page_name = "Spec: Label-Free Training \u2014 Mitotic Oversampling, Run Report, Snapshots, Early-Stop";
+        var mkdocs_page_name = "Spec: oversampling, run report, early stop";
         var mkdocs_page_input_path = "workflows/training/labelfree-oversample-report-spec.md";
         var mkdocs_page_url = "/biofile-segmentation/dev/workflows/training/labelfree-oversample-report-spec/";
       </script>
@@ -338,6 +338,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
@@ -479,7 +483,7 @@
                   </li>
               </ul>
               <p class="caption"><span class="caption-text">Workflows</span></p>
-              <ul>
+              <ul class="current">
                   <li class="toctree-l1"><a class="reference internal" href="../../">Overview</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../../#which-workflow-do-i-need">Which workflow do I need?</a>
@@ -776,8 +780,8 @@
     </li>
     </ul>
                   </li>
-                  <li class="toctree-l1"><a class="reference internal" >Training Recipes</a>
-    <ul>
+                  <li class="toctree-l1 current"><a class="reference internal current" >Training Recipes</a>
+    <ul class="current">
                 <li class="toctree-l2"><a class="reference internal" href="../">Overview</a>
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../#recipes-at-a-glance">Recipes at a glance</a>
@@ -1086,6 +1090,16 @@
     </li>
     </ul>
                 </li>
+                <li class="toctree-l2 current"><a class="reference internal current" >Label-free design notes</a>
+    <ul class="current">
+                <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-vs-cytodl/">Fine-tuning vs cyto-dl</a>
+                </li>
+                <li class="toctree-l3 current"><a class="reference internal current" href="#">Spec: oversampling, run report, early stop</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../labelfree-performant-training-spec/">Spec: high-performance tiled fine-tuning</a>
+                </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -1093,6 +1107,8 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../../../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#preprocessing">Preprocessing</a>
@@ -1318,6 +1334,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../../../cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../cli/#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -2244,6 +2262,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#image-architecture">Image Architecture</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#tensorrt-in-the-image">TensorRT in the image</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
@@ -2289,6 +2309,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
@@ -3294,7 +3316,10 @@
         <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
   <ul class="wy-breadcrumbs">
     <li><a href="../../.." class="icon icon-home" aria-label="Docs"></a></li>
-      <li class="breadcrumb-item active">Spec: Label-Free Training — Mitotic Oversampling, Run Report, Snapshots, Early-Stop</li>
+          <li class="breadcrumb-item">Workflows</li>
+          <li class="breadcrumb-item">Training Recipes</li>
+          <li class="breadcrumb-item">Label-free design notes</li>
+      <li class="breadcrumb-item active">Spec: oversampling, run report, early stop</li>
     <li class="wy-breadcrumbs-aside">
           <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/workflows/training/labelfree-oversample-report-spec.md">Edit on BFS</a>
     </li>
@@ -3420,6 +3445,10 @@ the <code>LFTrainOutcome</code> contract or the existing seg-eval call.</p>
               
             </div>
           </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../labelfree-finetune-vs-cytodl/" class="btn btn-neutral float-left" title="Fine-tuning vs cyto-dl"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../labelfree-performant-training-spec/" class="btn btn-neutral float-right" title="Spec: high-performance tiled fine-tuning">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
 
   <hr/>
 
@@ -3446,6 +3475,10 @@ the <code>LFTrainOutcome</code> contract or the existing seg-eval call.</p>
         </span>
     
     
+      <span><a href="../labelfree-finetune-vs-cytodl/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../labelfree-performant-training-spec/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>

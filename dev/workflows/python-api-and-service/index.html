@@ -338,6 +338,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
@@ -1086,6 +1090,16 @@
     </li>
     </ul>
                 </li>
+                <li class="toctree-l2"><a class="reference internal" >Label-free design notes</a>
+    <ul>
+                <li class="toctree-l3"><a class="reference internal" href="../training/labelfree-finetune-vs-cytodl/">Fine-tuning vs cyto-dl</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../training/labelfree-oversample-report-spec/">Spec: oversampling, run report, early stop</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../training/labelfree-performant-training-spec/">Spec: high-performance tiled fine-tuning</a>
+                </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -1093,6 +1107,8 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#preprocessing">Preprocessing</a>
@@ -1318,6 +1334,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../cli/#assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -2244,6 +2262,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#image-architecture">Image Architecture</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#tensorrt-in-the-image">TensorRT in the image</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
@@ -2289,6 +2309,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
@@ -3414,7 +3436,7 @@
 <a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Segmented </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">num_objects</span><span class="si">}</span><span class="s2"> objects in </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">duration_seconds</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">s"</span><span class="p">)</span>
 <a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Manifest: </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">manifest_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<p><code>input_path</code> is a folder holding the TIFFs directly (one scene); masks are written straight into <code>output_dir</code>. Choose 2-D or 3-D segmentation with <code>nuclei_method</code>: <code>"2d_stitched"</code> (the default) or <code>"3d_flows"</code>. Settings are per compartment: <code>model_nuc</code>, <code>nuclei_method</code>, <code>nuclei_flow_threshold</code> and the other <code>nuclei_*</code> fields for nuclei, and their <code>cell_*</code> twins for whole cells (with <code>run_cyto=True</code>). The single-compartment fields (<code>model_type</code>, <code>flow_threshold</code>, <code>min_size</code>, <code>use_3d</code>) are still accepted, but use the per-compartment fields: in particular <code>use_3d=True</code> on its own does not select 3-D segmentation, so an older script that sets only <code>use_3d</code> must also set <code>nuclei_method="3d_flows"</code>.</p>
+<p><code>input_path</code> is a folder holding the TIFFs directly (one scene); masks are written straight into <code>output_dir</code>. Choose 2-D or 3-D segmentation with <code>nuclei_method</code>: <code>"2d_stitched"</code> (the default) or <code>"3d_flows"</code>. Settings are per compartment: <code>model_nuc</code>, <code>nuclei_method</code>, <code>nuclei_flow_threshold</code> and the other <code>nuclei_*</code> fields for nuclei, and their <code>cell_*</code> twins for whole cells (with <code>run_cyto=True</code>). The single-compartment fields (<code>model_type</code>, <code>flow_threshold</code>, <code>min_size</code>, <code>use_3d</code>) are still accepted, but prefer the per-compartment fields. <code>use_3d=True</code> is an alternative to <code>nuclei_method="3d_flows"</code>, and passing <code>use_3d=False</code> with <code>nuclei_method="3d_flows"</code> raises <code>ValueError</code>.</p>
 <h3 id="full-pipeline-example">Full-pipeline example<a class="headerlink" href="#full-pipeline-example" title="Permanent link">&para;</a></h3>
 <p><code>PipelineRequest</code> composes nested per-stage requests. Set a stage's request to <code>None</code> (or omit it from <code>stages</code>) to skip it. Valid stage names are <code>preprocess</code>, <code>segment</code>, <code>track</code>, <code>features</code>, <code>classify</code> and <code>plugins</code>; stages run in the order listed. <code>run_pipeline</code> overwrites every nested request's <code>output_dir</code> with the pipeline's own, and segmentation writes its masks straight into that directory, so tracking and features read their masks from <code>output_dir</code>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
@@ -3630,9 +3652,9 @@
 <p>For production, run behind nginx or a similar reverse proxy and replace the in-memory job store. The default in-process job map is fine for single-process or single-host deployments only.</p>
 <h3 id="health-check">Health check<a class="headerlink" href="#health-check" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>curl<span class="w"> </span>-s<span class="w"> </span>http://localhost:8000/health
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="c1"># {"status": "healthy", "version": "2.0.0"}</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="c1"># {"status": "healthy", "version": "2.x.y"}</span>
 </code></pre></div>
-<p>The <code>version</code> field is a fixed string in <code>bfs2/service/app.py</code>, not the installed release; run <code>bfs version</code> on the server for that.</p>
+<p>The <code>version</code> field is the installed BFS2 release (<code>bfs2.__version__</code>), the same version the OpenAPI document at <code>/docs</code> reports.</p>
 <h3 id="submit-a-segmentation-job">Submit a segmentation job<a class="headerlink" href="#submit-a-segmentation-job" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://localhost:8000/api/v1/segment<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
@@ -3641,10 +3663,11 @@
 <a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="s1">    "channel": "H2B",</span>
 <a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="s1">    "output_dir": "/path/to/project",</span>
 <a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="s1">    "model_type": "cpsam",</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="s1">    "use_gpu": true</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="s1">  }'</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="s1">    "nuclei_method": "3d_flows",</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="s1">    "use_gpu": true</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="s1">  }'</span>
 </code></pre></div>
-<p><code>SegmentationRequestModel</code> exposes a curated subset (<code>model_type</code>, <code>diameter</code>, <code>flow_threshold</code>, <code>cellprob_threshold</code>, <code>min_size</code>, GPU settings, <code>tile_grid</code>, <code>tile_grid_halo</code>). It has no <code>nuclei_method</code>, and the <code>use_3d</code> field it accepts is overwritten from <code>nuclei_method</code> when the job builds its <code>SegmentationRequest</code>, so REST segmentation jobs currently run <code>2d_stitched</code>. Use the Python API with <code>nuclei_method="3d_flows"</code> (or <code>bfs batch</code> with a saved CSV) for 3-D flows.</p>
+<p><code>SegmentationRequestModel</code> exposes a curated subset (<code>model_type</code>, <code>nuclei_method</code>, <code>diameter</code>, <code>flow_threshold</code>, <code>cellprob_threshold</code>, <code>min_size</code>, GPU settings, <code>tile_grid</code>, <code>tile_grid_halo</code>). <code>nuclei_method</code> is <code>"3d_flows"</code> (the default, as in the CLI and GUI) or <code>"2d_stitched"</code>. The older <code>use_3d</code> boolean is deprecated but still accepted: <code>true</code> selects <code>3d_flows</code> and <code>false</code> selects <code>2d_stitched</code>. A body that sends both fields with values that disagree is rejected with <code>422</code>. <code>PipelineRequestModel</code> takes the same <code>nuclei_method</code> field, with the same default.</p>
 <p>Response (truncated):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">"job_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"5b9d..."</span><span class="p">,</span>
@@ -3666,13 +3689,15 @@
 <a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="s1">    "output_dir": "/path/to/project",</span>
 <a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="s1">    "channels": ["H2B", "Membrane", "BF"],</span>
 <a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="s1">    "segmentation_channel": "H2B",</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="s1">    "run_preprocessing": true,</span>
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="s1">    "run_segmentation": true,</span>
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="s1">    "run_features": true,</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="s1">    "run_tracking": true,</span>
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="s1">    "use_gpu": true</span>
-<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="s1">  }'</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="s1">    "nuclei_method": "3d_flows",</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="s1">    "run_preprocessing": true,</span>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="s1">    "run_segmentation": true,</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="s1">    "run_features": true,</span>
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="s1">    "run_tracking": true,</span>
+<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="s1">    "use_gpu": true</span>
+<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="s1">  }'</span>
 </code></pre></div>
+<p><code>PipelineRequestModel</code> takes <code>nuclei_method</code>: <code>"2d_stitched"</code> or <code>"3d_flows"</code>, default <code>"3d_flows"</code> (the same default as <code>/api/v1/segment</code>, the CLI and the GUI). Unlike <code>SegmentationRequestModel</code>, it has no <code>use_3d</code> alias: a <code>use_3d</code> key in a pipeline body is ignored. Before this change, <code>PipelineRequestModel</code> had no way to choose the method, and every REST pipeline job segmented <code>2d_stitched</code>. A client that relied on that, and now sends no <code>nuclei_method</code>, gets <code>3d_flows</code>; send <code>"nuclei_method": "2d_stitched"</code> to keep the old behaviour.</p>
 <h3 id="query-features-for-a-run">Query features for a run<a class="headerlink" href="#query-features-for-a-run" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>curl<span class="w"> </span>-s<span class="w"> </span><span class="s2">"http://localhost:8000/api/v1/runs/run_2026_05_09_001/features?project_dir=/path/to/project&amp;limit=100"</span>
 </code></pre></div>

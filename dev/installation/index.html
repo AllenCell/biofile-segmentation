@@ -338,6 +338,10 @@
         </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#notes-claude-keeps">Notes Claude keeps</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../claude-assistant/#moving-memory-to-a-new-workstation">Moving memory to a new workstation</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../claude-assistant/#report-a-problem">Report a problem</a>
     </li>
@@ -1086,6 +1090,16 @@
     </li>
     </ul>
                 </li>
+                <li class="toctree-l2"><a class="reference internal" >Label-free design notes</a>
+    <ul>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-vs-cytodl/">Fine-tuning vs cyto-dl</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-oversample-report-spec/">Spec: oversampling, run report, early stop</a>
+                </li>
+                <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-performant-training-spec/">Spec: high-performance tiled fine-tuning</a>
+                </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -1093,6 +1107,8 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#tracking-profiles-and-fiducial-beads">Tracking profiles and fiducial beads</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../BFS2_Parameter_Guide/#preprocessing">Preprocessing</a>
@@ -1318,6 +1334,8 @@
     <li class="toctree-l2"><a class="reference internal" href="../cli/#presets-validated-recipes">Presets (validated recipes)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#shipped-recipes-training-guide-examples">Shipped recipes (training-guide examples)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../cli/#assistant-memory-moving-it-to-another-workstation">Assistant memory (moving it to another workstation)</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#timelapse-interval-profiling-nd2-and-czi">Timelapse interval profiling (ND2 and CZI)</a>
         <ul>
@@ -2244,6 +2262,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#image-architecture">Image Architecture</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#tensorrt-in-the-image">TensorRT in the image</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#models-bake-into-image-vs-mount-at-runtime">Models: bake into image vs. mount at runtime</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#cellpose-built-in-models-cpsam-cpsam_v2-cpdino-cpdino-vitb">Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)</a>
@@ -2289,6 +2309,8 @@
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#data-sources">Data Sources</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
@@ -3432,6 +3454,12 @@ policy behaves differently).</p>
 <code>tensorrt</code> in <code>.venv-cp3</code> for TensorRT denoising. On Windows it adds <code>triton-windows</code>
 3.8 for the main environment. These steps are non-fatal: if one fails, inference falls
 back to plain PyTorch at runtime.</p>
+<p>TensorRT is on by default for Cellpose segmentation (<code>seg_use_tensorrt</code>), Cellpose 3
+denoising (<code>denoise_use_tensorrt</code>) and label-free prediction (<code>label_free_backend=tensorrt</code>).
+Where it cannot run (a CPU-only install, macOS, no <code>tensorrt</code> in the environment, or an
+engine build that fails) the run continues on PyTorch and logs the reason once at WARNING;
+a model placed on the CPU skips TensorRT with an INFO note. CPU-only installs do not get
+the TensorRT stack.</p>
 <p>After installation, use the generated launchers:
 - <strong>Windows</strong>: <strong>BFS2</strong> in the Start Menu or on the Desktop (GUI, opens in its own Edge/Chrome app window), or <strong>BFS2 Command Line</strong> in the Start Menu (CLI). <code>bfs2-ui.bat</code> and <code>bfs2-cli.bat --help</code> still work. Remove BFS2 from <strong>Settings &gt; Apps &gt; BFS2 &gt; Uninstall</strong>.
 - <strong>Linux</strong>: <code>./bfs2-ui.sh</code> (GUI) or <code>./bfs2-cli.sh --help</code> (CLI)</p>
@@ -3448,9 +3476,26 @@ An <code>s3://</code> CZI is handed to libCZI as a presigned <code>https://</cod
 <a href="#reading-czi-from-s3">Reading CZI from s3://</a> below).</p>
 <p>Converting a <code>.czi</code> to OME-Zarr (Postprocessing page, or <code>bfs postprocess</code>) needs
 nothing extra either: it reads through <code>pylibczirw</code> as well.</p>
-<p>You only need the <code>czi</code> extra to read a CZI from a cloud scheme libCZI cannot
-stream, such as <code>gs://</code> or <code>az://</code>. Local paths, <code>http(s)://</code> and <code>s3://</code> do not
-need it.</p>
+<p>The stages after extraction (denoise, segmentation, tracking, features) read the
+extracted TIFFs, not the <code>.czi</code>, so they need nothing extra either.</p>
+<p>You need the <code>czi</code> extra only where BFS2 still opens a <code>.czi</code> through BioIO,
+which has no other plugin for it:</p>
+<ul>
+<li><strong>A CZI on a cloud scheme libCZI cannot stream</strong>, such as <code>gs://</code> or <code>az://</code>.
+  Local paths, <code>http(s)://</code> and <code>s3://</code> do not need it.</li>
+<li><strong>A <code>.czi</code> passed straight to feature extraction as the raw input</strong>:
+  <code>scripts/measure_features.py --raw experiment.czi</code>, or <code>RawReader</code> from
+  <code>bfs2.features</code>. The pipeline's Features stage reads the extracted TIFFs and
+  does not need it.</li>
+<li><strong>A <code>.czi</code> bead image for channel alignment</strong> (<code>bfs align</code>, or bead alignment
+  on the Preprocessing page).</li>
+<li><strong><code>run_pixel_offset_subtraction</code> (Python API) pointed at raw <code>.czi</code> files.</strong>
+  The pipeline's fixed-offset black reference runs on the extracted TIFFs and
+  does not need it.</li>
+</ul>
+<p>One more case degrades rather than fails: with a <code>.czi</code> <strong>black-reference file</strong>,
+the projection, sensor metrics and subtraction still work, but the column-profile
+QC is skipped with a <code>Column profile analysis failed</code> warning.</p>
 <h3 id="reading-czi-from-s3">Reading CZI from s3://<a class="headerlink" href="#reading-czi-from-s3" title="Permanent link">&para;</a></h3>
 <p>libCZI streams local paths and <code>http(s)</code> URLs only, so BFS2 translates
 <code>s3://bucket/key</code> into an <code>https://</code> URL at the moment it opens the file:</p>
@@ -3516,8 +3561,10 @@ repository root:</p>
 <h3 id="removing-it">Removing it<a class="headerlink" href="#removing-it" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>~/BFS2/BFS/.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>uninstall<span class="w"> </span>-y<span class="w"> </span>bioio-czi<span class="w"> </span>aicspylibczi
 </code></pre></div>
-<p>Every CZI path on local files, <code>http(s)://</code> and <code>s3://</code> keeps working afterwards,
-including OME-Zarr conversion; only <code>gs://</code>/<code>az://</code> CZI reads need the extra.</p>
+<p>Extraction, metadata, crop preview, black-reference projection, filelist
+generation and OME-Zarr conversion of a CZI on local files, <code>http(s)://</code> and
+<code>s3://</code> keep working afterwards. Only the cases listed at the top of this
+section stop working (or, for black-reference QC, degrade).</p>
 <hr />
 <h2 id="what-formats-can-my-install-read">What formats can my install read?<a class="headerlink" href="#what-formats-can-my-install-read" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>bfs<span class="w"> </span>formats
@@ -3532,8 +3579,11 @@ folder-of-TIFFs, OME-Zarr/Zarr, DeltaVision <code>.dv</code>/<code>.r3d</code></
 <li><strong>CZI</strong> is read by BFS2's own reader (<code>bfs2/io/czi_reader.py</code>, built on LGPL
   pylibczirw), which covers local paths, <code>http(s)</code> URLs and <code>s3://</code> URLs — that
   is why no extra is needed. OME-Zarr conversion of a <code>.czi</code> reads through
-  pylibczirw too. The opt-in <code>bfs2[czi]</code> extra is needed only for a CZI on a
-  cloud scheme libCZI cannot stream (<code>gs://</code>, <code>az://</code>).</li>
+  pylibczirw too. The opt-in <code>bfs2[czi]</code> extra is needed only for the few paths
+  that still open a <code>.czi</code> through BioIO: <code>gs://</code>/<code>az://</code> URLs, a <code>.czi</code> given
+  directly as feature-extraction raw input, a <code>.czi</code> bead image for channel
+  alignment, and <code>run_pixel_offset_subtraction</code> on raw <code>.czi</code> files (see
+  <a href="#optional-zeiss-czi-plugin-support">Optional: Zeiss CZI plugin support</a>).</li>
 <li><strong>Leica LIF</strong> needs <code>bfs2[lif]</code> (see below). It is not in the default install.</li>
 </ul>
 <h2 id="optional-leica-lif-plugin-support">Optional: Leica LIF plugin support<a class="headerlink" href="#optional-leica-lif-plugin-support" title="Permanent link">&para;</a></h2>
