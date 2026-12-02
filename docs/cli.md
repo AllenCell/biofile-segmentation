@@ -1318,12 +1318,26 @@ held-out predictions), `predictions.parquet`, `confusion_<set>.png` and `report.
 any fold runs. The mitotic baseline is in
 [Mitotic classifier benchmark](workflows/mitotic-classifier-benchmark.md).
 
+`--train-fractions 0.1,0.25,0.5,1.0` draws a label-efficiency curve. Each training fold is subsampled
+by whole scenes (`round(fraction x scenes)`, kept to the fold's class mix, and every class the fold
+holds keeps at least one scene even when that takes more scenes than the fraction allows), while the
+test folds stay untouched, so scores at different fractions are paired on the same objects and
+smaller subsamples nest in larger ones. `summary.csv`, `folds.csv`, `pairwise.csv` and
+`predictions.parquet` then gain a `train_fraction` column, and `folds.csv` the realised
+`train_nucleus_fraction` and `train_scene_fraction`. `pairwise.csv` compares sets within each fraction
+and, when 1.0 is among the fractions, each set against its own full-training run (`train_fraction_b`).
+`report.md` gets one section per fraction. The default, 1.0, writes exactly what a run without the
+option wrote.
+
 ```bash
 bfs classifier-benchmark annotations/mitotic_annotations.json features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv \
   --feature-sets gold,gpu,cp,gpu+cp,all --gold-model models/random_forest_classifier.pkl --output-dir reports/benchmark
 bfs classifier-benchmark annotations/mitotic_annotations.json features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv \
   --feature-sets gpu+cp,emb:celldino3d_mitotic_v1,emb:celldino3d_random,all \
   --extra-tables embeddings_trained.parquet,embeddings_random.parquet --merge-classes default
+bfs classifier-benchmark annotations/mitotic_annotations.json features/BROffsetCorrected_AttenuationCorrected_Crop_features.csv \
+  --feature-sets gpu+cp,emb:celldino3d_mitotic_v1 --extra-tables embeddings_trained.parquet \
+  --train-fractions 0.1,0.25,0.5,1.0
 ```
 
 ### `bfs tune` - parameter sweeps and checks

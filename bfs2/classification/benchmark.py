@@ -18,6 +18,11 @@ Every set is scored by the project's ``ClassifierTrainer`` (the gold random fore
 hyperparameters when its pickle is given) plus the two standard self-supervised read-outs: a
 logistic-regression linear probe and a k-nearest-neighbour vote (k=10, cosine). Imputation
 (median) and standardisation are fitted on each training fold only.
+
+A label-efficiency curve (``train_fractions``) trains on a subsample of every training fold:
+whole scenes, chosen to keep the fold's class mix, and every class the fold holds keeps at least
+one scene. The test fold is never touched, so the scores at different fractions are paired on
+identical test objects, and the fraction kept is reported in nuclei as well as scenes.
 """
 
 from __future__ import annotations
@@ -77,6 +82,17 @@ _PROBES: dict[str, tuple[str, dict[str, Any]]] = {
 }
 
 HEADLINE_METRICS = ["accuracy", "balanced_accuracy", "macro_f1"]
+
+# Columns a label-efficiency run adds. A run at the single default fraction 1.0 writes its
+# files without them, byte for byte as before the option existed.
+FRACTION_COLUMNS = [
+    "train_fraction",
+    "train_fraction_b",
+    "n_train_full",
+    "n_train_scenes",
+    "train_scene_fraction",
+    "train_nucleus_fraction",
+]
 
 
 @dataclass(frozen=True)
@@ -244,6 +260,82 @@ def make_folds(
     return splits
 
 
+def parse_train_fractions(value: str | float | Sequence[str | float] | None) -> list[float]:
+    """``"0.1,0.25,1.0"`` (or Fire's tuple, or one number) -> sorted unique fractions in (0, 1]."""
+    if value is None:
+        return [1.0]
+    if isinstance(value, (int, float)):
+        items: list[str | float] = [value]
+    else:
+        text = value if isinstance(value, str) else ",".join(map(str, value))
+        items = [item for item in text.split(",") if item.strip()]
+    try:
+        fractions = sorted({float(item) for item in items})
+    except ValueError:
+        raise ValueError(
+            f"train_fractions {value!r} is not a comma-separated list of numbers, e.g. 0.1,0.25,0.5,1.0"
+        ) from None
+    bad = [f for f in fractions if not 0.0 < f <= 1.0]
+    if bad:
+        raise ValueError(f"train_fractions must lie in (0, 1]; got {bad}.")
+    return fractions or [1.0]
+
+
+def _scene_sequence(counts: np.ndarray, rng: np.random.Generator) -> tuple[list[int], int]:
+    """Training scenes in the order a subsample takes them, and how many lead for class coverage.
+
+    ``counts`` is scenes x classes. The leading scenes give every class the fold holds one scene,
+    rarest class first, each the first holder in a random order. Every later step adds the scene
+    (first in that random order on a tie) that brings the kept class mix closest to the whole
+    fold's. A subsample is a prefix of this sequence, so smaller fractions nest in larger ones.
+    """
+    shuffled = rng.permutation(counts.shape[0])
+    holders = counts[shuffled] > 0
+    present = counts.sum(axis=0) > 0
+    covered = np.zeros(counts.shape[1], dtype=bool)
+    sequence: list[int] = []
+    for c in np.argsort(holders.sum(axis=0), kind="stable"):
+        if present[c] and not covered[c]:
+            pick = int(shuffled[np.flatnonzero(holders[:, c])[0]])
+            sequence.append(pick)
+            covered |= counts[pick] > 0
+    n_cover = len(sequence)
+    target = counts.sum(axis=0) / counts.sum()
+    chosen = set(sequence)
+    remaining = [int(s) for s in shuffled if int(s) not in chosen]
+    kept = counts[sequence].sum(axis=0)
+    while remaining:
+        candidates = kept + counts[remaining]
+        cost = ((candidates / candidates.sum(axis=1, keepdims=True) - target) ** 2).sum(axis=1)
+        best = int(np.argmin(cost))
+        kept = candidates[best]
+        sequence.append(remaining.pop(best))
+    return sequence, n_cover
+
+
+def subsample_training_fold(
+    y: np.ndarray, groups: np.ndarray, train: np.ndarray, fractions: Sequence[float], rng: np.random.Generator
+) -> dict[float, np.ndarray]:
+    """Training rows kept at each fraction: whole scenes, ``round(fraction * scenes)`` of them.
+
+    Fraction 1.0 is ``train`` itself. Below it the scenes come from :func:`_scene_sequence`, so the
+    class mix follows the full training fold and every class it holds keeps at least one scene,
+    even where that takes more scenes than the fraction allows. Rows keep their order in ``train``.
+    """
+    subsets = {fraction: train for fraction in fractions if fraction >= 1.0}
+    partial = [fraction for fraction in fractions if fraction < 1.0]
+    if not partial:
+        return subsets
+    scenes, inverse = np.unique(groups[train], return_inverse=True)
+    counts = np.zeros((scenes.size, int(y.max()) + 1))
+    np.add.at(counts, (inverse, y[train]), 1)
+    sequence, n_cover = _scene_sequence(counts, rng)
+    for fraction in partial:
+        n_keep = max(n_cover, 1, int(round(fraction * scenes.size)))
+        subsets[fraction] = train[np.isin(inverse, sequence[:n_keep])]
+    return subsets
+
+
 def _model_specs(model_type: str, model_params: dict[str, Any] | None) -> dict[str, tuple[str, dict[str, Any] | None]]:
     """The primary model and the probes. Gold hyperparameters are used exactly as stored."""
     if model_type in _PROBES:
@@ -372,8 +464,9 @@ def _safe_name(name: str) -> str:
 
 def _summarize(folds_df: pd.DataFrame, metrics: list[str], n_bootstrap: int, rng: np.random.Generator) -> pd.DataFrame:
     rows = []
-    for (set_name, model), group in folds_df.groupby(["feature_set", "model"], sort=False):
+    for (set_name, model, fraction), group in folds_df.groupby(["feature_set", "model", "train_fraction"], sort=False):
         ratio = _test_train_ratio(group)
+        realised = float(group["train_nucleus_fraction"].mean())
         for metric in metrics:
             values = group[metric].to_numpy(dtype=float)
             values = values[~np.isnan(values)]
@@ -383,6 +476,9 @@ def _summarize(folds_df: pd.DataFrame, metrics: list[str], n_bootstrap: int, rng
                 {
                     "feature_set": set_name,
                     "model": model,
+                    "train_fraction": fraction,
+                    # Mean share of the full training fold's nuclei the subsample kept.
+                    "train_nucleus_fraction": realised,
                     "metric": metric,
                     "mean": float(values.mean()) if values.size else float("nan"),
                     "sd": float(values.std(ddof=1)) if values.size > 1 else float("nan"),
@@ -402,16 +498,34 @@ def _test_train_ratio(folds_df: pd.DataFrame) -> float:
 
 
 def _pairwise(
-    folds_df: pd.DataFrame, predictions: pd.DataFrame, set_names: list[str], n_bootstrap: int, rng: np.random.Generator
+    folds_df: pd.DataFrame,
+    predictions: pd.DataFrame,
+    set_names: list[str],
+    fractions: list[float],
+    n_bootstrap: int,
+    rng: np.random.Generator,
 ) -> pd.DataFrame:
+    """Every pair of sets within each fraction, then each set at each fraction against itself at 1.0.
+
+    Both comparisons are paired on identical test folds; the second is the cost of fewer labels.
+    """
+    comparisons = [(f, f, a, b) for f in fractions for a, b in combinations(set_names, 2)]
+    if 1.0 in fractions:
+        comparisons += [(f, 1.0, s, s) for f in fractions if f != 1.0 for s in set_names]
     rows = []
     for model in folds_df["model"].unique():
         per_model = folds_df[folds_df["model"] == model]
-        for set_a, set_b in combinations(set_names, 2):
-            a = per_model[per_model["feature_set"] == set_a].set_index(["repeat", "fold"])
-            b = per_model[per_model["feature_set"] == set_b].set_index(["repeat", "fold"])
-            pa = predictions[(predictions["model"] == model) & (predictions["feature_set"] == set_a)]
-            pb = predictions[(predictions["model"] == model) & (predictions["feature_set"] == set_b)]
+        model_predictions = predictions[predictions["model"] == model]
+        for fraction_a, fraction_b, set_a, set_b in comparisons:
+            a = per_model[(per_model["feature_set"] == set_a) & (per_model["train_fraction"] == fraction_a)]
+            b = per_model[(per_model["feature_set"] == set_b) & (per_model["train_fraction"] == fraction_b)]
+            a, b = a.set_index(["repeat", "fold"]), b.set_index(["repeat", "fold"])
+            pa = model_predictions[
+                (model_predictions["feature_set"] == set_a) & (model_predictions["train_fraction"] == fraction_a)
+            ]
+            pb = model_predictions[
+                (model_predictions["feature_set"] == set_b) & (model_predictions["train_fraction"] == fraction_b)
+            ]
             keys = ["repeat", *KEY_COLUMNS]
             paired = pa.merge(pb, on=keys, suffixes=("_a", "_b"))
             tests = [
@@ -429,6 +543,8 @@ def _pairwise(
                 rows.append(
                     {
                         "model": model,
+                        "train_fraction": fraction_a,
+                        "train_fraction_b": fraction_b,
                         "set_a": set_a,
                         "set_b": set_b,
                         "metric": metric,
@@ -451,7 +567,7 @@ def _pairwise(
 
 
 def _plot_confusions(
-    predictions: pd.DataFrame, set_name: str, models: list[str], class_names: list[str], path: Path
+    predictions: pd.DataFrame, set_name: str, models: list[str], class_names: list[str], path: Path, label: str = ""
 ) -> None:
     import matplotlib
 
@@ -475,7 +591,7 @@ def _plot_confusions(
         ax.set_xlabel("predicted")
         ax.set_ylabel("annotated")
         ax.set_title(model, fontsize=9)
-    fig.suptitle(f"{set_name}: row-normalised confusion, all repeats pooled", fontsize=10)
+    fig.suptitle(f"{set_name}{label}: row-normalised confusion, all repeats pooled", fontsize=10)
     fig.tight_layout()
     fig.savefig(path, dpi=120)
     plt.close(fig)
@@ -521,7 +637,8 @@ def _write_report(
     models: list[str],
     primary: str,
 ) -> None:
-    summary, pairwise = result.summary, result.pairwise
+    fractions: list[float] = context["train_fractions"]
+    curve = fractions != [1.0]
     lines = [
         "# Classifier benchmark",
         "",
@@ -540,6 +657,12 @@ def _write_report(
     ]
     if context["merge_classes"]:
         lines.append(f"- merge_classes: `{json.dumps(context['merge_classes'])}`")
+    if curve:
+        lines.append(
+            f"- Training fractions: {', '.join(f'{f:g}' for f in fractions)} of each training fold's scenes, "
+            "whole scenes kept to the fold's class mix, every class the fold holds keeping at least one "
+            "scene; test folds untouched, so fractions are paired on identical test objects"
+        )
     lines += [
         "",
         "Mean ± sd over folds [95% CI of the mean, corrected resampled t (Nadeau & Bengio), which",
@@ -547,14 +670,58 @@ def _write_report(
         "whose test half held that class.",
         "",
     ]
+    if curve:
+        # The subsample is the same for every set and model; one of them describes it.
+        first = result.folds[
+            (result.folds.feature_set == next(iter(result.feature_sets))) & (result.folds.model == primary)
+        ]
+        lines += [
+            "## Training subsample",
+            "",
+            "| train fraction | scenes kept (mean) | scene fraction (mean) | nuclei kept (mean) | "
+            "nucleus fraction (mean [min, max]) |",
+            "|---:|---:|---:|---:|---|",
+        ]
+        for fraction, group in first.groupby("train_fraction", sort=True):
+            share = group["train_nucleus_fraction"]
+            lines.append(
+                f"| {fraction:g} | {group['n_train_scenes'].mean():.1f} | {group['train_scene_fraction'].mean():.3f} | "
+                f"{group['n_train'].mean():.1f} | {share.mean():.3f} [{share.min():.3f}, {share.max():.3f}] |"
+            )
+        lines.append("")
+    for fraction in fractions:
+        heading = "##"
+        summary = result.summary[result.summary.train_fraction == fraction]
+        pairwise = result.pairwise
+        if not pairwise.empty:  # one set at one fraction has no pairs, and no columns
+            pairwise = pairwise[pairwise.train_fraction == fraction]
+        if curve:
+            lines += [f"## Training fraction {fraction:g}", ""]
+            heading = "###"
+        lines += _report_section(heading, summary, pairwise, result, context, models, primary, fraction)
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _report_section(
+    heading: str,
+    summary: pd.DataFrame,
+    pairwise: pd.DataFrame,
+    result: BenchmarkResult,
+    context: dict[str, Any],
+    models: list[str],
+    primary: str,
+    fraction: float,
+) -> list[str]:
+    """Metric tables, per-class recall, the gold check (full training folds only) and pairwise."""
+    lines: list[str] = []
     for metric in HEADLINE_METRICS:
-        lines += [f"## {metric}", "", "| set | n features | " + " | ".join(models) + " |"]
+        lines += [f"{heading} {metric}", "", "| set | n features | " + " | ".join(models) + " |"]
         lines.append("|---|---:|" + "---|" * len(models))
         for set_name, columns in result.feature_sets.items():
             cells = " | ".join(_fmt(summary, set_name, m, metric) for m in models)
             lines.append(f"| {set_name} | {len(columns)} | {cells} |")
         lines.append("")
-    lines += [f"## Per-class recall ({primary})", "", "| set | " + " | ".join(result.class_names) + " |"]
+    lines += [f"{heading} Per-class recall ({primary})", "", "| set | " + " | ".join(result.class_names) + " |"]
     lines.append("|---|" + "---:|" * len(result.class_names))
     for set_name in result.feature_sets:
         recalls = []
@@ -565,11 +732,11 @@ def _write_report(
             recalls.append(f"{row['mean'].iloc[0]:.3f}" if len(row) else "")
         lines.append(f"| {set_name} | " + " | ".join(recalls) + " |")
     lines.append("")
-    if context.get("gold_training_result"):
+    if fraction == 1.0 and context.get("gold_training_result"):
         stored = context["gold_training_result"]
         reference = context.get("gold_ungrouped") or {}
         lines += [
-            "## Gold model check",
+            f"{heading} Gold model check",
             "",
             "| | accuracy | balanced accuracy |",
             "|---|---:|---:|",
@@ -588,7 +755,7 @@ def _write_report(
         ]
     if not pairwise.empty:
         lines += [
-            "## Pairwise (a - b)",
+            f"{heading} Pairwise (a - b)",
             "",
             "Paired per-fold differences [95% CI, corrected resampled t] and that test's p for balanced",
             "accuracy. McNemar tests per-object correctness, so it follows the accuracy difference.",
@@ -596,17 +763,20 @@ def _write_report(
             "| model | a | b | accuracy diff | balanced accuracy diff | p (bal. acc.) | McNemar p (repeat 0) | median p |",
             "|---|---|---|---|---|---:|---:|---:|",
         ]
-        indexed = pairwise.set_index(["model", "set_a", "set_b", "metric"])
-        for model, set_a, set_b in pairwise[["model", "set_a", "set_b"]].drop_duplicates().itertuples(index=False):
-            acc = indexed.loc[(model, set_a, set_b, "accuracy")]
-            bacc = indexed.loc[(model, set_a, set_b, "balanced_accuracy")]
+        keys = ["model", "train_fraction_b", "set_a", "set_b"]
+        indexed = pairwise.set_index([*keys, "metric"])
+        for model, fraction_b, set_a, set_b in pairwise[keys].drop_duplicates().itertuples(index=False):
+            acc = indexed.loc[(model, fraction_b, set_a, set_b, "accuracy")]
+            bacc = indexed.loc[(model, fraction_b, set_a, set_b, "balanced_accuracy")]
+            # A set against its own full-training run names the fraction it is compared with.
+            label_b = set_b if fraction_b == fraction else f"{set_b} @ {fraction_b:g}"
             lines.append(
-                f"| {model} | {set_a} | {set_b} | {acc.mean_diff:+.3f} [{acc.ci_low:+.3f}, {acc.ci_high:+.3f}] | "
+                f"| {model} | {set_a} | {label_b} | {acc.mean_diff:+.3f} [{acc.ci_low:+.3f}, {acc.ci_high:+.3f}] | "
                 f"{bacc.mean_diff:+.3f} [{bacc.ci_low:+.3f}, {bacc.ci_high:+.3f}] | {bacc.p_corrected_t:.3g} | "
                 f"{acc.mcnemar_p:.3g} | {acc.mcnemar_p_median_over_repeats:.3g} |"
             )
         lines.append("")
-    path.write_text("\n".join(lines), encoding="utf-8")
+    return lines
 
 
 def run_classifier_benchmark(
@@ -622,6 +792,7 @@ def run_classifier_benchmark(
     out_dir: str | Path = "classifier_benchmark",
     gold_model: str | Path | None = None,
     n_bootstrap: int = 10000,
+    train_fractions: str | float | Sequence[str | float] | None = (1.0,),
 ) -> BenchmarkResult:
     """Score every feature set on identical scene-grouped folds and write the comparison.
 
@@ -639,7 +810,13 @@ def run_classifier_benchmark(
         gold_model: Gold classifier pickle. Supplies the ``gold`` set and, when its model type is
             ``model_type``, the hyperparameters.
         n_bootstrap: Bootstrap resamples for the confidence intervals.
+        train_fractions: Fractions of each training fold's scenes to train on (see
+            :func:`subsample_training_fold`); the test folds never change. Anything but the
+            default ``1.0`` adds ``train_fraction`` columns to the tables, one report section and
+            one ``confusion_<set>_train<f>.png`` per fraction below 1.
     """
+    fractions = parse_train_fractions(train_fractions)
+    curve = fractions != [1.0]
     set_names = _as_names(feature_sets)
     if not set_names:
         raise ValueError("No feature sets requested.")
@@ -698,6 +875,20 @@ def run_classifier_benchmark(
     groups = labelled["scene_id"].to_numpy()
 
     splits = make_folds(y, groups, folds, repeats, seed)
+    # Drawn once from labels and scenes, so every set and model trains on the same subsample.
+    subsets = {
+        (repeat, fold): subsample_training_fold(
+            y, groups, train, fractions, np.random.default_rng([seed, repeat, fold])
+        )
+        for repeat, fold, train, _ in splits
+    }
+    smallest = min(int(kept.size) for per_fold in subsets.values() for kept in per_fold.values())
+    knn_k = int(_PROBES[KNN][1]["n_neighbors"])
+    if smallest < knn_k:
+        raise ValueError(
+            f"train_fractions {fractions} leave a training subsample of {smallest} labelled objects, fewer than "
+            f"the kNN probe's {knn_k} neighbours. Raise the smallest fraction or add labels."
+        )
     specs = _model_specs(model_type, model_params)
     models = list(specs)
     fold_rows: list[dict[str, Any]] = []
@@ -706,23 +897,35 @@ def run_classifier_benchmark(
         X = data[columns].to_numpy(dtype=float)
         logger.info(f"Benchmarking {set_name} ({len(columns)} features)")
         for repeat, fold, train, test in splits:
-            X_train, X_test = _preprocess(X[train], X[test])
-            for model, (kind, params) in specs.items():
-                predicted = _fit_predict(kind, params, seed + repeat, X_train, y[train], X_test, class_names, columns)
-                fold_rows.append(
-                    {
-                        "feature_set": set_name,
-                        "model": model,
-                        "repeat": repeat,
-                        "fold": fold,
-                        "n_train": int(train.size),
-                        **_fold_metrics(y[test], predicted, class_names),
-                    }
-                )
-                part = labelled.loc[test, KEY_COLUMNS].copy()
-                part["feature_set"], part["model"], part["repeat"], part["fold"] = set_name, model, repeat, fold
-                part["truth"], part["predicted"] = y[test], predicted
-                prediction_parts.append(part)
+            n_scenes_full = int(pd.unique(groups[train]).size)
+            for fraction in fractions:
+                kept = subsets[(repeat, fold)][fraction]
+                n_scenes_kept = int(pd.unique(groups[kept]).size)
+                X_train, X_test = _preprocess(X[kept], X[test])
+                for model, (kind, params) in specs.items():
+                    predicted = _fit_predict(
+                        kind, params, seed + repeat, X_train, y[kept], X_test, class_names, columns
+                    )
+                    fold_rows.append(
+                        {
+                            "feature_set": set_name,
+                            "model": model,
+                            "train_fraction": fraction,
+                            "repeat": repeat,
+                            "fold": fold,
+                            "n_train": int(kept.size),
+                            "n_train_full": int(train.size),
+                            "n_train_scenes": n_scenes_kept,
+                            "train_scene_fraction": n_scenes_kept / n_scenes_full,
+                            "train_nucleus_fraction": kept.size / train.size,
+                            **_fold_metrics(y[test], predicted, class_names),
+                        }
+                    )
+                    part = labelled.loc[test, KEY_COLUMNS].copy()
+                    part["feature_set"], part["model"], part["train_fraction"] = set_name, model, fraction
+                    part["repeat"], part["fold"] = repeat, fold
+                    part["truth"], part["predicted"] = y[test], predicted
+                    prediction_parts.append(part)
 
     folds_df = pd.DataFrame(fold_rows)
     predictions = pd.concat(prediction_parts, ignore_index=True)
@@ -731,17 +934,25 @@ def run_classifier_benchmark(
     rng = np.random.default_rng(seed)
     metrics = HEADLINE_METRICS + [f"{kind}_{name}" for name in class_names for kind in ("precision", "recall")]
     summary = _summarize(folds_df, metrics, n_bootstrap, rng)
-    pairwise = _pairwise(folds_df, predictions, list(sets), n_bootstrap, rng)
+    pairwise = _pairwise(folds_df, predictions, list(sets), fractions, n_bootstrap, rng)
+
+    def written(frame: pd.DataFrame) -> pd.DataFrame:
+        # A plain run keeps the tables it wrote before train_fractions existed.
+        return frame if curve else frame.drop(columns=[c for c in FRACTION_COLUMNS if c in frame.columns])
 
     files = [out / "summary.csv", out / "folds.csv", out / "pairwise.csv", out / "predictions.parquet"]
-    summary.to_csv(files[0], index=False)
-    folds_df.to_csv(files[1], index=False)
-    pairwise.to_csv(files[2], index=False)
-    predictions.to_parquet(files[3], index=False)
-    for set_name in sets:
-        png = out / f"confusion_{_safe_name(set_name)}.png"
-        _plot_confusions(predictions, set_name, models, class_names, png)
-        files.append(png)
+    written(summary).to_csv(files[0], index=False)
+    written(folds_df).to_csv(files[1], index=False)
+    written(pairwise).to_csv(files[2], index=False)
+    written(predictions).to_parquet(files[3], index=False)
+    for fraction in fractions:
+        at_fraction = predictions[predictions["train_fraction"] == fraction]
+        suffix = "" if fraction == 1.0 else f"_train{fraction:g}"
+        label = f" (training fraction {fraction:g})" if curve else ""
+        for set_name in sets:
+            png = out / f"confusion_{_safe_name(set_name)}{suffix}.png"
+            _plot_confusions(at_fraction, set_name, models, class_names, png, label)
+            files.append(png)
 
     result = BenchmarkResult(
         out_dir=out,
@@ -776,6 +987,7 @@ def run_classifier_benchmark(
         "merge_classes": merge,
         "model_params": specs[model_type][1],
         "n_dropped": n_dropped,
+        "train_fractions": fractions,
         "class_counts": {name: int((y == i).sum()) for i, name in enumerate(class_names)},
         "gold_training_result": gold_training_result if merge is None else None,
         "gold_ungrouped": gold_ungrouped,
