@@ -1,11 +1,11 @@
-"""Batched structure segmentation (Nellie / MegaSeg) for BFS2.
+"""Batched structure segmentation (Nellie / MegaSeg / SubCellSeg) for BFS2.
 
 Runs structure segmentation for one or more **real FL channels** over all
 timepoints in a scene, writing masks that follow the BFS segmentation
 convention — ``segmented/<preprocessing folder>_<method>/<scene>/``, named
 ``<scene>_C<flch>_T<tp>_<method>_masks.tif`` (see :func:`structure_output_dir`).
 
-MegaSeg inference uses a multi-GPU predictor pool with round-robin device
+MegaSeg and SubCellSeg inference use a multi-GPU predictor pool with round-robin device
 scheduling (the same pattern as label-free and Cellpose), so it scales across
 all selected GPUs instead of pinning to one device.
 """
@@ -43,12 +43,20 @@ def structure_mask_filename(input_stem: str, method: str) -> str:
 
 
 # Engine -> the mask kinds it writes, each to segmented/<input folder>_<kind>/.
-STRUCTURE_OUTPUTS = {"megaseg": ("megaseg",), "nellie": ("nellie_organelle", "nellie_branch")}
+STRUCTURE_OUTPUTS = {
+    "megaseg": ("megaseg",),
+    "subcellseg": ("subcellseg",),
+    "nellie": ("nellie_organelle", "nellie_branch"),
+}
+# Engines that run a DynUNet and write one binary semantic mask per timepoint.
+SEMANTIC_ENGINES = ("megaseg", "subcellseg")
 # Nellie organelles under this survive its own min radius (applied before its final smoothing): on Tom20
 # 10-13% of objects, ~0.1% of the volume. Same as the tracking floor, so tracked objects = saved objects.
 DEFAULT_NELLIE_MIN_VOLUME_UM3 = 0.1
-# MegaSeg objects under this are 1-25 voxel specks: on Tom20 23-54% of objects, <0.25% of the volume.
-DEFAULT_MEGASEG_MIN_VOLUME_UM3 = 0.1
+# Volume floor (<engine>_min_volume_um3) per semantic engine. MegaSeg objects under 0.1 um3 are 1-25 voxel
+# specks: on Tom20 23-54% of objects, <0.25% of the volume. SubCellSeg keeps everything by default, so its
+# masks equal `subcellseg predict` (small real objects such as nuclear pores are a few voxels).
+DEFAULT_MIN_VOLUME_UM3 = {"megaseg": 0.1, "subcellseg": 0.0}
 # Nellie's feature tables, written as <series>_nellie_features_<level>.csv in the organelle folder.
 NELLIE_FEATURE_LEVELS = ("organelles", "branches", "image")
 
@@ -113,7 +121,7 @@ def is_structure_tracked_path(path: Path) -> bool:
 def structure_output_dirs(structure_input_dir: Path, method: str) -> dict[str, Path]:
     """Every output folder ``method`` writes for this input: {kind: folder}.
 
-    MegaSeg writes one (``..._megaseg``); Nellie writes its organelle instance
+    MegaSeg and SubCellSeg write one (``..._megaseg``, ``..._subcellseg``); Nellie writes its organelle instance
     labels and branch skeleton labels to ``..._nellie_organelle`` and
     ``..._nellie_branch``.
     """
@@ -364,12 +372,25 @@ def _nellie_one_timepoint(
     return run_nellie_segmentation(f, organelle_dir, branch_dir, inside=inside, **nkw)
 
 
-def _megaseg_min_voxels(params: dict) -> int:
-    """``megaseg_min_volume_um3`` as a voxel count; 0 (keep everything) when it or the voxel size is unset."""
+def _float_param(params: dict, key: str, default: float) -> float:
+    """``params[key]`` as a float; ``default`` when it is missing, blank or not a number (0 is a value)."""
+    value = params.get(key)
+    if value in (None, ""):
+        return default
     try:
-        floor = float(params.get("megaseg_min_volume_um3", DEFAULT_MEGASEG_MIN_VOLUME_UM3))
+        return float(value)
     except (TypeError, ValueError):
-        floor = DEFAULT_MEGASEG_MIN_VOLUME_UM3
+        logger.warning("%s=%r is not a number; using %s", key, value, default)
+        return default
+
+
+def _min_volume_voxels(params: dict, engine: str) -> int:
+    """``<engine>_min_volume_um3`` as a voxel count; 0 (keep everything) when it or the voxel size is unset."""
+    default = DEFAULT_MIN_VOLUME_UM3[engine]
+    try:
+        floor = float(params.get(f"{engine}_min_volume_um3", default))
+    except (TypeError, ValueError):
+        floor = default
     if floor <= 0:
         return 0
     try:
@@ -378,8 +399,9 @@ def _megaseg_min_voxels(params: dict) -> int:
         voxel_um3 = 0.0
     if voxel_um3 <= 0:
         logger.warning(
-            "MegaSeg volume floor (%s um3) skipped: voxel_xy_um / voxel_z_um are not set. Load Data fills them "
+            "%s volume floor (%s um3) skipped: voxel_xy_um / voxel_z_um are not set. Load Data fills them "
             "from the file metadata.",
+            engine,
             floor,
         )
         return 0
@@ -596,33 +618,28 @@ def run_structure_segmentation_batch(
     mask_paths: list[Path] = []
     failed = 0
 
-    if method == "megaseg":
+    if method in SEMANTIC_ENGINES:
         from bfs2.segmentation.megaseg_prediction import (
             borrow_megaseg_model,
             close_megaseg_pool,
-            preload_megaseg_models,
             return_megaseg_model,
             run_megaseg_segmentation,
         )
         from bfs2.utils.gpu_scheduler import GPUDeviceScheduler, resolve_gpu_devices
 
         devices = resolve_gpu_devices(gpu_devices if gpu_devices is not None else "auto", fallback=0, use_gpu=use_gpu)
-        threshold = float(params.get("megaseg_threshold", 0.5) or 0.5)
-        overlap = float(params.get("megaseg_overlap", 0.25) or 0.25)
-        sw_batch = int(params.get("megaseg_sw_batch_size", 1) or 1)
-        roi_raw = str(params.get("megaseg_roi_size", "") or "").strip()
-        roi = [int(x) for x in re.split(r"[ ,]+", roi_raw) if x] if roi_raw else None
-        min_voxels = _megaseg_min_voxels(params)
-        inside_of = debris_compartment_loader(structure_input_dir, params)
+        label = "MegaSeg" if method == "megaseg" else "SubCellSeg"
+        if method == "megaseg":
+            from bfs2.segmentation.megaseg_prediction import preload_megaseg_models
 
-        owns_pool = megaseg_pool is None
-        pool = megaseg_pool
-        scheduler = GPUDeviceScheduler(
-            devices=devices, slots_per_device=slots_per_device, use_gpu=use_gpu, label="megaseg"
-        )
-        try:
-            if pool is None:
-                pool = preload_megaseg_models(
+            threshold = float(params.get("megaseg_threshold", 0.5) or 0.5)
+            overlap = float(params.get("megaseg_overlap", 0.25) or 0.25)
+            sw_batch = int(params.get("megaseg_sw_batch_size", 1) or 1)
+            roi_raw = str(params.get("megaseg_roi_size", "") or "").strip()
+            roi = [int(x) for x in re.split(r"[ ,]+", roi_raw) if x] if roi_raw else None
+
+            def _preload() -> dict[int, Any]:
+                return preload_megaseg_models(
                     megaseg_model_path,
                     devices if use_gpu else None,
                     slots_per_device=slots_per_device,
@@ -632,6 +649,58 @@ def run_structure_segmentation_batch(
                     roi_size_override=roi,
                     use_amp=use_gpu,
                 )
+        else:
+            from bfs2.segmentation.subcellseg_prediction import (
+                DEFAULT_SUBCELLSEG_OVERLAP,
+                DEFAULT_SUBCELLSEG_SW_BATCH_SIZE,
+                DEFAULT_SUBCELLSEG_THRESHOLD,
+                preload_subcellseg_models,
+            )
+
+            threshold = _float_param(params, "subcellseg_threshold", DEFAULT_SUBCELLSEG_THRESHOLD)
+            overlap = _float_param(params, "subcellseg_overlap", DEFAULT_SUBCELLSEG_OVERLAP)
+            sw_batch = int(_float_param(params, "subcellseg_sw_batch_size", DEFAULT_SUBCELLSEG_SW_BATCH_SIZE))
+            model_path = str(params.get("subcellseg_model_path") or "").strip() or "models/subcellseg"
+
+            def _preload() -> dict[int, Any]:
+                return preload_subcellseg_models(
+                    model_path,
+                    devices if use_gpu else None,
+                    slots_per_device=slots_per_device,
+                    threshold=threshold,
+                    overlap=overlap,
+                    sw_batch_size=sw_batch,
+                    use_amp=use_gpu,
+                )
+
+        min_voxels = _min_volume_voxels(params, method)
+        inside_of = debris_compartment_loader(structure_input_dir, params)
+
+        owns_pool = megaseg_pool is None
+        pool = megaseg_pool
+        try:
+            if pool is None:
+                pool = _preload()
+            if use_gpu and pool:
+                # Schedule only devices that hold a model: a GPU whose load failed is not in the
+                # pool, and work sent there would wait out the borrow timeout and then fail.
+                loaded = [d for d in devices if d in pool]
+                if loaded and len(loaded) < len(devices):
+                    logger.warning(
+                        "%s: no model on GPU(s) %s; running on %s", label, sorted(set(devices) - set(loaded)), loaded
+                    )
+                    devices = loaded
+            # A GPU on which only some model copies loaded gets that many slots, so no item waits
+            # on it for a predictor that was never built. A pool passed in without a record of
+            # what loaded keeps the uniform slots_per_device.
+            capacity: dict[int, int] = dict(getattr(pool, "capacity", None) or {})
+            scheduler = GPUDeviceScheduler(
+                devices=devices,
+                slots_per_device=slots_per_device,
+                use_gpu=use_gpu,
+                label=method,
+                device_slots={d: capacity[d] for d in devices if d in capacity} or None,
+            )
 
             def _run_one(idx_item: tuple[int, tuple[int, Path]]):
                 idx, (ch, f) = idx_item
@@ -639,22 +708,23 @@ def run_structure_segmentation_batch(
                 with scheduler.acquire(dev):
                     predictor = borrow_megaseg_model(pool, dev)
                     if predictor is None:
-                        raise RuntimeError(f"Could not borrow MegaSeg predictor for device {dev}")
+                        raise RuntimeError(f"Could not borrow {label} predictor for device {dev}")
                     try:
                         res = run_megaseg_segmentation(
                             intensity_tiff_path=f,
-                            output_dir=output_dirs["megaseg"],
+                            output_dir=output_dirs[method],
                             model_path=megaseg_model_path,
                             threshold=threshold,
                             predictor=predictor,
                             min_volume_voxels=min_voxels,
                             inside=inside_of(f) if inside_of else None,
+                            kind=method,
                         )
                     finally:
                         return_megaseg_model(pool, predictor)
                 return res["structure"]
 
-            n_workers = max(1, len(devices) * max(1, slots_per_device)) if use_gpu else 1
+            n_workers = max(1, scheduler.total_slots) if use_gpu else 1
             if n_workers > 1 and len(work) > 1:
                 with ThreadPoolExecutor(max_workers=n_workers) as ex:
                     futures = {ex.submit(_run_one, (i, item)): item for i, item in enumerate(work)}
@@ -665,10 +735,10 @@ def run_structure_segmentation_batch(
                             mask_paths.append(fut.result())
                         except Exception as e:
                             failed += 1
-                            logger.error("MegaSeg failed for %s (C%s): %s", f.name, ch, e)
+                            logger.error("%s failed for %s (C%s): %s", label, f.name, ch, e)
                         done += 1
                         if progress_callback:
-                            progress_callback(done, len(work), f"megaseg {done}/{len(work)}")
+                            progress_callback(done, len(work), f"{method} {done}/{len(work)}")
             else:
                 for i, item in enumerate(work):
                     ch, f = item
@@ -676,9 +746,9 @@ def run_structure_segmentation_batch(
                         mask_paths.append(_run_one((i, item)))
                     except Exception as e:
                         failed += 1
-                        logger.error("MegaSeg failed for %s (C%s): %s", f.name, ch, e)
+                        logger.error("%s failed for %s (C%s): %s", label, f.name, ch, e)
                     if progress_callback:
-                        progress_callback(i + 1, len(work), f"megaseg {i + 1}/{len(work)}")
+                        progress_callback(i + 1, len(work), f"{method} {i + 1}/{len(work)}")
         finally:
             if owns_pool:
                 close_megaseg_pool(pool)
@@ -819,7 +889,9 @@ def run_structure_segmentation_batch(
                             e,
                         )
     else:
-        raise ValueError(f"Unknown structure segmentation method: {method!r} (expected 'nellie' or 'megaseg')")
+        raise ValueError(
+            f"Unknown structure segmentation method: {method!r} (expected one of {list(STRUCTURE_OUTPUTS)})"
+        )
 
     logger.info(
         "Structure segmentation (%s) complete: %s mask(s) written, %s failed, into %s",

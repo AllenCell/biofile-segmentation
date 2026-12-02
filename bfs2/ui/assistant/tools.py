@@ -109,6 +109,7 @@ PageJob = Literal[
     "preprocessing",
     "denoise_profile",
     "segmentation",
+    "structure_segmentation",
     "features",
     "tracking",
     "auto_tuning",
@@ -2431,7 +2432,7 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
     def bfs_job_status(
         self, job: JobKind | PageJob | None = None, wait_seconds: int = 0, log_lines: int = 30
     ) -> dict[str, Any]:
-        """Read-only status of background work in this project: a job you started ('run', 'tune', 'preprocess', 'autotune'), or a stage the pages run, including the ones you started with bfs_press_button ('preprocessing', 'segmentation', 'features', 'tracking', 'auto_tuning', 'plugins', 'classifier_training', 'classifier_prediction', 'zarr_conversion', 'manifest_generation', 'postprocessing', 'denoise_profile', 'pipeline_classify' / 'pipeline_plugins' / 'pipeline_postprocess' for those Pipeline-page stages, and 'qc_report' for the Visualization page's QC report). With no job: every job plus the Pipeline page's run (its stages, the stage running and how it ended). Each job has status, progress, the current step, elapsed time, the last log lines, and when finished its result or error; a finished preprocessing job (and a run that included preprocess) also has preprocessing: the steps it was set to do, and a note when none was enabled and it was skipped. wait_seconds blocks until it finishes or the time is up."""
+        """Read-only status of background work in this project: a job you started ('run', 'tune', 'preprocess', 'autotune'), or a stage the pages run, including the ones you started with bfs_press_button ('preprocessing', 'segmentation', 'structure_segmentation' (the Structure Segmentation tab's run), 'features', 'tracking', 'auto_tuning', 'plugins', 'classifier_training', 'classifier_prediction', 'zarr_conversion', 'manifest_generation', 'postprocessing', 'denoise_profile', 'pipeline_classify' / 'pipeline_plugins' / 'pipeline_postprocess' for those Pipeline-page stages, and 'qc_report' for the Visualization page's QC report). With no job: every job plus the Pipeline page's run (its stages, the stage running and how it ended). Each job has status, progress, the current step, elapsed time, the last log lines, and when finished its result or error; a finished preprocessing job (and a run that included preprocess) also has preprocessing: the steps it was set to do, and a note when none was enabled and it was skipped. wait_seconds blocks until it finishes or the time is up."""
         if job is None:
             return {
                 "ok": True,

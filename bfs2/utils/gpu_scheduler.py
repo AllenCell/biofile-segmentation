@@ -406,6 +406,9 @@ class GPUDeviceScheduler:
     use_gpu: bool = True
     label: str = ""
     stop_check: Callable[[], bool] | None = None
+    #: Optional per-device slot counts, overriding ``slots_per_device`` for the devices listed
+    #: (e.g. a GPU on which only some of its model copies loaded).
+    device_slots: dict[int, int] | None = None
 
     _index: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -421,8 +424,14 @@ class GPUDeviceScheduler:
 
         self.devices = normalize_gpu_devices(self.devices, fallback=0, use_gpu=True)
         self.slots_per_device = max(1, int(self.slots_per_device))
-        self._semaphores = {int(dev): threading.BoundedSemaphore(self.slots_per_device) for dev in self.devices}
-        self._available_slots = {int(dev): self.slots_per_device for dev in self.devices}
+        self._semaphores = {int(dev): threading.BoundedSemaphore(self._slots(dev)) for dev in self.devices}
+        self._available_slots = {int(dev): self._slots(dev) for dev in self.devices}
+
+    def _slots(self, dev: int) -> int:
+        """Concurrent slots on ``dev``: its ``device_slots`` entry, else ``slots_per_device``."""
+        if self.device_slots and int(dev) in self.device_slots:
+            return max(1, int(self.device_slots[int(dev)]))
+        return self.slots_per_device
 
     @property
     def enabled(self) -> bool:
@@ -433,7 +442,7 @@ class GPUDeviceScheduler:
         """Total concurrent GPU work slots across all configured devices."""
         if not self.enabled:
             return 0
-        return self.slots_per_device * len(self.devices)
+        return sum(self._slots(dev) for dev in self.devices)
 
     def next_device(self) -> int | None:
         """Return next device in round-robin order."""
@@ -520,7 +529,7 @@ class GPUDeviceScheduler:
             sem.release()
         with self._condition:
             if dev in self._available_slots:
-                self._available_slots[dev] = min(self.slots_per_device, self._available_slots[dev] + 1)
+                self._available_slots[dev] = min(self._slots(dev), self._available_slots[dev] + 1)
             self._condition.notify_all()
 
     @contextlib.contextmanager

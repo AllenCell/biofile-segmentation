@@ -287,13 +287,13 @@ class TestMegasegVolumeFloor:
         assert out.dtype == np.uint8 and out[0, 0, 0:3].all() and out.sum() == 3
 
     def test_floor_in_um3_becomes_voxels_and_needs_voxel_sizes(self, caplog):
-        from bfs2.segmentation.structure_segmentation import _megaseg_min_voxels
+        from bfs2.segmentation.structure_segmentation import _min_volume_voxels
 
         vox = {"voxel_xy_um": "0.1625", "voxel_z_um": "0.3"}  # 0.00792 um3 per voxel
-        assert _megaseg_min_voxels(vox) == 13, "0.1 um3 by default"
-        assert _megaseg_min_voxels({**vox, "megaseg_min_volume_um3": "0.2"}) == 26
-        assert _megaseg_min_voxels({**vox, "megaseg_min_volume_um3": "0"}) == 0
-        assert _megaseg_min_voxels({}) == 0 and "voxel_xy_um / voxel_z_um are not set" in caplog.text
+        assert _min_volume_voxels(vox, "megaseg") == 13, "0.1 um3 by default"
+        assert _min_volume_voxels({**vox, "megaseg_min_volume_um3": "0.2"}, "megaseg") == 26
+        assert _min_volume_voxels({**vox, "megaseg_min_volume_um3": "0"}, "megaseg") == 0
+        assert _min_volume_voxels({}, "megaseg") == 0 and "voxel_xy_um / voxel_z_um are not set" in caplog.text
 
     def test_batch_saves_masks_without_objects_below_the_floor(self, tmp_path, monkeypatch):
         pytest.importorskip("torch")  # megaseg_prediction imports torch; CI installs none

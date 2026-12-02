@@ -42,6 +42,17 @@ def test_gpu_device_scheduler_round_robin():
     assert "slots_per_device=1" in summary
 
 
+def test_gpu_device_scheduler_device_slots_override_slots_per_device():
+    # GPU 1 loaded one of its two model copies: it may run one item at a time, GPU 0 two.
+    scheduler = GPUDeviceScheduler(devices=[0, 1], slots_per_device=2, use_gpu=True, device_slots={1: 1})
+
+    assert scheduler.total_slots == 3
+    with scheduler.acquire(1):
+        assert scheduler._available_slots == {0: 2, 1: 0}
+    assert scheduler._available_slots == {0: 2, 1: 1}, "a release never raises a device past its own slots"
+    assert GPUDeviceScheduler(devices=[0, 1], slots_per_device=2, use_gpu=True).total_slots == 4
+
+
 def test_format_gpu_runtime_summary():
     assert format_gpu_runtime_summary(False, None, None) == "gpu=False"
     summary = format_gpu_runtime_summary(True, [0, 1], 2, auto_tune=True)

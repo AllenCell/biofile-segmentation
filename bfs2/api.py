@@ -622,7 +622,7 @@ def run_segmentation(
 
                     # Build params dict for the orchestrator
                     seg_params = {
-                        # Structure segmentation (Nellie / MegaSeg)
+                        # Structure segmentation (Nellie / MegaSeg / SubCellSeg)
                         "seg_structure_enable": str(getattr(request, "seg_structure_enable", False)).lower(),
                         "seg_structure_model": str(getattr(request, "seg_structure_model", "nellie")).strip().lower(),
                         # MegaSeg (CytoDL semantic structure segmentation)
@@ -631,6 +631,11 @@ def run_segmentation(
                         "megaseg_overlap": getattr(request, "megaseg_overlap", 0.25),
                         "megaseg_sw_batch_size": getattr(request, "megaseg_sw_batch_size", 1),
                         "megaseg_roi_size": getattr(request, "megaseg_roi_size", ""),
+                        # SubCellSeg (semantic structure segmentation, released weights)
+                        "subcellseg_model_path": getattr(request, "subcellseg_model_path", "models/subcellseg"),
+                        "subcellseg_threshold": getattr(request, "subcellseg_threshold", 0.5),
+                        "subcellseg_overlap": getattr(request, "subcellseg_overlap", 0.3),
+                        "subcellseg_sw_batch_size": getattr(request, "subcellseg_sw_batch_size", 4),
                         "seg_structure_channels": getattr(request, "seg_structure_channels", ""),
                         "seg_nellie_track": str(getattr(request, "nellie_track", False)).lower(),
                         "seg_nellie_features": str(getattr(request, "nellie_features", False)).lower(),

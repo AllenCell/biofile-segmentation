@@ -1331,7 +1331,8 @@ DEFAULT_PARAMS = [
         "Parameter": "seg_structure_model",
         "Value": "nellie",
         "Stage": "segment",
-        "Description": "Structure segmentation engine: nellie or megaseg",
+        "Description": "Structure segmentation engine: nellie (Frangi organelles/branches), megaseg (CytoDL "
+        "semantic mask) or subcellseg (SubCellSeg semantic mask, one model for 13 tagged structures)",
     },
     {
         "Parameter": "megaseg_model_path",
@@ -1370,6 +1371,42 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "segment",
         "Description": "Optional MegaSeg patch size override 'Z,Y,X' (blank uses checkpoint value)",
+    },
+    {
+        "Parameter": "subcellseg_model_path",
+        "Value": "models/subcellseg",
+        "Stage": "segment",
+        "Description": "SubCellSeg weights file (.pt, or a subcellseg finetune .ckpt) or a folder holding one: "
+        "subcellseg_v1.pt, then best.ckpt/last.ckpt (also under checkpoints/), then a single weights file under "
+        "any name. A folder with several other weights files is an error; one without weights receives the "
+        "released subcellseg_v1.pt (~65 MB, SHA-256 checked) on first use.",
+    },
+    {
+        "Parameter": "subcellseg_threshold",
+        "Value": "0.5",
+        "Stage": "segment",
+        "Description": "SubCellSeg probability at or above which a voxel is structure (0.5 = the paper's masks)",
+    },
+    {
+        "Parameter": "subcellseg_min_volume_um3",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Drop SubCellSeg objects (3-D connected components) smaller than this volume in um3 before "
+        "the mask is saved; 0 keeps everything, as subcellseg predict does. Needs voxel_xy_um / voxel_z_um.",
+    },
+    {
+        "Parameter": "subcellseg_overlap",
+        "Value": "0.3",
+        "Stage": "segment",
+        "Description": "SubCellSeg sliding-window overlap ratio (0.3 = the paper's setting; patches are 32x128x128 "
+        "with uniform blending)",
+    },
+    {
+        "Parameter": "subcellseg_sw_batch_size",
+        "Value": "4",
+        "Stage": "segment",
+        "Description": "SubCellSeg sliding-window batch size (patches per forward pass; lower it if the GPU runs "
+        "out of memory)",
     },
     {
         "Parameter": "seg_nellie_track",

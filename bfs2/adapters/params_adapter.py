@@ -395,6 +395,10 @@ _SEGMENTATION_CSV_PARAMS: tuple[tuple[str, str], ...] = (
     ("megaseg_overlap", "megaseg_overlap"),
     ("megaseg_sw_batch_size", "megaseg_sw_batch_size"),
     ("megaseg_roi_size", "megaseg_roi_size"),
+    ("subcellseg_model_path", "subcellseg_model_path"),
+    ("subcellseg_threshold", "subcellseg_threshold"),
+    ("subcellseg_overlap", "subcellseg_overlap"),
+    ("subcellseg_sw_batch_size", "subcellseg_sw_batch_size"),
     ("seg_structure_channels", "seg_structure_channels"),
     ("nellie_track", "seg_nellie_track"),
     ("nellie_features", "seg_nellie_features"),
@@ -483,7 +487,7 @@ _SEGMENTATION_OPTIONAL_INTS = (("nellie_label_chunk_z", "seg_nellie_label_chunk_
 
 # Literal-typed fields: an unrecognised CSV string raises instead of running a default.
 _SEGMENTATION_LITERALS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("seg_structure_model", "seg_structure_model", ("nellie", "megaseg")),
+    ("seg_structure_model", "seg_structure_model", ("nellie", "megaseg", "subcellseg")),
     ("nellie_device", "seg_nellie_device", ("auto", "cpu", "gpu")),
     ("relabel_mode", "seg_relabel_mode", ("cell_by_nuclei", "nuclei_by_cell", "nuclei_by_cell_expand", "none")),
     ("boundary_mode", "seg_boundary_mode", BOUNDARY_MODES),

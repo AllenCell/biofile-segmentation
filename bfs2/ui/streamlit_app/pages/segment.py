@@ -50,6 +50,9 @@ from ..ui_kit import advanced_expander, page_header, run_bar, section, subsectio
 
 logger = logging.getLogger(__name__)
 
+#: Background-job stage of the standalone Run Structure Segmentation button.
+STRUCTURE_JOB = "structure_segmentation"
+
 
 @st.cache_data(ttl=30, show_spinner=False)
 def _cached_directory_has_tifs(directory: str, mtime_token: int) -> bool:
@@ -447,6 +450,8 @@ def render_segment_page():
 
         if active_job("segmentation", project_root) is not None:
             st.warning("Segmentation is already running for this project; its progress is shown above.")
+        elif active_job(STRUCTURE_JOB, project_root) is not None:
+            st.warning("Structure segmentation is running for this project; run segmentation when it finishes.")
         else:
             widget_values = collect_segment_widgets()
             batch_update_params(widget_values, save=True, backup=True)
@@ -458,6 +463,7 @@ def render_segment_page():
 
         request_stop(project_root)
         stop_active_job("segmentation", project_root)
+        stop_active_job(STRUCTURE_JOB, project_root)
         st.warning("Stop requested - processing will stop after current task completes")
 
 
@@ -1950,15 +1956,22 @@ def render_performance_settings(params: dict):
 
 
 def render_structure_segmentation_settings(params: dict):
-    """Render structure (organelle) segmentation settings using Nellie."""
+    """Render structure (organelle) segmentation settings: Nellie, MegaSeg or SubCellSeg."""
     section("Structure Segmentation")
-    st.caption("Organelle-level segmentation using Nellie (runs alongside Cellpose nuclei/cell segmentation)")
+    st.caption(
+        "Organelle-level segmentation with Nellie, MegaSeg or SubCellSeg (runs alongside Cellpose nuclei/cell "
+        "segmentation)"
+    )
+    # The standalone run's job, drawn here beside its button: a page-level panel would render after
+    # this tab and repeat the summary the button's own run has just drawn.
+    render_job_panel(STRUCTURE_JOB, Path(get_state("project_root", "project")), label="structure segmentation")
 
     sm.checkbox(
         "Enable Structure Segmentation",
         "seg_structure_enable",
         default=False,
-        help="Run Nellie organelle segmentation in addition to Cellpose nuclei/cell segmentation.",
+        help="Run structure segmentation (Nellie, MegaSeg or SubCellSeg) in addition to Cellpose nuclei/cell "
+        "segmentation.",
     )
 
     if not sm.get("seg_structure_enable"):
@@ -1967,13 +1980,14 @@ def render_structure_segmentation_settings(params: dict):
     sm.selectbox(
         "Structure Segmentation Model",
         "seg_structure_model",
-        options=["nellie", "megaseg"],
+        options=["nellie", "megaseg", "subcellseg"],
         default="nellie",
         help=(
-            "nellie: Frangi multi-scale organelle/branch segmentation. "
-            "megaseg: CytoDL semantic structure segmentation — saves a binary structure "
-            "mask under a synthetic channel index (after real + label-free channels), "
-            "which the features step measures within each cell and nucleus."
+            "nellie: Frangi multi-scale organelle/branch segmentation (instance labels, optional tracking). "
+            "megaseg: CytoDL semantic structure segmentation from your own MegaSeg checkpoint. "
+            "subcellseg: SubCellSeg, the improved successor of MegaSeg — one model trained on 13 tagged "
+            "structures; its released weights download on first use. Both semantic engines save a binary "
+            "mask per channel, which the features step measures within each cell and nucleus."
         ),
     )
 
@@ -2045,8 +2059,60 @@ def render_structure_segmentation_settings(params: dict):
         "it is skipped with a warning.",
     )
 
-    # ---- MegaSeg-specific settings (alternative engine) ----
-    if (sm.get("seg_structure_model") or "nellie") == "megaseg":
+    # ---- SubCellSeg / MegaSeg settings (semantic engines) ----
+    structure_model = sm.get("seg_structure_model") or "nellie"
+    if structure_model == "subcellseg":
+        with st.expander("SubCellSeg Settings", expanded=True):
+            sm.text_input(
+                "SubCellSeg Weights",
+                "subcellseg_model_path",
+                default="models/subcellseg",
+                help="A folder or a weights file. A folder holding one weights file uses it; one holding none gets "
+                "the released weights (subcellseg_v1.pt, ~65 MB) downloaded on first use. To use a model fine-tuned with `subcellseg finetune`, point this at "
+                "its checkpoints/best.ckpt (or at the finetune output folder).",
+            )
+            sm.number_input(
+                "Structure Probability Threshold",
+                "subcellseg_threshold",
+                default=0.5,
+                min_value=0.0,
+                max_value=1.0,
+                step=0.05,
+                format="%.2f",
+                help="A voxel is structure when its probability is at least this. 0.5 gives the masks behind the "
+                "paper's results; lower it to grow faint structures, raise it to shrink them.",
+            )
+            sm.number_input(
+                "Minimum Object Volume (um3)",
+                "subcellseg_min_volume_um3",
+                default=0.0,
+                min_value=0.0,
+                step=0.05,
+                format="%.3f",
+                help="Remove connected structure objects smaller than this before the mask is saved. 0 keeps "
+                "everything, as `subcellseg predict` does; small real objects such as nuclear pores are only a "
+                "few voxels.",
+            )
+            sm.number_input(
+                "Sliding Window Overlap",
+                "subcellseg_overlap",
+                default=0.3,
+                min_value=0.0,
+                max_value=0.75,
+                step=0.05,
+                format="%.2f",
+                help="Overlap between 32x128x128 inference patches. 0.3 is the paper's setting.",
+            )
+            sm.number_input(
+                "Sliding Window Batch Size",
+                "subcellseg_sw_batch_size",
+                default=4,
+                min_value=1,
+                max_value=32,
+                step=1,
+                help="Patches per forward pass. Lower it if the GPU runs out of memory.",
+            )
+    if structure_model == "megaseg":
         with st.expander("MegaSeg Settings", expanded=True):
             sm.text_input(
                 "MegaSeg Model Path",
@@ -2109,9 +2175,10 @@ def render_structure_segmentation_settings(params: dict):
                 default="",
                 help="Optional patch size override, e.g. '32,128,128'. Blank uses the checkpoint value.",
             )
+    if structure_model in ("megaseg", "subcellseg"):
         st.info(
             "Structure masks are saved to `segmented/<input folder>_<engine>/<scene>/` "
-            "(e.g. `BROffsetCorrected_AttenuationCorrected_Denoised_Crop_megaseg`), named after the "
+            f"(e.g. `BROffsetCorrected_AttenuationCorrected_Denoised_Crop_{structure_model}`), named after the "
             "FL channel they were segmented from. The features step measures them within each "
             "cell and nucleus, and writes one row per structure object to a separate table."
         )
@@ -2460,16 +2527,15 @@ def render_structure_segmentation_settings(params: dict):
 
 
 def run_structure_segmentation_action(params: dict):
-    """Run ONLY structure segmentation (Nellie / MegaSeg), skipping Cellpose.
+    """Run ONLY structure segmentation (Nellie / MegaSeg / SubCellSeg), skipping Cellpose.
 
     Multi-channel, written to ``segmented/<input folder>_<engine>/<scene>``, and
-    (for MegaSeg) round-robin across all selected GPUs.
+    (for MegaSeg and SubCellSeg) round-robin across all selected GPUs. The inputs are
+    resolved here, on the script thread; the scene loop runs as the project's
+    ``structure_segmentation`` background job, so opening another page or reloading
+    does not stop it, and the page re-attaches to it on its next render.
     """
-    from bfs2.segmentation.structure_segmentation import (
-        parse_structure_channels,
-        run_structure_segmentation_batch,
-        structure_output_dirs,
-    )
+    from bfs2.segmentation.structure_segmentation import parse_structure_channels, structure_output_dirs
     from bfs2.utils.gpu_scheduler import resolve_gpu_devices
 
     params = get_params()
@@ -2518,24 +2584,79 @@ def run_structure_segmentation_action(params: dict):
         slots = 1
     megaseg_model_path = get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg"
 
-    # Build per-scene jobs.
-    jobs: list[tuple[Path, list[Path], str]] = []  # (scene_input_dir, output_dirs, label)
+    if active_job("segmentation", project_root) is not None:
+        st.warning("Segmentation is running for this project; run structure segmentation when it finishes.")
+        return
+
+    # Build per-scene work items.
+    scenes: list[tuple[Path, list[Path], str]] = []  # (scene_input_dir, output_dirs, label)
     for in_root, proj_root in input_roots:
         scene_dirs = sorted(d for d in in_root.iterdir() if d.is_dir()) or [in_root]
         for scene_dir in scene_dirs:
             scene_name = scene_dir.name if scene_dir != in_root else "default"
             out_dirs = list(structure_output_dirs(scene_dir, structure_model).values())
-            jobs.append((scene_dir, out_dirs, f"{proj_root.name}/{scene_name}"))
+            scenes.append((scene_dir, out_dirs, f"{proj_root.name}/{scene_name}"))
 
-    progress = st.progress(0, text="Running structure segmentation...")
-    total_processed = 0
-    total_failed = 0
-    for j, (scene_dir, out_dirs, label) in enumerate(jobs):
-        st.caption(f"  {label}: {structure_model} on channels {channels} -> {', '.join(map(str, out_dirs))}")
+    # A copy: the run uses the settings of the click, whatever the page changes meanwhile.
+    run_params = dict(params)
+
+    def _worker(job: JobState) -> dict:
+        return _structure_segmentation_worker(
+            job,
+            scenes,
+            project_root=project_root,
+            method=structure_model,
+            channels=channels,
+            params=run_params,
+            gpu_devices=gpu_devices,
+            slots=slots,
+            use_gpu=use_gpu,
+            megaseg_model_path=megaseg_model_path,
+        )
+
+    start_or_attach(
+        STRUCTURE_JOB,
+        project_root,
+        _worker,
+        on_complete=None,
+        render_summary=_render_structure_segmentation_summary,
+        label="structure segmentation",
+    )
+
+
+def _structure_segmentation_worker(
+    job: JobState,
+    scenes: list[tuple[Path, list[Path], str]],
+    *,
+    project_root: Path,
+    method: str,
+    channels: list[int],
+    params: dict,
+    gpu_devices: list[int],
+    slots: int,
+    use_gpu: bool,
+    megaseg_model_path: str,
+) -> dict:
+    """The structure-segmentation scene loop. Runs on the job thread, so it reports through ``job``, never ``st.*``.
+
+    A stop (the page's Stop Processing button or the project's stop flag) takes effect
+    between scenes; a scene that fails is logged and the loop goes on. A run in which
+    nothing succeeded raises, so the job ends as failed rather than completed.
+    """
+    from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
+
+    processed = failed = 0
+    job.update(total=len(scenes), completed=0, current="Running structure segmentation...")
+    for j, (scene_dir, out_dirs, label) in enumerate(scenes):
+        if job.stop_requested or is_stop_requested(project_root):
+            job.log("warning", f"Stopped before {label} ({j}/{len(scenes)} scenes done)")
+            return {"processed": processed, "failed": failed, "stopped": True}
+        job.update(current=f"{label}: {method}")
+        job.log("info", f"{label}: {method} on channels {channels} -> {', '.join(map(str, out_dirs))}")
         try:
             res = run_structure_segmentation_batch(
                 structure_input_dir=scene_dir,
-                method=structure_model,
+                method=method,
                 channels=channels,
                 params=params,
                 gpu_devices=gpu_devices,
@@ -2543,16 +2664,25 @@ def run_structure_segmentation_action(params: dict):
                 use_gpu=use_gpu,
                 megaseg_model_path=megaseg_model_path,
             )
-            total_processed += res["processed"]
-            total_failed += res["failed"]
+            processed += res["processed"]
+            failed += res["failed"]
         except Exception as e:
-            total_failed += 1
-            st.warning(f"  Failed: {label}: {e}")
-        progress.progress((j + 1) / len(jobs), text=f"Scene {j + 1}/{len(jobs)}")
+            failed += 1
+            job.log("warning", f"Failed: {label}: {e}")
+        job.update(completed=j + 1, current=f"Scene {j + 1}/{len(scenes)}")
+    if failed and not processed:
+        # Nothing succeeded: end the job as failed, so the sidebar and the assistant do not report success.
+        raise RuntimeError(f"no masks produced; all {failed} item(s) failed (see the messages above and the log)")
+    return {"processed": processed, "failed": failed}
 
-    progress.empty()
-    if total_processed > 0:
-        st.success(f"Structure segmentation complete: {total_processed} mask(s), {total_failed} failed")
+
+def _render_structure_segmentation_summary(job: JobState) -> None:
+    processed = job.result.get("processed", 0)
+    failed = job.result.get("failed", 0)
+    if job.result.get("stopped"):
+        st.warning(f"Structure segmentation stopped: {processed} mask(s), {failed} failed")
+    elif processed > 0:
+        st.success(f"Structure segmentation complete: {processed} mask(s), {failed} failed")
     else:
         st.error("No masks produced for structure segmentation")
 
@@ -2585,6 +2715,11 @@ def run_segmentation_action(params: dict):
     if active is not None:
         st.warning("Segmentation is already running for this project; attaching to it.")
         attach_to_job(active, st.progress(active.progress(), text=active.current or "Running..."), label="segmentation")
+        return
+    # Here, not only at the Segment page's button: the Pipeline page calls this action too, and a
+    # segmentation run with structure segmentation on writes to the standalone structure job's folders.
+    if active_job(STRUCTURE_JOB, Path(get_state("project_root", "project"))) is not None:
+        st.warning("Structure segmentation is running for this project; run segmentation when it finishes.")
         return
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
@@ -3123,13 +3258,14 @@ def run_segmentation_action(params: dict):
                 input_path=proc_path,
                 channel=channel,
                 output_dir=scene_output_dir,
-                # Structure segmentation (Nellie / MegaSeg)
+                # Structure segmentation (Nellie / MegaSeg / SubCellSeg)
                 seg_structure_enable=seg_structure_enable and structure_input_file is not None,
                 seg_structure_model=as_literal(
                     seg_structure_model,
                     (
                         "nellie",
                         "megaseg",
+                        "subcellseg",
                     ),
                     field="seg_structure_model",
                 ),
@@ -3138,6 +3274,11 @@ def run_segmentation_action(params: dict):
                 megaseg_overlap=float(get_param(params, "megaseg_overlap", 0.25) or 0.25),
                 megaseg_sw_batch_size=int(get_param(params, "megaseg_sw_batch_size", 1) or 1),
                 megaseg_roi_size=str(get_param(params, "megaseg_roi_size", "") or ""),
+                subcellseg_model_path=get_param(params, "subcellseg_model_path", "models/subcellseg")
+                or "models/subcellseg",
+                subcellseg_threshold=float(get_param(params, "subcellseg_threshold", 0.5) or 0.0),
+                subcellseg_overlap=float(get_param(params, "subcellseg_overlap", 0.3) or 0.0),
+                subcellseg_sw_batch_size=int(float(get_param(params, "subcellseg_sw_batch_size", 4) or 4)),
                 nellie_device=nellie_runtime["device"],
                 nellie_low_memory=nellie_runtime["low_memory"],
                 nellie_max_chunk_voxels=nellie_runtime["max_chunk_voxels"],
@@ -3556,7 +3697,7 @@ def run_segmentation_action(params: dict):
         else:
             job.update(current="Fluorescent segmentation complete")
 
-        # ---- Structure segmentation (Nellie / MegaSeg): per-scene batch ----
+        # ---- Structure segmentation (Nellie / MegaSeg / SubCellSeg): per-scene batch ----
         if not stopped and seg_structure_enable and structure_channels and structure_jobs:
             from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
 
