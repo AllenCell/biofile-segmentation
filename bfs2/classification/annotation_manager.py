@@ -308,9 +308,7 @@ class CellAnnotationManager:
         return annotation
 
     @staticmethod
-    def _make_key(
-        scene_id: Any, object_id: int, timepoint: int, dataset_id: Any = ""
-    ) -> tuple[str, str, int, int]:
+    def _make_key(scene_id: Any, object_id: int, timepoint: int, dataset_id: Any = "") -> tuple[str, str, int, int]:
         """Normalize a ``(dataset_id, scene_id, object_id, timepoint)`` key.
 
         ``dataset_id`` leads the tuple but trails the signature, so existing
@@ -817,9 +815,7 @@ class CellAnnotationManager:
             # pooled set collapses on load: two plates sharing a
             # (scene, object, timepoint) come back as one annotation,
             # which is the exact corruption the column exists to stop.
-            key = cls._make_key(
-                annotation.scene_id, annotation.object_id, annotation.timepoint, annotation.dataset_id
-            )
+            key = cls._make_key(annotation.scene_id, annotation.object_id, annotation.timepoint, annotation.dataset_id)
             manager.annotations[key] = annotation
 
         logger.info(f"Loaded {len(manager.annotations)} annotations from {path}")

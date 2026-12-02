@@ -50,8 +50,7 @@ def is_stop_requested(project_root: Path | str | None = None) -> bool:
 
 
 def check_stop_and_raise(
-    project_root: Path | str | None = None,
-    message: str = "Processing stopped by user request"
+    project_root: Path | str | None = None, message: str = "Processing stopped by user request"
 ) -> None:
     """Check if stop requested and raise StopProcessing if so."""
     if is_stop_requested(project_root):
@@ -60,6 +59,7 @@ def check_stop_and_raise(
 
 class StopProcessing(Exception):
     """Exception raised when processing is stopped by user request."""
+
     pass
 
 

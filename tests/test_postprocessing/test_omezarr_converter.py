@@ -1048,7 +1048,7 @@ def test_downsample_volume_factor_1_noop():
 
 @pytest.mark.unit
 def test_compute_shard_shape_full_z():
-    """Default shard covers full Z stack."""
+    """Default shard covers one (t, c) volume's full Z stack."""
     from bfs2.postprocessing.omezarr_converter import compute_shard_shape
 
     level_shape = (10, 2, 64, 512, 512)
@@ -1057,7 +1057,9 @@ def test_compute_shard_shape_full_z():
     shard = compute_shard_shape(level_shape, chunk_shape)
 
     assert shard[0] == 1  # 1 timepoint
-    assert shard[1] == 2  # all channels
+    # One channel too: a shard spanning both is one file that two writers
+    # read-modify-write at once, which corrupted level 0 about half the time.
+    assert shard[1] == 1
     assert shard[2] == 64  # full Z
     assert shard[3] == 512  # full Y
     assert shard[4] == 512  # full X
@@ -2272,9 +2274,7 @@ def test_organize_position_files_time_list_selects_by_filename_index():
     from bfs2.postprocessing.omezarr_converter import _organize_position_files
 
     files = [f"img_C0_T{t:03d}.tif" for t in range(5)]
-    organized, channels, timepoints = _organize_position_files(
-        files, r"_C(\d+)_", r"_T(\d+)", time_list=[1, 3]
-    )
+    organized, channels, timepoints = _organize_position_files(files, r"_C(\d+)_", r"_T(\d+)", time_list=[1, 3])
 
     assert channels == [0] and timepoints == [1, 3]
     assert organized == {(0, 0): "img_C0_T001.tif", (0, 1): "img_C0_T003.tif"}

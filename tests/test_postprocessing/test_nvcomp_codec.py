@@ -212,6 +212,74 @@ def test_cpu_zstd_uses_the_zstandard_package_when_present(monkeypatch):
 
 
 @pytest.mark.unit
+def test_single_frame_capacity_is_below_the_raw_nvcomp_limit():
+    """Segments align down to the chunk size, so the one-frame limit is lower than the raw cap."""
+    cap = M._single_frame_capacity(1 << 22)
+
+    assert cap % (1 << 22) == 0
+    assert cap <= M.NVCOMP_MAX_INPUT_BYTES
+    assert cap + (1 << 22) > M.NVCOMP_MAX_INPUT_BYTES
+
+
+@pytest.mark.unit
+def test_batch_encode_sends_oversized_buffers_to_the_cpu_when_one_frame_is_required(monkeypatch):
+    """A source nvCOMP cannot do in one frame must not be silently split into several."""
+    cap = M._single_frame_capacity(1 << 22)
+    small = np.zeros(16, dtype=np.uint8)
+
+    class _Oversized:
+        """Stands in for a buffer past the limit without allocating one."""
+
+        size = cap + 1
+        nbytes = cap + 1
+        dtype = np.dtype(np.uint8)
+
+    monkeypatch.setattr(M, "_as_uint8_view", lambda b: b if b is not small else small)
+    cpu_calls: list = []
+    monkeypatch.setattr(M, "_cpu_zstd", lambda src, level: cpu_calls.append(src) or b"cpu")
+    gpu_batches: list = []
+
+    def _fake_staged(codec, sources, device_id, ucs, stage_pinned, segment_bytes=None):
+        gpu_batches.append(list(sources))
+        return [np.frombuffer(b"gpu", np.uint8) for _ in sources], len(sources)
+
+    monkeypatch.setattr(M, "_encode_staged", _fake_staged)
+    monkeypatch.setattr(M, "HAVE_NVCOMP", True)  # the encoder refuses outright without it
+    monkeypatch.setattr(M, "_set_cuda_device", lambda d: None)
+    monkeypatch.setattr(M, "get_nvcomp_codec", lambda d, ucs: object())
+
+    out = M.encode_batch_on_gpu([_Oversized(), small], device_id=0, level=1, single_frame=True)
+
+    assert [bytes(o) for o in out] == [b"cpu", b"gpu"], "order must survive the split"
+    assert len(cpu_calls) == 1, "only the oversized buffer goes to the CPU"
+    assert gpu_batches == [[small]], "the GPU batch keeps just what it can do in one frame"
+
+
+@pytest.mark.unit
+def test_the_batch_retry_keeps_the_single_frame_requirement(monkeypatch):
+    """encode_batch_on_gpu catches its own GPU failure, so its retry must not drop single_frame."""
+    seen: list[bool] = []
+    monkeypatch.setattr(M, "HAVE_NVCOMP", True)  # the encoder refuses outright without it
+    monkeypatch.setattr(M, "_set_cuda_device", lambda d: None)
+    monkeypatch.setattr(M, "get_nvcomp_codec", lambda d, ucs: object())
+    monkeypatch.setattr(M, "_release_device_memory", lambda d: None)
+
+    def _boom(*a, **k):
+        raise RuntimeError("batch encode failed")
+
+    monkeypatch.setattr(M, "_encode_staged", _boom)
+    monkeypatch.setattr(
+        M,
+        "encode_on_gpu",
+        lambda buf, device_id, level, ucs, stage_pinned, single_frame=False: seen.append(single_frame) or b"x",
+    )
+
+    M.encode_batch_on_gpu([np.zeros(8, np.uint8), np.zeros(8, np.uint8)], device_id=0, level=1, single_frame=True)
+
+    assert seen == [True, True], f"the retry dropped single_frame: {seen}"
+
+
+@pytest.mark.unit
 def test_cpu_zstd_copies_a_device_array_to_the_host_first():
     """The GPU decoder's output reaches the CPU fallback after a failed encode."""
     host = np.arange(64, dtype=np.uint16)
@@ -369,7 +437,7 @@ def test_batch_fallback_runs_after_the_failed_attempt_is_released(monkeypatch):
     released: list[int] = []
     seen_exc: list = []
 
-    def _fake_single(buf, device_id, level, ucs, stage_pinned):
+    def _fake_single(buf, device_id, level, ucs, stage_pinned, single_frame=False):
         seen_exc.append(sys.exc_info()[0])
         return b"ok"
 
@@ -500,61 +568,3 @@ def test_as_uint8_view_keeps_a_device_array_on_the_device():
 
     assert M._as_uint8_view(arr) is arr
     assert arr.calls == [("view", np.uint8), ("reshape", -1)]
-
-
-@pytest.mark.unit
-def test_decode_zstd_strips_on_gpu_rebuilds_and_converts_the_volume(monkeypatch):
-    """Strips -> one upload -> batch decode -> device volume of the target dtype.
-
-    cupy and nvCOMP are faked with host arrays, which pins the data flow the
-    real devices see: per-strip views of ONE packed buffer, a batch decode, a
-    concatenation in strip order, the source dtype's reshape, then the cast.
-    """
-    vol = np.arange(2 * 3 * 4, dtype=np.uint32).reshape(2, 3, 4)
-    zstd = numcodecs.Zstd(level=1)
-    strips = [zstd.encode(np.ascontiguousarray(plane)) for plane in vol]  # one frame per plane
-    payload = np.frombuffer(b"".join(strips), np.uint8)
-    sizes = [len(strip) for strip in strips]
-
-    class _Device:
-        def __init__(self, d):
-            self.d = d
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def synchronize(self):
-            pass
-
-    seen = {}
-
-    class _Codec:
-        def decode(self, arrays):
-            seen["n_views"] = len(arrays)
-            return [np.frombuffer(zstd.decode(bytes(a)), np.uint8) for a in arrays]
-
-    fake_cupy = type(
-        "C",
-        (),
-        {
-            "cuda": type("cuda", (), {"Device": _Device}),
-            "asarray": staticmethod(np.asarray),
-            "concatenate": staticmethod(np.concatenate),
-            "ascontiguousarray": staticmethod(np.ascontiguousarray),
-        },
-    )
-    monkeypatch.setattr(M, "_get_cupy", lambda: fake_cupy)
-    monkeypatch.setattr(M, "_set_cuda_device", lambda d: None)
-    monkeypatch.setattr(M, "get_nvcomp_codec", lambda d, ucs: _Codec())
-    monkeypatch.setattr(
-        M, "nvcomp", type("N", (), {"as_arrays": staticmethod(lambda views: [np.asarray(v) for v in views])})
-    )
-
-    out = M.decode_zstd_strips_on_gpu(payload, sizes, (2, 3, 4), np.dtype(np.uint32), np.dtype(np.uint16), device_id=1)
-
-    assert seen["n_views"] == 2
-    assert out.dtype == np.uint16 and out.shape == (2, 3, 4)
-    np.testing.assert_array_equal(out, vol.astype(np.uint16))

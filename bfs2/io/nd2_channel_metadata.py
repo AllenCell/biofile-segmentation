@@ -148,9 +148,7 @@ def _channel_labels_only(nd2_path: str) -> ND2AcquisitionMetadata:
         len(names),
         nd2_path,
     )
-    return ND2AcquisitionMetadata(
-        channels=[ND2ChannelMetadata(index=i, label=name) for i, name in enumerate(names)]
-    )
+    return ND2AcquisitionMetadata(channels=[ND2ChannelMetadata(index=i, label=name) for i, name in enumerate(names)])
 
 
 def merge_nd2_channel_metadata(

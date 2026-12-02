@@ -892,7 +892,6 @@ class TestRoleSplitResegPanel:
 
     def test_each_compartment_has_its_own_model_field(self, qapp):
         from bfs2.segmentation.reseg_settings import ResegSettings
-
         from bfs2.visualization.reseg_panel import combo_value
 
         settings = ResegSettings.from_params({"seg_model_nuc": "/w/nuc.pt", "seg_model_cyto": "cpsam"})

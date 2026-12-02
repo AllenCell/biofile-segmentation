@@ -40,9 +40,7 @@ _ALL_ORDERS: tuple[tuple[int, int, int], ...] = tuple(
 #: The subset cp_measure EMITS: all of 0..3 per axis except (0, 3, *). Matching
 #: it exactly matters because these become column names a trained classifier is
 #: keyed on.
-MOMENT_ORDERS: tuple[tuple[int, int, int], ...] = tuple(
-    t for t in _ALL_ORDERS if not (t[0] == 0 and t[1] == 3)
-)
+MOMENT_ORDERS: tuple[tuple[int, int, int], ...] = tuple(t for t in _ALL_ORDERS if not (t[0] == 0 and t[1] == 3))
 
 
 def moment_feature_names() -> list[str]:

@@ -3455,10 +3455,18 @@ DEFAULT_PARAMS = [
         "Parameter": "post_chunk_mode",
         "Value": "auto",
         "Stage": "postprocess",
-        "Description": "Chunking mode: auto, fixed, or nvme",
+        "Description": (
+            "Chunking mode: auto (targets ~16 MB per chunk, fastest to read), fixed (xy_chunk/z_chunk), "
+            "or nvme (one chunk per volume - fastest to write, ~7x slower to read)"
+        ),
     },
     {"Parameter": "post_xy_chunk", "Value": "1024", "Stage": "postprocess", "Description": "XY chunk size for zarr"},
-    {"Parameter": "post_z_chunk", "Value": "64", "Stage": "postprocess", "Description": "Z chunk size for zarr"},
+    {
+        "Parameter": "post_z_chunk",
+        "Value": "8",
+        "Stage": "postprocess",
+        "Description": "Z chunk size for zarr (fixed mode). 8 planes is ~14 MB on a 917x958 uint16 stack, which reads fastest",
+    },
     {
         "Parameter": "post_full_xy_chunk",
         "Value": "False",
@@ -3496,7 +3504,7 @@ DEFAULT_PARAMS = [
         "Parameter": "post_zarr_format",
         "Value": "2",
         "Stage": "postprocess",
-        "Description": "Zarr format version (2 or 3)",
+        "Description": "Zarr format version: 2 (default), or 3 to write level 0 as a shard of the source TIFF's zstd strips - much faster to write, much slower to scrub a full-resolution 3D view",
     },
     {
         "Parameter": "post_output_dir_name",

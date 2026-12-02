@@ -26,7 +26,7 @@ def check_plausible_link(
     search_radius: float,
     max_jump_factor: float,
     max_z_step: float | None,
-    z_scale: float
+    z_scale: float,
 ) -> bool:
     """Check if a link between two nuclei is physically plausible.
 
@@ -72,7 +72,7 @@ def check_plausible_link(
         dx = float(abs(curr_nucleus.centroid[2] - prev_nucleus.centroid[2]))
 
         # 3D distance with anisotropic z-scaling
-        d = float(np.sqrt((z_scale * dz) ** 2 + dy ** 2 + dx ** 2))
+        d = float(np.sqrt((z_scale * dz) ** 2 + dy**2 + dx**2))
 
         # Base distance for jump limit
         base = float(avg_diameter) if avg_diameter is not None else float(search_radius)
@@ -100,7 +100,7 @@ def check_plausible_link_gap(
     max_jump_factor: float,
     max_z_step: float | None,
     z_scale: float,
-    frames_spanned: int = 2
+    frames_spanned: int = 2,
 ) -> bool:
     """Check plausibility for a link spanning multiple frames (gap closing).
 
@@ -141,7 +141,7 @@ def check_plausible_link_gap(
         dy = float(abs(next_nucleus.centroid[1] - prev_nucleus.centroid[1]))
         dx = float(abs(next_nucleus.centroid[2] - prev_nucleus.centroid[2]))
 
-        d = float(np.sqrt((z_scale * dz) ** 2 + dy ** 2 + dx ** 2))
+        d = float(np.sqrt((z_scale * dz) ** 2 + dy**2 + dx**2))
 
         # Scale jump limit by number of frames
         base = float(avg_diameter) if avg_diameter is not None else float(search_radius)

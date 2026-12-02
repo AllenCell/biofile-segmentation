@@ -586,4 +586,3 @@ def compile_model_trt(
     except Exception as e:
         logger.warning(f"TensorRT optimization failed, falling back to standard PyTorch: {e}")
         return model
-
