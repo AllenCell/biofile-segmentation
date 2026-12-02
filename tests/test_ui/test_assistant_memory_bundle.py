@@ -238,3 +238,37 @@ def test_bfs_memory_export_and_merge_run_through_the_console(machines, tmp_path,
     assert f"Exported 1 note(s), 1 recipe(s), 1 run log(s) and 1 known-bad entr(ies) to {bundle}" in out
     assert "Imported memory: 7 added" in out
     assert (new / "recipes" / "lattice_nuclei.json").exists()
+
+
+def test_a_git_union_merge_of_two_workstations_notes_keeps_both_and_honours_deletions(tmp_path):
+    """The guide's git setup merges notes with merge=union, which may put a deletion before the note it deletes."""
+    path = tmp_path / "assistant_notes.jsonl"
+    path.write_text(
+        '{"note_id": "base", "deleted": "2026-10-03T00:00:00"}\n'
+        '{"note_id": "ws2", "text": "From workstation 2.", "created": "2026-10-03T00:00:00", "by": "claude"}\n'
+        '{"note_id": "base", "text": "Deleted on workstation 2.", "created": "2026-10-01T00:00:00", "by": "user"}\n'
+        '{"note_id": "ws1", "text": "From workstation 1.", "created": "2026-10-02T00:00:00", "by": "user"}\n',
+        encoding="utf-8",
+    )
+    assert sorted(n.note_id for n in read_notes(path, "all_projects")) == ["ws1", "ws2"]
+
+
+def test_the_assistant_is_told_how_to_move_memory_and_everything_it_names_exists(tmp_path, monkeypatch):
+    """SYSTEM_PROMPT gives the three ways; the button, variable, store path and guide section it names are real
+    (the commands are routed by test_bfs_memory_export_and_merge_run_through_the_console)."""
+    from bfs2.recipes import MEMORY_ENV
+    from bfs2.ui.assistant.router import SYSTEM_PROMPT, recipe_index
+
+    for phrase in ("Export memory", "bfs memory export", "bfs memory merge", MEMORY_ENV, "private git repository"):
+        assert phrase in SYSTEM_PROMPT
+    assert "conflict copy beside it, they copy its lines onto the end of assistant_notes.jsonl" in SYSTEM_PROMPT
+    assert "starts empty, so they run bfs memory export before changing it, then bfs memory merge" in SYSTEM_PROMPT
+    repo = Path(__file__).parents[2]
+    panel = (repo / "bfs2" / "ui" / "streamlit_app" / "assistant_panel.py").read_text(encoding="utf-8")
+    assert 'button("Export memory"' in panel
+    monkeypatch.setenv(MEMORY_ENV, str(tmp_path))
+    assert f"store: {tmp_path}" in recipe_index()  # "the memory store each message names"
+    guide = (repo / "docs" / "claude-assistant.md").read_text(encoding="utf-8")
+    assert "### Moving memory between your workstations" in guide and "*.jsonl merge=union" in guide
+    assert "copy that file's lines onto the end of `assistant_notes.jsonl`" in guide  # the conflict-copy step
+    assert "A new `BFS_MEMORY_DIR` starts empty." in guide

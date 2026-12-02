@@ -950,7 +950,9 @@ bfs memory merge my_bfs_memory.zip     # on the new workstation: merge, never ov
 
 `merge` skips what is already there, keeps a file that differs from the bundle and names it,
 and replaces a recipe only with a newer state of the same recipe. A project's own notes stay in
-its folder. See [the Claude assistant](claude-assistant.md#notes-claude-keeps).
+its folder. To keep one store in step across workstations instead, point `BFS_MEMORY_DIR` at a
+synced folder, a network share or a private git clone; see
+[Moving memory between your workstations](claude-assistant.md#moving-memory-between-your-workstations).
 
 ## Timelapse interval profiling (ND2 and CZI)
 

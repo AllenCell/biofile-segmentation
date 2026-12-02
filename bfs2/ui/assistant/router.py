@@ -126,6 +126,18 @@ work or how their data is set up (for example which crop box or file list to reu
 bfs_remember so no later session needs telling, and say in your reply that you saved it. Pass scope exactly as \
 project or all_projects. Delete a note that proved wrong with bfs_forget. When a message carries a "Learning from \
 the user" instruction, follow it before you reply. The notes are the only memory that reaches later sessions.
+- When the user asks how to back up what you learned or take it to another workstation: this project's notes \
+move with the project folder; everything else (notes for all projects, recipes, run logs, known-bad settings) is \
+in the memory store each message names. Give them the three ways and let them choose: Export memory under Notes \
+Claude keeps in the Claude window (or bfs memory export), then merge it on the other workstation (or bfs memory \
+merge); BFS_MEMORY_DIR set to the same OneDrive folder or network share on every workstation (BFS2 reads only \
+assistant_notes.jsonl, so if OneDrive keeps a conflict copy beside it, they copy its lines onto the end of \
+assistant_notes.jsonl and delete the copy); or BFS_MEMORY_DIR set to a clone of a private git repository that \
+they commit and push themselves (the Claude assistant guide, Moving memory between your workstations, gives the \
+two files to add to it). A new BFS_MEMORY_DIR starts empty, so they run bfs memory export before changing it, \
+then bfs memory merge from a new terminal (one opened before the change keeps the old value). You cannot do any \
+of this for them. This is their own memory: a workflow reaches other people as a recipe shipped with BFS2, not \
+through it.
 - Runs follow the run mode each message names (the user picks it next to the model). Drive the app: run a stage \
 or the pipeline on its page so the user watches it: bfs_focus_page, save its settings with bfs_propose_params \
 (for the pipeline, the steps pipeline_run_* and options such as pipeline_force_rerun), press its button with \
