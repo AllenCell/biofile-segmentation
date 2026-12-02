@@ -371,8 +371,15 @@ finished, with no log line: `StopException` derives from `BaseException`.
   run that started it, an `st.fragment(run_every=2)` panel after a reload). Session-state side effects
   (`set_param`, `add_completed_stage`) are applied by whichever script run first sees the job finished,
   exactly once (`acknowledged`). `stage_jobs.py` is the page-side half (`start_or_attach`, `render_job_panel`);
-  all four stage pages use it. A new long-running action goes through `start_or_attach` with an
-  `on_complete` hook for its session-state writes — never `st.*` inside the worker.
+  segment, preprocessing, features, track (incl. auto-tuning), classification (training + batch prediction),
+  plugins and postprocessing (conversion, network copy, manifests, and **Run All as ONE job** via `StepPlan`)
+  all use it. A new long-running action goes through `start_or_attach` with an `on_complete` hook for its
+  session-state writes — never `st.*` inside the worker. The Pipeline page's stage *sequencing* still runs in
+  the script run, but a teardown mid-stage now files the run as `detached` in `.bfs_history.json` and remembers
+  it (`PendingPipelineRun`); the Run tab re-attaches to the stage's job and resumes the remaining stages when it
+  finishes (`render_pending_run`). Its classify/plugins/postprocess CLI fallback runs as one job
+  (`_run_fallback_stage`, key `pipeline_<stage>`). Still in the script run by design: the visualize exports
+  (seconds, and ~15 tests pin `run_export` as synchronous).
 - **Fallback:** catch `SCRIPT_CONTROL_EXCEPTIONS` (`bfs2/ui/streamlit_app/script_control.py`) around
   any `st.*` polling loop, log where the job was, re-raise. Never `except Exception` for this.
 - **Read the JSONL across files, by timestamp.** `configure_logging` opens a new file whenever a rerun

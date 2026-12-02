@@ -138,21 +138,27 @@ def finish_render(job: JobState) -> None:
         job.render_summary(job)
 
 
-def render_job_panel(stage: str, project_root: Path | str, *, label: str) -> None:
+def render_job_panel(stage: str, project_root: Path | str, *, label: str, stoppable: bool = True) -> None:
     """Show the stage's background job for this project, if there is one.
 
     An active job gets a self-refreshing progress fragment; a finished one that
     no script run has acknowledged yet (the run that started it was torn down)
-    gets its completion applied and its summary shown.
+    gets its completion applied and its summary shown. ``stoppable=False`` is
+    for a worker with no stop point, so the panel does not name a control the
+    section does not have.
     """
     job = get_job(stage, project_root)
     if job is None:
         return
     if job.is_active:
+        hint = (
+            "use **Stop Processing** to halt it after the current item."
+            if stoppable
+            else "it runs to completion and cannot be stopped part-way."
+        )
         st.info(
             f"{label.capitalize()} is running in the background ({job.completed}/{job.total} done, "
-            f"{job.elapsed() / 60:.0f} min elapsed). It survives page reloads; "
-            "use **Stop Processing** to halt it after the current item."
+            f"{job.elapsed() / 60:.0f} min elapsed). It survives page reloads; {hint}"
         )
 
         @st.fragment(run_every=2)

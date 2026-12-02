@@ -133,8 +133,10 @@ def test_fallback_stage_path_is_logged_like_the_action_runners():
     from bfs2.ui.streamlit_app.pages import pipeline
 
     source = inspect.getsource(pipeline.run_full_pipeline)
-    fallback = source[source.find("# Fallback path for classify / postprocess") :]
+    fallback = source[source.find("# Fallback path for classify / plugins / postprocess") :]
     assert "fallback path)" in fallback, "the fallback stage start is not logged"
+    # The per-file loop is the job worker now.
+    fallback = inspect.getsource(pipeline._run_fallback_stage)
     assert 'logger.exception("[pipeline] stage %s raised on %s"' in fallback, (
         "a fallback per-file exception must be logged with its traceback and input path"
     )
