@@ -995,6 +995,49 @@ The command warns about:
 The same run is available as `run_denoise_profile` in `bfs2.api`, as `POST /api/v1/denoise/profile`, and
 on the Preprocess page under **Cross-project normalisation**.
 
+---
+
+## Viewing results in luxar (Gaussian splats)
+
+[luxar](https://github.com/royerlab/luxar) turns volumes into Gaussian splats that
+stream in a browser. It runs in its own environment (Python 3.12+, its own torch),
+so BFS never imports it: luxar fits and renders, and BFS supplies the tracks and
+checks the fits. Splats are for looking, not measuring — keep segmentation,
+tracking and features on the voxels.
+
+`bfs luxar-tracks` writes a `tracking_data.json` as a geff store laid out for a
+luxar time-lapse. A luxar stack numbers frames from 0 in the order it was fitted,
+while BFS reads timepoints from file names (`_T0100` is t=100), so node `t` is the
+frame index and the source timepoint is kept as the `timepoint` property.
+`--space voxel` (the default) keeps voxel coordinates and records the voxel size
+as each axis' scale, matching luxar's default voxel-space fits; `--space physical`
+writes micrometers, matching `batch-fit --physical`.
+
+```bash
+bfs luxar-tracks tracking/tracking_data.json tracks.geff --voxel-xy-um 0.145 --voxel-z-um 0.4
+bfs luxar-tracks tracking_data.json tracks.geff --timepoints 100-149   # only the fitted frames
+```
+
+`bfs luxar-qc` flags nuclei a fit reproduced too faintly or dropped — luxar's
+documented failure mode on dim objects. It compares, per BFS mask label, the mean
+of `luxar gsplat render` output with the volume the fit was made from. A luxar fit
+never adds back the background floor it subtracted, so the source is scored on
+that same basis, using the `image_min` each `*.gsplats.zarr` records; a nucleus
+entirely below the floor is reported as `below_floor`. Files are matched by the
+`_T<n>` in their names. Always render with `--shape` equal to the source volume,
+or luxar sizes the render from the splats' bounding box.
+
+```bash
+luxar gsplat fit denoised/X_T0100.tif fits/X_T0100.gsplats.zarr --seeds 200000
+luxar gsplat render fits/X_T0100.gsplats.zarr rendered/X_T0100.tif --shape 702,970,1014
+bfs luxar-qc denoised/ rendered/ masks/ luxar_qc.csv --gsplats-dir fits/ --min-retention 0.8
+```
+
+luxar chooses a splat count by blind-spot cross-validation (`luxar gsplat cal`),
+which assumes noise is independent between voxels. On denoised input that
+assumption fails, and the held-out curve may never turn down. Pick the count by
+size or fidelity instead, and let `bfs luxar-qc` show whether dim nuclei survived.
+
 ## Troubleshooting
 
 ### I do not know the parameter name
