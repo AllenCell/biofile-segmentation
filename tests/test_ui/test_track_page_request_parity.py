@@ -63,6 +63,7 @@ _PIXEL_CSV: dict[str, str] = {
     "track_division_birth_order": "TRUE",
     "track_sister_refusion_max_frames": "10",
     "track_reclaim_stolen_daughters": "TRUE",
+    "track_reclaim_lag_frames": "2",
     "track_merge_hidden_max_frames": "7",
     "track_merge_hidden_newborn_daughters": "TRUE",
     "track_end_after": "4",

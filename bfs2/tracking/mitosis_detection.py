@@ -2306,8 +2306,27 @@ SISTER_MAX_DROP = 0.8
 #: Over 600 frames of three runs (looser gates too) the pattern fires there and nowhere else.
 THIEF_KEEPS_MIN = 0.8
 THIEF_PAIR_MIN = 1.25
+#: With ``lag_frames`` the evidence may sit a frame off the division: on the same organoid a
+#: newborn daughter fuses into a neighbour for a frame (T217-T218) or a mask is cut wrong for one
+#: (T229, daughter 274 then 168 um3), so the mother's drop lands a frame before or after X
+#: appears. Volumes are then read as medians over LAG_MEDIAN_FRAMES frames on the far side of
+#: the division, so one such frame cannot decide a test. A thief keeps its size: every repair
+#: whose continuation grew past THIEF_KEEPS_MAX of it (1.31-1.45) gave a division no gold
+#: division backs, and a 2-frame lag did the same in all four cases it fired.
+LAG_MEDIAN_FRAMES = 3
+THIEF_KEEPS_MAX = 1.25
+#: A crossed-sister repair holds a track only for reclaims within this many frames of it.
+TAKEN_NEAR_FRAMES = 10
 # Added to the KD-tree radii of repair_crossed_sisters so rounding never drops a candidate.
 _SISTER_SLACK_UM = 1e-6
+
+
+def _moved_id(tid: int, t: int, moves: list[tuple[int, int, int]]) -> int:
+    """The id track ``tid`` has at frame ``t`` after the splits in ``moves`` (old, new, from frame)."""
+    for old, new, tp in moves:
+        if tid == old and t >= tp:
+            tid = new
+    return tid
 
 
 def repair_crossed_sisters(
@@ -2317,6 +2336,7 @@ def repair_crossed_sisters(
     voxel_z_um: float | None = None,
     next_track_id: int,
     reclaim_from_continuing: bool = False,
+    lag_frames: int = 0,
 ) -> list[tuple[int, int, int]]:
     """Give a division's stolen daughter back to the neighbour it came from.
 
@@ -2335,10 +2355,19 @@ def repair_crossed_sisters(
     ``SISTER_IMPROVEMENT_UM`` closer to Q than A + X centres on P. Then A continues P's
     track, and Q divides into X and its split continuation, so no daughter keeps Q's id.
 
+    With ``lag_frames`` > 0, Q's drop may come up to that many frames either side of t - 1, X
+    is born within ``SISTER_MAX_DIST_UM`` of Q as it was before the drop, and volumes are
+    medians over ``LAG_MEDIAN_FRAMES`` frames (see there). Reclaiming from a continuing P then
+    rests on the volumes alone: A keeps ``THIEF_KEEPS_MIN``-``THIEF_KEEPS_MAX`` of P, so the
+    centring test against A + X is dropped -- it cannot fail for a P that carried on as A with
+    X against it. A Q two reclaims want goes to the better-centred one. ``lag_frames`` = 0 is
+    the behaviour above, exactly.
+
     Returns the track moves ``[(old id, new id, from timepoint)]`` for the written masks.
     """
     if not tracks_dict or not math.isfinite(voxel_xy_um) or voxel_xy_um <= 0:
         return []
+    lag_frames = max(0, int(lag_frames))  # a negative lag would search an empty window
     vz = voxel_xy_um if voxel_z_um is None or not math.isfinite(voxel_z_um) or voxel_z_um <= 0 else voxel_z_um
     scale = np.asarray([vz, voxel_xy_um, voxel_xy_um], dtype=float)
 
@@ -2406,8 +2435,43 @@ def repair_crossed_sisters(
                 claimers.append(q)
         return claimers
 
+    def first_frames_median(tid: int) -> float:
+        return float(np.median([vol(n) for n in ordered[tid][:LAG_MEDIAN_FRAMES]]))
+
+    def children_of(q: int) -> set[int]:
+        return {int(k) for n in ordered[q] for k in (getattr(n, "children_ids", None) or [])}
+
+    def lagged_claimers_of(t: int, p: int, kids: list[int], stolen: int) -> dict[int, float]:
+        """Each Q that lost X within lag_frames of t - 1, with its pair's midpoint distance."""
+        x = ordered[stolen][0]
+        xv = first_frames_median(stolen)
+        out: dict[int, float] = {}
+        for q in at.get(t - 1, {}):
+            if q == p or q in kids or q not in at.get(t, {}):
+                continue
+            if any(abs(int(ordered[c][0].timepoint) - t) <= lag_frames for c in children_of(q) if c in ordered):
+                continue  # Q already divides here: it is not missing a daughter
+            mids: list[float] = []
+            for tb in range(t - 1 - lag_frames, t + lag_frames):
+                before, after = at.get(tb, {}).get(q), at.get(tb + 1, {}).get(q)
+                if before is None or after is None or vol(before) <= 0 or vol(after) / vol(before) > SISTER_MAX_DROP:
+                    continue
+                # Measured from Q before its drop: by t it may already be its other daughter, 14 um off.
+                if np.linalg.norm(pos(before) - pos(x)) > SISTER_MAX_DIST_UM:
+                    continue
+                now = at.get(max(t, tb + 1), {}).get(q)
+                if now is None or not SISTER_CONSERVATION[0] <= (vol(now) + xv) / vol(before) <= SISTER_CONSERVATION[1]:
+                    continue
+                mid = float(np.linalg.norm((pos(now) + pos(x)) / 2 - pos(before)))
+                if mid <= SISTER_MIDPOINT_UM:
+                    mids.append(mid)
+            if mids:
+                out[q] = min(mids)
+        return out
+
     plans = []
     reclaims: list[tuple[int, int, int, int, int]] = []  # (t, P, keep, stolen, Q)
+    reclaim_mid: dict[tuple[int, int, int, int, int], float] = {}  # lag mode: Q's pair midpoint
     for p, ns in ordered.items():
         kids = sorted({int(k) for n in ns for k in (getattr(n, "children_ids", None) or [])})
         if len(kids) != 2 or any(k not in ordered for k in kids):
@@ -2432,15 +2496,29 @@ def repair_crossed_sisters(
                 if not SISTER_CONSERVATION[0] <= (vol(a) + vol(head)) / vol(parent) <= SISTER_CONSERVATION[1]:
                     continue
                 if claimers is None:  # the same for every orphan of this (keep, stolen)
-                    claimers = claimers_of(t, p, x)
+                    claimers = list(lagged_claimers_of(t, p, kids, stolen)) if lag_frames else claimers_of(t, p, x)
                 if len(claimers) == 1:
                     found.append((mid, (t, p, keep, stolen, o, claimers[0])))
         if len(found) == 1:
             plans.append(found[0])
         elif not found and reclaim_from_continuing:
             keeps = []
+            if lag_frames:
+                # One fused or fragmented frame at t must not decide: P before t, and A and X after
+                # it, are read at their median volume over a few frames.
+                vp = float(np.median([vol(at[u][p]) for u in range(t - LAG_MEDIAN_FRAMES, t) if p in at.get(u, {})]))
             for keep, stolen in ((kids[0], kids[1]), (kids[1], kids[0])):
                 a, x = heads[keep], heads[stolen]
+                if lag_frames:
+                    va, vx = first_frames_median(keep), first_frames_median(stolen)
+                    if not THIEF_KEEPS_MIN * vp <= va <= THIEF_KEEPS_MAX * vp or va + vx < THIEF_PAIR_MIN * vp:
+                        continue
+                    claims = lagged_claimers_of(t, p, kids, stolen)
+                    if len(claims) == 1:
+                        ((q, mid),) = claims.items()
+                        keeps.append((t, p, keep, stolen, q))
+                        reclaim_mid[keeps[-1]] = mid
+                    continue
                 if vol(a) < THIEF_KEEPS_MIN * vol(parent) or vol(a) + vol(x) < THIEF_PAIR_MIN * vol(parent):
                     continue
                 qs = [
@@ -2463,8 +2541,24 @@ def repair_crossed_sisters(
     chosen = [plan for mid, plan in plans if mid == min(rivals[plan[4]]) and rivals[plan[4]].count(mid) == 1]
     # A claimer wanted twice, or a track a crossed-sister repair already moves, stays put.
     taken = {k for plan in chosen for k in plan[1:]}
-    wanted = Counter(r[4] for r in reclaims)
-    reclaims = [r for r in reclaims if wanted[r[4]] == 1 and not taken & set(r[1:])]
+    if lag_frames:
+        # A Q two reclaims want goes to the better-centred one (an exact tie to neither), and a
+        # crossed-sister repair holds a track only near its own frame: the T218 repair re-parents
+        # the daughter that divides again at T264, 46 frames later.
+        centred: dict[int, list[float]] = {}
+        for r in reclaims:
+            centred.setdefault(r[4], []).append(reclaim_mid[r])
+        taken_at = {k: plan[0] for plan in chosen for k in plan[1:]}
+        reclaims = [
+            r
+            for r in reclaims
+            if reclaim_mid[r] == min(centred[r[4]])
+            and centred[r[4]].count(reclaim_mid[r]) == 1
+            and not any(abs(taken_at[k] - r[0]) <= TAKEN_NEAR_FRAMES for k in r[1:] if k in taken_at)
+        ]
+    else:
+        wanted = Counter(r[4] for r in reclaims)
+        reclaims = [r for r in reclaims if wanted[r[4]] == 1 and not taken & set(r[1:])]
 
     moves: list[tuple[int, int, int]] = []
 
@@ -2522,6 +2616,9 @@ def repair_crossed_sisters(
         )
 
     for t, p, keep, stolen, q in reclaims:
+        if lag_frames:  # an earlier repair may have split one of them
+            p = _moved_id(p, t - 1, moves)
+            keep, stolen, q = (_moved_id(k, t, moves) for k in (keep, stolen, q))
         if any(k not in tracks_dict for k in (p, keep, stolen, q)):
             continue
         kept = sorted(tracks_dict[keep], key=lambda n: int(n.timepoint))

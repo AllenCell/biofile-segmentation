@@ -544,6 +544,7 @@ def test_the_registry_and_the_lattice_profile_are_unchanged_by_the_mouse_organoi
         "track_division_birth_order",
         "track_sister_refusion_max_frames",
         "track_reclaim_stolen_daughters",
+        "track_reclaim_lag_frames",
         "track_merge_hidden_max_frames",
         "track_merge_hidden_newborn_daughters",
         "track_merge_split_next_frame",
@@ -554,6 +555,7 @@ def test_the_registry_and_the_lattice_profile_are_unchanged_by_the_mouse_organoi
     assert {k: v for k, v in track_rows.items() if k not in added} == _REGISTRY_TRACK_DEFAULTS
     assert track_rows["track_sister_refusion_max_frames"] == "1", "only one-frame daughters unless a project asks"
     assert track_rows["track_reclaim_stolen_daughters"] == "False", "the stolen-daughter repair is off unless asked"
+    assert track_rows["track_reclaim_lag_frames"] == "0", "the repair reads the birth frame only unless asked"
     assert track_rows["track_merge_hidden_max_frames"] == "2", "the merge-hidden window stays at two frames"
     assert track_rows["track_merge_hidden_newborn_daughters"] == "False", "newborn rejoins are off unless asked"
     for key in (
@@ -622,6 +624,7 @@ _MOUSE_ORGANOID_MITOTIC_SETTINGS = {
     "track_size_weight": 0.15,
     "track_sister_refusion_max_frames": 10,
     "track_reclaim_stolen_daughters": True,
+    "track_reclaim_lag_frames": 1,
     "track_merge_hidden_max_frames": 10,
     "track_merge_hidden_newborn_daughters": True,
 }
@@ -645,6 +648,7 @@ def test_the_mitotic_correction_profile_is_the_validated_figure_arm(tmp_path):
     chosen = {**REGISTRY, **{k: str(v) for k, v in setup.updates.items()}}
     request = params_to_tracking_request(chosen, tmp_path / "m", tmp_path / "o")
     assert (request.sister_refusion_max_frames, request.reclaim_stolen_daughters) == (10, True)
+    assert request.reclaim_lag_frames == 1
     assert (request.mitotic_resplit, request.fragment_rejoin) == (False, False)
 
 

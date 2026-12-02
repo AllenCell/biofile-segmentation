@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **871** — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 115, features: 101, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1_
+_Total parameters: **872** — io: 22, preprocessing: 93, denoise: 71, segment: 231, track: 116, features: 101, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, state: 1_
 
 ## I/O & Input Selection
 
@@ -521,7 +521,7 @@ _231 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_115 parameter(s) in stage `track`._
+_116 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -626,6 +626,7 @@ _115 parameter(s) in stage `track`._
 | `track_division_birth_order` | `False` | Mitosis cleanup: a mother left with more than two daughters first loses the ones born while she was still alive (she did not divide into them), instead of keeping the two longest, which can keep one daughter from each of two events and break the real division |
 | `track_sister_refusion_max_frames` | `1` | Mitosis cleanup: a daughter of up to this many frames whose mask then fuses into its own sister was half of a mother cut in two by segmentation, so the division is removed. 1 tests one-frame daughters only; the Liberali mouse organoid's 8:1 sampling needs 10 |
 | `track_reclaim_stolen_daughters` | `False` | Mitosis repair: when a neighbour that kept its own size took a dividing mother's second daughter, give the daughter back, so the mother divides and no daughter keeps her id |
+| `track_reclaim_lag_frames` | `0` | Mitosis repair: frames the true mother's volume drop may sit off a stolen daughter's birth, with volumes read as 3-frame medians (a daughter fused into a neighbour for a frame). 0 tests the birth frame only; the Liberali mouse organoid needs 1 |
 | `track_merge_hidden_max_frames` | `2` | Merge-hidden rejoin: a nucleus the segmentation fused into a neighbour for up to this many frames gets its own track back when it re-emerges. The Liberali mouse organoid needs 10 |
 | `track_merge_hidden_newborn_daughters` | `False` | Merge-hidden rejoin: also give a newborn daughter that fused into a neighbour her own track back when the neighbour comes apart, so her mother's division is kept |
 | `track_save_tracked_masks` | `True` | Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed) |
