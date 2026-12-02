@@ -4149,6 +4149,62 @@ DEFAULT_PARAMS = [
         "Stage": "classification",
         "Description": "Minimum classification confidence",
     },
+    {
+        "Parameter": "cls_feature_families",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Feature families a classifier trains on, comma-separated union of gpu, cp, emb, "
+        "emb:<model> (empty = every feature column)",
+    },
+    # Classification - classifier benchmark (bfs classifier-benchmark from the Classify page)
+    {
+        "Parameter": "cls_bench_feature_sets",
+        "Value": "gpu+cp,gpu,cp",
+        "Stage": "classification",
+        "Description": "Comma-separated feature sets to benchmark on identical scene-grouped folds: gpu, cp, "
+        "emb, emb:<model>, gold, all, or a+b unions",
+    },
+    {
+        "Parameter": "cls_bench_extra_tables",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Comma- or semicolon-separated tables keyed (scene_id, timepoint, object_id) joined onto "
+        "the feature table before benchmarking, e.g. embedding parquets",
+    },
+    {
+        "Parameter": "cls_bench_gold_model",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Classifier pickle supplying the 'gold' feature set and the primary model's "
+        "hyperparameters (empty = none)",
+    },
+    {
+        "Parameter": "cls_bench_model_type",
+        "Value": "random_forest",
+        "Stage": "classification",
+        "Description": "Primary model scored for every feature set, next to the linear probe and kNN",
+    },
+    {"Parameter": "cls_bench_folds", "Value": "5", "Stage": "classification", "Description": "Benchmark folds"},
+    {
+        "Parameter": "cls_bench_repeats",
+        "Value": "5",
+        "Stage": "classification",
+        "Description": "Benchmark repeats (folds are redrawn per repeat with seed + repeat)",
+    },
+    {"Parameter": "cls_bench_seed", "Value": "0", "Stage": "classification", "Description": "Benchmark seed"},
+    {
+        "Parameter": "cls_bench_merge_classes",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Benchmark class merging: empty = none, 'default' = interphase/mitotic/apoptotic, or "
+        "'class=coarse,...'",
+    },
+    {
+        "Parameter": "cls_bench_output_dir",
+        "Value": "reports/classifier_benchmark",
+        "Stage": "classification",
+        "Description": "Benchmark output folder (relative = under the project root)",
+    },
     # Visualization - Napari Viewer
     {"Parameter": "viz_colormap", "Value": "gray", "Stage": "visualization", "Description": "Image colormap"},
     {

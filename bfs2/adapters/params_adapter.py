@@ -1198,6 +1198,7 @@ def params_to_classification_request(
         annotations_path=annotations_path,
         classifier_type=classifier_type,
         use_gpu=_get_param(params, "classify_use_gpu", True),
+        feature_families=str(_get_param(params, "cls_feature_families", "") or ""),
     )
 
 

@@ -529,7 +529,7 @@ def render_features_page():
 
     # Create tabs for organized settings
     tabs = st.tabs(
-        ["Measurements", "Channels", "Timepoint Range", "Output Settings", "Performance"],
+        ["Measurements", "Channels", "Embeddings", "Timepoint Range", "Output Settings", "Performance"],
         # Keyed, so the Claude assistant can open the tab of a setting it changes.
         key="features_tab",
         on_change="rerun",
@@ -543,16 +543,20 @@ def render_features_page():
     with tabs[1]:
         render_channels_tab(params)
 
-    # ==================== TIMEPOINT RANGE ====================
+    # ==================== EMBEDDINGS ====================
     with tabs[2]:
+        render_embeddings_tab(params, project_root)
+
+    # ==================== TIMEPOINT RANGE ====================
+    with tabs[3]:
         render_timepoint_tab(params)
 
     # ==================== OUTPUT SETTINGS ====================
-    with tabs[3]:
+    with tabs[4]:
         render_output_tab(params)
 
     # ==================== PERFORMANCE ====================
-    with tabs[4]:
+    with tabs[5]:
         render_performance_tab(params)
 
     # ==================== RUN BUTTON ====================
@@ -1373,6 +1377,241 @@ def render_channels_tab(params: dict):
             default=True,
             help="Prefix feature names with channel name",
         )
+
+
+# ==================== EMBEDDINGS TAB ====================
+
+#: Columns of the model table the Embeddings tab draws, in order.
+EMBEDDING_MODEL_TABLE_COLUMNS = ("name", "backend", "embed_dim", "canonical_size", "weights", "status")
+
+
+def embedding_model_rows(model_dir: Path) -> list[dict[str, str]]:
+    """One row per ``<model_dir>/<name>/config.yaml``: backend, embed_dim, canonical_size, weights, status.
+
+    A config that does not load is listed with its error in ``status`` rather than hidden, so a
+    typo in one model's YAML is visible next to the models that work; ``status`` is ``"ok"`` for
+    a loadable model.
+    """
+    # Lazy: the embeddings module imports the whole feature pipeline, which only this tab needs.
+    from bfs2.features.embeddings import discover_embedding_models, load_embedding_config
+
+    rows: list[dict[str, str]] = []
+    for name, folder in discover_embedding_models(model_dir).items():
+        try:
+            config = load_embedding_config(folder)
+        except Exception as exc:  # noqa: BLE001 -- a malformed YAML or a bad scalar is this row's status
+            rows.append(
+                {
+                    "name": name,
+                    "backend": "",
+                    "embed_dim": "",
+                    "canonical_size": "",
+                    "weights": "",
+                    "status": f"not loadable: {exc}",
+                }
+            )
+            continue
+        canonical = " x ".join(str(v) for v in config.canonical_size) if config.canonical_size else ""
+        if config.target_spacing_um and config.canonical_size:
+            canonical += " @ " + "/".join(f"{v:g}" for v in config.target_spacing_um) + " um"
+        rows.append(
+            {
+                "name": name,
+                "backend": config.backend,
+                "embed_dim": str(config.embedding_dim),
+                "canonical_size": canonical if config.volumetric else f"{config.crop_size} px crops",
+                "weights": config.weights_path.name if config.weights_path is not None else "random init",
+                "status": "ok",
+            }
+        )
+    return rows
+
+
+def embedding_settings_problem(params: dict, search_roots: list[Path]) -> str | None:
+    """What the features stage would refuse the ``emb_*`` rows for, in its own words, or None.
+
+    Runs the stage's own ``parse_embedding_settings`` with ``emb_enabled`` forced on, so the
+    ``fov`` refusal for a 3-D model, a 2-D/3-D mix, a shared column prefix, a model name the
+    folder lacks and missing voxel sampling are all reported here before a run, and the check
+    cannot drift from the runtime's.
+    """
+    from bfs2.features.embeddings import parse_embedding_settings
+
+    try:
+        parse_embedding_settings({**params, "emb_enabled": True}, search_roots)
+    except Exception as exc:  # noqa: BLE001 -- a malformed config.yaml (YAMLError, TypeError) is the answer too
+        return str(exc)
+    return None
+
+
+def _embedding_models_token(model_dir: Path) -> int:
+    """Change token for the model folder: its entries plus every ``<name>/config.yaml`` mtime, so an edited
+    config refreshes the cached scan while unrelated reruns hit the cache."""
+    token = dir_mtime_token(model_dir)
+    try:
+        for config in model_dir.glob("*/config.yaml"):
+            token = max(token, config.stat().st_mtime_ns)
+    except OSError:
+        pass
+    return token
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_embedding_model_rows(model_dir: str, token: int) -> list[dict[str, str]]:
+    """``embedding_model_rows`` once per folder state, not once per rerun (the folder may be a network share)."""
+    del token  # part of the cache key only
+    return embedding_model_rows(Path(model_dir))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_embedding_settings_problem(params_items: tuple, search_roots: tuple[str, ...], token: int) -> str | None:
+    """``embedding_settings_problem`` keyed on the params and the folder state, so a rerun that changed
+    neither re-reads no config."""
+    del token  # part of the cache key only
+    return embedding_settings_problem(dict(params_items), [Path(r) for r in search_roots])
+
+
+def embedding_model_options(names: list[str], stored: object) -> list[str]:
+    """Multiselect options: the loadable models plus whatever ``emb_models`` already names.
+
+    A stored name the folder cannot load right now (a broken config, a renamed folder, an
+    unreachable share) stays visible instead of being pruned, because a pruned selection is
+    saved back as empty and empty means EVERY model, which silently changes the run.
+    """
+    options = list(names)
+    stored_names = stored if isinstance(stored, list) else str(stored or "").split(",")
+    options += [s.strip() for s in stored_names if s.strip() and s.strip() not in options]
+    return options
+
+
+def render_embeddings_tab(params: dict, project_root: Path):
+    """Self-supervised embedding vectors (the ``emb_*`` rows) added to the feature table."""
+    from bfs2.features.embeddings import DEFAULT_EMBEDDING_MODEL_DIR, EMBEDDING_LEVELS, resolve_embedding_model_dir
+
+    section("Self-Supervised Embeddings")
+    st.caption(
+        "Add `emb_<model>_<i>` columns from a self-supervised model to every object row: DINOv2 (2-D, "
+        "`bfs models fetch-embedding`) or CellDINO-3D (3-D, one masked volume per object). The models are "
+        "folders holding a `config.yaml` under the model folder below."
+    )
+
+    sm.checkbox(
+        "Enable embeddings",
+        "emb_enabled",
+        default=False,
+        help="Run the embedding phase after the measurements. The columns join the main feature table; "
+        "fov level also writes features/embeddings/*_fov_embeddings.parquet.",
+    )
+
+    sm.text_input(
+        "Model folder",
+        "emb_model_dir",
+        default=DEFAULT_EMBEDDING_MODEL_DIR,
+        help="Folder holding <model>/config.yaml (+ weights). A relative path is looked up under the working "
+        "directory, the project root and the install, in that order.",
+    )
+
+    configured = str(sm.get("emb_model_dir") or DEFAULT_EMBEDDING_MODEL_DIR)
+    enabled = bool(sm.get("emb_enabled"))
+    # A missing folder is only a problem once the phase is switched on; a fresh project has none.
+    report_missing = st.warning if enabled else st.caption
+    rows: list[dict[str, str]] = []
+    try:
+        model_dir = resolve_embedding_model_dir(configured, [project_root])
+    except FileNotFoundError as exc:
+        report_missing(str(exc))
+    else:
+        rows = _cached_embedding_model_rows(str(model_dir), _embedding_models_token(model_dir))
+        if rows:
+            st.caption(f"Models in `{model_dir}`")
+            st.dataframe(
+                [{c: r[c] for c in EMBEDDING_MODEL_TABLE_COLUMNS} for r in rows], hide_index=True, width="stretch"
+            )
+        else:
+            report_missing(
+                f"No <model>/config.yaml under {model_dir}. Install one with `bfs models fetch-embedding <name>`."
+            )
+
+    names = [r["name"] for r in rows if r["status"] == "ok"]
+    if names:
+        # The text-input fallback (folder without models) leaves a comma-separated string under this
+        # key; once the folder has models the multiselect must see a list, or "a,b" is one unknown option.
+        stored_models = st.session_state.get("emb_models")
+        if isinstance(stored_models, str):
+            st.session_state["emb_models"] = [n.strip() for n in stored_models.split(",") if n.strip()]
+        sm.multiselect(
+            "Models",
+            "emb_models",
+            options=embedding_model_options(names, get_param(get_params(), "emb_models", "")),
+            default=[],
+            help="Models to run; empty runs every model in the folder, so every config there must load. 2-D and "
+            "3-D models cannot be mixed in one run, and two models must not share a column prefix.",
+        )
+    else:
+        sm.text_input(
+            "Models",
+            "emb_models",
+            default="",
+            help="Comma-separated model names to run (empty = every model in the folder).",
+        )
+
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        sm.selectbox(
+            "Level",
+            "emb_level",
+            options=list(EMBEDDING_LEVELS),
+            default="fov",
+            help="fov: one vector per field of view (median of tiled crops), replicated onto its objects, plus "
+            "a per-FOV parquet sidecar. object: one masked crop per object. A celldino3d (3-D) model "
+            "refuses fov, since it embeds one volume per object: choose object for it.",
+        )
+    with col2:
+        sm.number_input(
+            "Batch size",
+            "emb_batch_size",
+            default=64,
+            min_value=1,
+            max_value=4096,
+            step=1,
+            help="Crops (or object volumes) per forward pass. 3-D models also build their crops this many at a "
+            "time; 32 matches the CellDINO-3D `extract` command.",
+        )
+    with col3:
+        sm.number_input(
+            "Crop size (px, 2-D)",
+            "emb_crop_size",
+            default=0,
+            min_value=0,
+            max_value=4096,
+            step=16,
+            help="Object-level crop size for 2-D models; 0 uses the model's own. 3-D models ignore it "
+            "(their canonical_size sets the crop).",
+        )
+
+    sm.text_input(
+        "Channel order",
+        "emb_channel_order",
+        default="",
+        help="Comma-separated image channel indices fed to the model's inputs, in order. Empty: 2-D models take "
+        "channels 0..n-1 (DINOv2 JUMP expects DNA, ER, RNA, AGP, Mito); a 3-D model takes the channel the "
+        "primary mask was segmented on (the _C<n>_ token of its filename).",
+    )
+
+    # Only once the folder resolved and holds models; the folder problems were reported above.
+    problem = (
+        _cached_embedding_settings_problem(
+            tuple(sorted((str(k), str(v)) for k, v in get_params().items())),
+            (str(project_root),),
+            _embedding_models_token(model_dir),
+        )
+        if rows
+        else None
+    )
+    if problem and enabled:
+        st.error(problem)
+    elif problem:
+        st.caption(problem)
 
 
 def render_timepoint_tab(params: dict):

@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
+from bfs2.utils.feature_families import validate_feature_families
 from bfs2.utils.path_utils import is_url_path
 
 __all__ = [
@@ -1786,6 +1787,10 @@ class ClassificationRequest(BaseRequest):
     # Classifier options
     classifier_type: Literal["random_forest", "gradient_boost", "svm", "ridge", "logistic"] = "random_forest"
     use_gpu: bool = True
+    # Training-time column filter: a union of gpu / cp / emb / emb:<model> (CSV row
+    # ``cls_feature_families``); blank trains on every feature column. Prediction with an
+    # existing model ignores it, since the model's own feature_names select the columns.
+    feature_families: str = ""
 
     # Training options
     train_test_split: float = 0.2
@@ -1803,6 +1808,8 @@ class ClassificationRequest(BaseRequest):
             self.annotations_path = Path(self.annotations_path)
         if isinstance(self.output_predictions_path, str):
             self.output_predictions_path = Path(self.output_predictions_path)
+        if self.feature_families:
+            validate_feature_families(self.feature_families)
 
 
 PROFILING_FEATURE_FAMILIES = ("all", "cp", "gpu", "emb")

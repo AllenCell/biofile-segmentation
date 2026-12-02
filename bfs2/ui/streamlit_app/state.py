@@ -452,6 +452,9 @@ def sync_widget_state_from_params(params: dict[str, str]) -> None:
         "feat_position_metrics": lambda v: [item.strip() for item in str(v).split(",") if item.strip()],
         "cls_annotation_image_sources": lambda v: [item.strip() for item in str(v).split(",") if item.strip()],
         "cls_annotation_mask_sources": lambda v: [item.strip() for item in str(v).split(",") if item.strip()],
+        # Comma-list multiselects: hydrated as a string, "a,b" would be one option Streamlit cannot find.
+        "emb_models": lambda v: [item.strip() for item in str(v).split(",") if item.strip()],
+        "cls_feature_families": lambda v: [item.strip() for item in str(v).split(",") if item.strip()],
         "viz_image_sources": lambda v: [item.strip() for item in str(v).split(",") if item.strip()],
         "viz_mask_sources": lambda v: [item.strip() for item in str(v).split(",") if item.strip()],
         "crop_roi_channel": lambda v: [int(v)] if str(v).strip() not in {"", "None"} else [],

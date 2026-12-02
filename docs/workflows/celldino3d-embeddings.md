@@ -352,20 +352,47 @@ Extrapolated from these rates, the 263-scene plate takes about 42 min on two GPU
 
 ### GUI
 
-There are no `emb_*` widgets yet:
+The same rows are drawn on the **Features** page's **Embeddings** tab, and a project needs no
+hand-edited CSV:
 
-1. Put the rows above in the project's `processing_parameters.csv` and load that project.
-2. On the **Features** page, choose the input source and mask set on the **Channels** tab as
-   for any feature run.
-3. Press **Save & Run Features**.
+1. Load the project (sidebar **Project Root**), then open **Features > Embeddings**.
+2. **Model folder** is `emb_model_dir`. Type the model's parent folder (`D:/BFS_celldino3d_models/
+   plate_3500008816_v1/bfs_model_dir` for the plate). The tab lists every `<name>/config.yaml`
+   it finds there with its `backend`, `embed_dim`, `canonical_size` (with the target spacing) and
+   whether it has weights or runs from a random initialisation; a config that does not load is
+   listed with its error instead of being hidden.
+3. **Models** (`emb_models`) picks from that list; empty runs every model in the folder.
+4. **Level** (`emb_level`) must be `object` for a `celldino3d` model. The tab runs the features
+   stage's own settings check and prints what it would refuse (the `fov` level for a 3-D model, a
+   2-D/3-D mix, a shared column prefix, missing voxel sizes) under the controls, as an error once
+   **Enable embeddings** is ticked.
+5. **Batch size**, **Crop size** and **Channel order** are `emb_batch_size`, `emb_crop_size` and
+   `emb_channel_order`; the help text on each says what empty or 0 means.
+6. Tick **Enable embeddings** (`emb_enabled`), choose the input source and mask set on the
+   **Channels** tab as for any feature run, and press **Save & Run Features**.
 
-The page builds its request with the same `params_to_feature_request` that `bfs batch` uses, so
-the `emb_*` rows reach the embedding phase. Two differences from the headless run:
+Every control writes its row to `processing_parameters.csv` as it changes, and the run action
+builds its request with the same `params_to_feature_request` that `bfs batch` uses, so the GUI
+and the headless run read identical rows. Two differences remain: the GUI honours the scene
+selection made on Load Data, and it runs once per selected input source.
 
-- the GUI honours the scene selection made on Load Data;
-- it runs once per selected input source.
+On the **Classify** page:
 
-This route has not yet been run end to end with this backend.
+- **Train Model > Feature families** (`cls_feature_families`) restricts a classifier to a union
+  of column families: `gpu`, `cp`, `emb`, or one model's `emb:<model>` (the picker lists each
+  embedding model with columns in the selected features file). Empty trains on every feature
+  column, which sweeps `emb_*` in with `gpu_*` and `cp_*`. The same row drives `bfs batch` and
+  `bfs classify --feature-families`, and a family with no column in the table is refused.
+- **Benchmark** runs `bfs classifier-benchmark` as a background job on the annotations and
+  features chosen on **Training Data**: **Feature sets** (`gpu+cp,gpu,emb:<model>,gold`, ...),
+  **Extra tables** (comma- or semicolon-separated embedding parquets keyed `scene_id, timepoint,
+  object_id`), **Gold model pickle** (the project's `models/**/*.pkl`), the primary model, folds,
+  repeats, seed, **Merge classes** and the output folder. Each run writes a timestamped folder
+  under `reports/classifier_benchmark/`; the tab then shows balanced accuracy (and accuracy and
+  macro F1) per set and model, the paired differences from `pairwise.csv`, the confusion plots
+  and `report.md`. Run on the 8816 plate with `gold,gpu+cp,gpu,cp`, it reproduced the headless
+  numbers of the Mitotic Classifier Benchmark page (random-forest balanced accuracy 0.664 ±
+  0.041 for `gpu+cp`, 0.686 ± 0.049 for `gold`, 7 stages).
 
 ### Output
 
@@ -478,8 +505,8 @@ benchmark's 5 folds x 5 repeats.
   gave 3-class random-forest balanced accuracy 0.764 [0.707, 0.822] for
   `emb:celldino3d_random`, against 0.899 [0.874, 0.924] for `gpu+cp`.
 - **Where the protocol lives:** `bfs classifier-benchmark` and the baseline a trained model
-  must beat are on the Mitotic Classifier Benchmark page (`mitotic-classifier-benchmark.md`,
-  on the `feat/celldino3d-mitotic-benchmark` branch).
+  must beat are on the [Mitotic Classifier Benchmark](mitotic-classifier-benchmark.md) page.
+  The **Classify > Benchmark** tab runs the same engine from the GUI (section 5).
 
 ## 7. Troubleshooting and limits
 

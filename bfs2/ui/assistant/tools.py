@@ -104,6 +104,7 @@ PageJob = Literal[
     "plugins",
     "classifier_training",
     "classifier_prediction",
+    "classifier_benchmark",
     "profiling",
     "zarr_conversion",
     "network_copy",

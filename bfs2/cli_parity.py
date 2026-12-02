@@ -58,6 +58,7 @@ _PARAM_ALIASES: dict[str, str] = {
     "model_path": "cls_model_file",
     "annotations_path": "cls_annotations_file",
     "classifier_type": "cls_model_type",
+    "feature_families": "cls_feature_families",
     "output_format": "feature_output_format",
     "measurements": "feat_measurements",
     # post_* is what the postprocess stage reads (bfs2/cli.py); the pp_* spelling these
