@@ -1312,6 +1312,13 @@ def render_roi_settings(params: dict):
         )
 
         sm.text_input(
+            "ROI Manual Threshold",
+            "seg_roi_manual_threshold",
+            default="",
+            help="Required by 'manual': voxels above this intensity (segmentation input units) count as tissue",
+        )
+
+        sm.text_input(
             "ROI Padding (z,y,x)",
             "seg_roi_padding",
             default="5,8,8",
