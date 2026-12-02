@@ -101,6 +101,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#optional-zeiss-czi-plugin-support">Optional: Zeiss CZI plugin support</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#reading-czi-from-s3">Reading CZI from s3://</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#licence-warning-read-before-installing">Licence warning — read before installing</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#adding-it-to-an-installer-based-install">Adding it to an installer-based install</a>
@@ -3330,13 +3332,38 @@ policy behaves differently).</p>
 <p><strong>Most CZI work needs nothing extra.</strong> BFS2 reads <code>.czi</code> through <code>pylibczirw</code>
 (LGPLv3), which is installed by default. Preprocessing and extraction, metadata,
 the Load Data crop preview, black-reference projection, and filelist generation
-all work out of the box on local files and <code>http(s)://</code> URLs.</p>
-<p>You only need the <code>czi</code> extra for two things:</p>
-<ol>
-<li><strong>Converting a <code>.czi</code> to OME-Zarr</strong> (Postprocessing page, or <code>bfs postprocess</code>).</li>
-<li><strong>Reading a <code>.czi</code> from an <code>s3://</code> URL.</strong> A presigned <code>https://</code> URL works
-   without the extra — only the literal <code>s3://</code> scheme needs it.</li>
-</ol>
+all work out of the box on local files, <code>http(s)://</code> URLs and <code>s3://</code> URLs.
+An <code>s3://</code> CZI is handed to libCZI as a presigned <code>https://</code> URL (see
+<a href="#reading-czi-from-s3">Reading CZI from s3://</a> below).</p>
+<p>Converting a <code>.czi</code> to OME-Zarr (Postprocessing page, or <code>bfs postprocess</code>) needs
+nothing extra either: it reads through <code>pylibczirw</code> as well (#678).</p>
+<p>You only need the <code>czi</code> extra to read a CZI from a cloud scheme libCZI cannot
+stream, such as <code>gs://</code> or <code>az://</code>. Local paths, <code>http(s)://</code> and <code>s3://</code> do not
+need it.</p>
+<h3 id="reading-czi-from-s3">Reading CZI from s3://<a class="headerlink" href="#reading-czi-from-s3" title="Permanent link">&para;</a></h3>
+<p>libCZI streams local paths and <code>http(s)</code> URLs only, so BFS2 translates
+<code>s3://bucket/key</code> into an <code>https://</code> URL at the moment it opens the file:</p>
+<ul>
+<li><strong>Credentials</strong> come from the standard AWS chain (environment variables,
+  <code>~/.aws</code>, <code>AWS_PROFILE</code>, a role) — the same ones BFS2 uses for <code>s3://</code> ND2.
+  With none configured, the object is read anonymously through a plain
+  unsigned URL, which works for public buckets. <code>AWS_ENDPOINT_URL</code> and a
+  configured region are honoured; with no region set, the bucket's region is
+  looked up once.</li>
+<li><strong>Expiry.</strong> A signed URL is valid for <strong>12 hours</strong> and is reused by later
+  opens of the same object for at most 6 hours (5 minutes with temporary/STS
+  credentials, whose session can end sooner), so every open has hours of
+  validity left. Extraction and OME-Zarr conversion open the file once per
+  z-stack, so a job longer than that keeps getting fresh URLs. If a single
+  read outlives its URL anyway, S3 refuses it as expired; BFS2 confirms that
+  with S3, re-signs the URL once and retries the read. Any other error, or a
+  second failure on the freshly signed URL, is raised as-is.</li>
+<li><strong>Credential hygiene.</strong> Logs, errors and manifests show the <code>s3://</code> form;
+  the signed URL, which carries credentials in its query string, is only ever
+  passed to libCZI.</li>
+<li><code>gs://</code> and other schemes are still not streamable by libCZI and need the
+  extra.</li>
+</ul>
 <h3 id="licence-warning-read-before-installing">Licence warning — read before installing<a class="headerlink" href="#licence-warning-read-before-installing" title="Permanent link">&para;</a></h3>
 <p>The extra installs <strong><code>bioio-czi</code></strong>, which is <strong>GPL-3.0</strong> and pulls in
 <strong><code>aicspylibczi</code></strong> (also GPL-3.0, with no linking exception). BFS2 itself is
@@ -3378,8 +3405,7 @@ repository root:</p>
 <h3 id="removing-it">Removing it<a class="headerlink" href="#removing-it" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>~/BFS2/BFS/.venv/bin/python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>uninstall<span class="w"> </span>-y<span class="w"> </span>bioio-czi<span class="w"> </span>aicspylibczi
 </code></pre></div>
-<p>Everything except OME-Zarr conversion of <code>.czi</code> and <code>s3://</code> CZI keeps working
-afterwards.</p>
+<p>Everything except OME-Zarr conversion of <code>.czi</code> keeps working afterwards.</p>
 <hr />
 <h2 id="what-formats-can-my-install-read">What formats can my install read?<a class="headerlink" href="#what-formats-can-my-install-read" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>bfs<span class="w"> </span>formats
@@ -3392,9 +3418,9 @@ folder-of-TIFFs, OME-Zarr/Zarr, DeltaVision <code>.dv</code>/<code>.r3d</code></
 <p>Two caveats on that list:</p>
 <ul>
 <li><strong>CZI</strong> is read by BFS2's own reader (<code>bfs2/io/czi_reader.py</code>, built on LGPL
-  pylibczirw), which covers local paths and <code>http(s)</code> URLs — that is why no extra
-  is needed for ordinary use. The opt-in <code>bfs2[czi]</code> extra is required only for
-  two cases: OME-Zarr conversion of a <code>.czi</code>, and <code>s3://</code>-scheme CZI URLs.</li>
+  pylibczirw), which covers local paths, <code>http(s)</code> URLs and <code>s3://</code> URLs — that
+  is why no extra is needed for ordinary use. The opt-in <code>bfs2[czi]</code> extra is
+  required only for OME-Zarr conversion of a <code>.czi</code>.</li>
 <li><strong>Leica LIF</strong> needs <code>bfs2[lif]</code> (see below). It is not in the default install.</li>
 </ul>
 <h2 id="optional-leica-lif-plugin-support">Optional: Leica LIF plugin support<a class="headerlink" href="#optional-leica-lif-plugin-support" title="Permanent link">&para;</a></h2>
@@ -3582,24 +3608,22 @@ through Bio-Formats even while it is installed.</p>
 <p><strong>Cellpose 3 environment (for denoising):</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>install/environments/environment-cp3.yml
 </code></pre></div></p>
-<div class="admonition warning">
-<p class="admonition-title">Conda installs get an outdated Pillow</p>
-<p>These environment files install <code>centrosome</code> through their pip section, and
-centrosome 1.3.3 caps <code>pillow&lt;12</code>. Conda therefore resolves Pillow 11.x,
-which carries roughly 25 open advisories (PYSEC-2026-165, -2249..-2257,
--2874, -3451..-3496).</p>
-<p>The installers and the Docker image avoid this with a uv dependency
-override, but uv overrides do not apply to a conda environment file, and
-there is no pin that both fixes the advisory and resolves under pip —
-<code>pillow&gt;=12.3.0</code> is unsatisfiable against centrosome's cap.</p>
-<p>If that matters for your deployment, prefer the
-<a href="#standalone-installer-recommended">standalone installer</a> or
-<code>install.sh</code> / <code>install.ps1</code>, which resolve with uv and get Pillow 12.3.0.
-Alternatively, upgrade in place afterwards and accept the unsatisfied
-centrosome constraint:</p>
+<div class="admonition note">
+<p class="admonition-title">Conda environments download centrosome from a BFS2 release</p>
+<p>centrosome 1.3.3 caps <code>pillow&lt;12</code> on PyPI, and a conda environment's pip
+section cannot override that, so resolving it from PyPI would pin Pillow
+11.x (roughly 25 open advisories: PYSEC-2026-165, -2249..-2257, -2874,
+-3451..-3496). On x86-64 Linux and Windows the environment files therefore
+install centrosome from the
+<a href="https://github.com/derekthirstrup/bfs2-wheels/releases/tag/centrosome-wheels-v1.3.3-pillow12"><code>centrosome-wheels-v1.3.3-pillow12</code></a>
+release, the same SHA256-pinned wheels the installers use, with the bound
+removed, and require <code>pillow&gt;=12.3.0</code>. <code>conda env create</code> needs that release
+to be reachable.</p>
+<p>On other platforms (macOS, aarch64) no such wheel is published, so centrosome
+comes from PyPI and Pillow stays on 11.x. To upgrade there, accept the
+unsatisfied centrosome constraint:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>pip<span class="w"> </span>install<span class="w"> </span>--no-deps<span class="w"> </span>--upgrade<span class="w"> </span><span class="s2">"pillow&gt;=12.3.0"</span>
 </code></pre></div>
-<p>This clears once centrosome relaxes its upper bound.</p>
 </div>
 <h3 id="step-4-verify-installation">Step 4: Verify Installation<a class="headerlink" href="#step-4-verify-installation" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="c1"># Activate main environment</span>
