@@ -464,8 +464,16 @@ def _trt_in_channels(compartment: str, backbone: str | None, method: str | None 
     ``2d_stitched``. With that fixed, a 3-channel engine meets [N,1,256,256] and
     TRT rejects it ("Set dimensions are [32,1,256,256]. Expected dimensions are
     [-1,3,256,256]").
+
+    cpsam's 3-channel default holds only on the 2D path, which pads to 3. Cellpose
+    4.2's ``_convert_image_3d`` truncates past 3 channels but never pads (its
+    docstring says otherwise), so a ``3d_flows`` cyto eval hands cpsam the 2-channel
+    composite and a 3-channel engine fails with "negative dimension -1:
+    [-1, 3, 256, 256]".
     """
-    if compartment == "cyto" and backbone is not None and backbone != "sam_vitl":
+    if compartment == "cyto" and (
+        (backbone is not None and backbone != "sam_vitl") or str(method or "").strip().lower() == "3d_flows"
+    ):
         return 2
     if compartment != "cyto" and str(method or "").strip().lower() == "3d_flows":
         return 1

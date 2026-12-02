@@ -94,7 +94,7 @@ CP3_PACKAGES = [
     "cellpose>=3.1,<4.0",
     "bioio>=3.2",
     "bioio-nd2>=1.6",
-    "pylibczirw>=6.1,<7",
+    "pylibczirw>=6.0.1,<7",
     "bioio-ome-tiff>=1.4",
     "tifffile>=2026.2,<2027",
     "numpy>=2.0",
@@ -116,14 +116,15 @@ PYTORCH_CUDA13_EXTRA_INDEX = PYTORCH_CU132_INDEX  # kept as fallback constant
 CU132_MIN_DRIVER_MAJOR = 580
 PYTORCH_PACKAGES = ("torch", "torchvision")
 
-# Torch wheel pins per CUDA variant. Both indexes now ship matching cp313/cp314
-# wheels for torch 2.12.1, so cu130 tracks cu132 rather than lagging a minor.
-# torch-tensorrt>=2.12,<2.13 (installed post-resolve) requires torch>=2.12.0, so
-# both variants must stay at 2.12.x for the TensorRT stack to resolve. The dict
-# is kept per-index so the pins can diverge again if upstream availability does.
+# Torch wheel pins per CUDA variant. Both indexes ship matching cp313/cp314/
+# cp314t wheels for torch 2.14.1, so cu130 tracks cu132 rather than lagging a
+# minor. torch-tensorrt>=2.14,<2.15 (installed post-resolve) requires
+# torch>=2.14.0,<2.15, so both variants must stay at 2.14.x for the TensorRT
+# stack to resolve. The dict is kept per-index so the pins can diverge again if
+# upstream availability does.
 PYTORCH_PINS_BY_INDEX = {
-    PYTORCH_CU132_INDEX: ("torch==2.12.1", "torchvision==0.27.1"),
-    PYTORCH_CU130_INDEX: ("torch==2.12.1", "torchvision==0.27.1"),
+    PYTORCH_CU132_INDEX: ("torch==2.14.1", "torchvision==0.29.1"),
+    PYTORCH_CU130_INDEX: ("torch==2.14.1", "torchvision==0.29.1"),
 }
 
 # Upstream pylibCZIrw on PyPI does not yet ship cp314 / cp314t wheels. The
@@ -158,50 +159,14 @@ PYLIBCZIRW_CP314T_SHA256: dict[str, str] = {
 # extra, so the default install redistributes no GPL wheels. Anyone opting into
 # ``[czi]`` on 3.14 resolves aicspylibczi from PyPI (or builds it) themselves.
 
-# BFS2's [gpu] extra pins cupy-cuda13x>=14.0.1,<15. cp314t wheel availability
-# on PyPI is platform-asymmetric as of 14.1.0:
-#   - Linux x86_64: cp314t wheel SHIPS upstream
-#     (cupy_cuda13x-14.1.0-cp314-cp314t-manylinux2014_x86_64.whl).
-#     Linux 3.14t installs resolve from PyPI directly — no pre-install needed.
-#   - Windows x86_64: NO cp314t wheel exists at any version (tracking:
-#     cupy/cupy#8998 follow-up). Windows 3.14t still needs the fork wheel
-#     at v14.0.1+py314 which IS cp314t-tagged and loads cleanly.
-#
-# So _preinstall_cupy_py314 is Windows-only now. The relaxed pin lets uv
-# pick 14.1.0 on Linux while accepting the 14.0.1+py314.fork local-version
-# on Windows (PEP 440 ignores local segments in spec matching).
+# Release holding the cp314t fork wheels that PyPI still lacks (pywin32,
+# opencv-python-headless, PySide6 when pinned). It was created for the cupy fork,
+# which cupy-cuda13x 14.2.0's upstream cp314t wheels have since replaced.
 #
 # Tag contains '+' (PEP 440 local version); GitHub requires it
 # percent-encoded in the download URL path but the asset filenames
 # themselves keep the literal '+'.
-CUPY_CP314_RELEASE = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314"
-CUPY_CP314T_VERSION = "14.0.1+py314.fork"
-CUPY_CP314T_SHA256: dict[str, str] = {
-    "win_amd64": "59e8e85f3edc0df544d73e268d1914a16164360c2144a7802fd4fd9e750f3e06",
-    # No manylinux entry — Linux resolves cupy-cuda13x 14.1.0 cp314t
-    # directly from PyPI.
-}
-
-# fastrlock was a cupy 14.0.x runtime dep (cupy.cuda.Stream used FastRLock),
-# but cupy 14.1.0 DROPPED the fastrlock requirement entirely as part of its
-# free-threading work. So:
-#   - Linux 3.14t installs cupy 14.1.0 → no fastrlock needed at all
-#   - Windows 3.14t installs cupy 14.0.1+py314.fork (our fork wheel, since
-#     PyPI has no Windows cp314t) → metadata still says Requires-Dist:
-#     fastrlock>=0.5, so we still pre-install the cp314t fastrlock wheel.
-# PyPI has no cp314t fastrlock wheel for any version; the upstream
-# fastrlock 0.8.3 setup.py imports Cython.Distutils.build_ext which was
-# reorganized in Cython 3.x, so source builds silently fall back to a
-# stale pre-generated rlock.c that fails to compile under cp314t.
-#
-# This whole block can be removed once Windows gets a cupy 14.1+ cp314t
-# wheel on PyPI (at which point the Linux pattern applies to Windows too).
-FASTRLOCK_CP314_RELEASE = CUPY_CP314_RELEASE  # shared release with cupy
-FASTRLOCK_CP314T_VERSION = "0.8.3"
-FASTRLOCK_CP314T_SHA256: dict[str, str] = {
-    "win_amd64": "c89b8c5bf2fd371fd47a50390a0bed921bffdb063f8d84954065033c551e6e25",
-    # No manylinux entry — Linux's cupy 14.1.0 doesn't require fastrlock.
-}
+FORK_CP314_RELEASE = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314"
 
 # opencv-python-headless ships only abi3 wheels, 5.0.x included
 # (cp37-abi3-win_amd64). On Windows free-threaded CPython 3.14t there is
@@ -265,7 +230,7 @@ OPENCV_CP314T_SHA256: dict[str, str] = {
 # process ops, not concurrency primitives. Linux installs don't need
 # pywin32 (it's Windows-only). Remove this block once pywin32
 # publishes a proper cp314t wheel.
-PYWIN32_CP314_RELEASE = CUPY_CP314_RELEASE  # piggybacks on the cupy release
+PYWIN32_CP314_RELEASE = FORK_CP314_RELEASE
 PYWIN32_CP314T_VERSION = "311"
 PYWIN32_CP314T_SHA256: dict[str, str] = {
     "win_amd64": "48e98eb349eaefc62baeb95bd346a77948464c61ae0b6a71b7be2bad5892625f",
@@ -286,7 +251,7 @@ PYWIN32_CP314T_SHA256: dict[str, str] = {
 # redistributed from our own release — PyQt6 is GPL-3.0, so hosting it made
 # this project a distributor of GPL binaries. Populate this map only with a
 # PySide6 (LGPL) wheel. Remove this block once PySide6 publishes cp314t.
-PYSIDE6_CP314_RELEASE = CUPY_CP314_RELEASE  # piggybacks on the cupy release
+PYSIDE6_CP314_RELEASE = FORK_CP314_RELEASE
 # Must satisfy the `pyside6` requirement in pyproject.toml, which excludes the
 # napari-incompatible 6.11.0/6.11.1 (see tests/test_installer_build.py).
 PYSIDE6_CP314T_VERSION = "6.10.3"
@@ -470,17 +435,18 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
 #     absent from a free-threaded interpreter → "DLL load failed", CI run
 #     28183498244). So _preinstall_triton_py314 installs a genuine cp314t wheel
 #     SOURCE-BUILT from the official triton-lang/triton-windows repo at tag
-#     v3.7.0-windows.post26 (triton 3.7.0) via cibuildwheel
-#     (build-freethreaded-wheels.yml: build-triton-windows) and published to the
-#     freethreaded release. Empty SHA => skip-with-warning (torch.compile/TRT are
-#     optional and degrade to eager, so a missing wheel never aborts the install).
+#     v3.8.0-windows.post29 (triton 3.8.0, the torch 2.14 line) via cibuildwheel
+#     (build-freethreaded-wheels.yml: build-triton-windows, or locally via
+#     install/wheel_builds/) and published to the freethreaded release. Empty
+#     SHA => skip-with-warning (torch.compile/TRT are optional and degrade to
+#     eager, so a missing wheel never aborts the install).
 #   - Linux 3.14t: triton cp314t ships on PyPI — no action.
-TRITON_WINDOWS_VERSION = "3.7.0.post26"
+TRITON_WINDOWS_VERSION = "3.8.0.post29"
 TRITON_CP314T_SHA256: dict[str, str] = {
-    # Source-built from triton-lang/triton-windows @ v3.7.0-windows.post26 by
-    # build-freethreaded-wheels.yml (CI run 28193860814): "triton 3.7.0 - import
-    # ok (free-threaded)" on windows-2022.
-    "win_amd64": "c779eddf19081e80d1b3a1e15416506ec9afb50a1080e4ab9082fd519defaaac",
+    # Source-built from triton-lang/triton-windows @ v3.8.0-windows.post29 by
+    # build-freethreaded-wheels.yml (triton_only, run 37572720976), import-gated
+    # under 3.14t on windows-2022.
+    "win_amd64": "8868bd460d2eca5c360b61df3fffe4a3d88795bcbbd1ece53e2eab1d3392ede3",
 }
 
 # TensorRT optimization stack — onnx + tensorrt + torch-tensorrt. Always
@@ -506,83 +472,58 @@ DINOV3_ARCHIVE_URL = f"https://github.com/facebookresearch/dinov3/archive/{DINOV
 # Windows wheel bundles its CUDA libs privately and pulls no headers, so a clean
 # Windows box (driver only, no system CUDA Toolkit) fails the first CuPy kernel
 # launch with "Failed to find CUDA headers ... pip install cupy-cuda12x[ctk]".
-# This is verbatim cupy-cuda13x 14.1.1's own `[ctk]` extra, installed standalone
-# so it never disturbs the pinned/fork cupy wheel. cupy 14.1.1 bundles no CUDA
-# runtime itself — it pulls these solely through [ctk] and locates them via
-# cuda-pathfinder (pinned >=1.5), so the `==13.*` major-only constraint (any 13.x
+# This is verbatim cupy-cuda13x 14.2.0's own `[ctk]` extra (unchanged since
+# 14.1.1), installed standalone so it never disturbs the cupy wheel. cupy bundles
+# no CUDA runtime itself — it pulls these solely through [ctk] and locates them
+# via cuda-pathfinder, so the `==13.*` major-only constraint (any 13.x
 # minor) is cupy's own choice; don't tighten it to a specific minor.
 CUPY_CTK_HEADER_SPEC = "cuda-toolkit[cublas,cudart,cufft,curand,cusolver,cusparse,nvrtc]==13.*"
 
-# `onnx` ships cp313/cp314/cp314t wheels on PyPI — no fork needed. But the
-# `tensorrt` binding wheel and `torch-tensorrt` top out at cp313 upstream, so
-# py3.14 / 3.14t installs need prebuilt wheels from outside PyPI.
+# `onnx`, `tensorrt-cu13-bindings` and `torch-tensorrt` all ship cp313 and cp314
+# wheels upstream (TensorRT 11.1 / torch-tensorrt 2.14), so only free-threaded
+# 3.14t needs wheels from outside PyPI. BFS builds them itself
+# (.github/workflows/build-{tensorrt,torch-tensorrt}-wheels.yml, or locally via
+# install/wheel_builds/) and publishes them to the PUBLIC wheel repo: the .exe
+# runs on machines with no GitHub credentials, so a private release 404s there.
+# The wheels are SHA256-pinned below: the installer refuses any whose hash does
+# not match the one reviewed here. CI bundles these exact wheels into the
+# installer (build-installer.yml), so the download is only a fallback.
 #
-# tensorrt cp314 (GIL): a real cp314 `tensorrt` binding wheel (TensorRT
-# 10.16.1.11, CUDA 13, bindings-only — declares Requires-Dist:
-# tensorrt-cu13-libs==10.16.1.11, which resolves from pypi.nvidia.com). Version
-# + CUDA match BFS's pins exactly. These wheels come from the community fork
-# NevermindNilas/tensorrt-py3.14 — a PUBLIC host, which is the point: the .exe
-# runs on machines with no GitHub credentials, so a private BFS/AllenCell
-# release 404s there (the failure this constant used to have, pointing at a
-# derekthirstrup/tensorrt mirror that was never created). Depending on an
-# outside repo is safe because the wheels are SHA256-pinned below: the installer
-# refuses any whose hash does not match the one reviewed here, so a later change
-# upstream cannot silently alter what we install. CI bundles this exact wheel
-# into the installer (build-installer.yml), so the download is only a fallback.
-# Filenames use bare `linux_x86_64`/`win_amd64` platform tags (re-host them under
-# the same names to keep these SHAs valid).
-#
-# NOTE: build-tensorrt-wheels.yml also builds a cp314-GIL wheel, but it is NOT
-# byte-identical to the NevermindNilas one (different SHA256) — these pins
-# describe the NevermindNilas artifact, so source the GIL wheel from there.
-TENSORRT_CP314_RELEASE = "https://github.com/NevermindNilas/tensorrt-py3.14/releases/download/v10.16.1.11-cp314"
-TENSORRT_CP314_VERSION = "10.16.1.11"
-TENSORRT_CP314_SHA256: dict[str, str] = {
-    "linux_x86_64": "949b7d70bc3bcf606668d14299640c0a7ae133249994575b03c55f1ceefe4615",
-    "win_amd64": "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d",
-}
-# tensorrt cp314t (free-threaded): no prebuilt wheel exists anywhere. Built in
-# CI by .github/workflows/build-tensorrt-wheels.yml and published to a BFS
-# release (same pattern as mahotas). SHA256s below are the published cp314t
-# assets from the tensorrt-wheels-v10.16.1.11 release (bindings-only;
-# linux_x86_64 / win_amd64 platform tags).
-#
-# win_amd64 was replaced 2026-08-25: the original asset was a retagged GIL-ABI
-# binary (tensorrt.pyd linked python314.dll, absent in free-threaded installs),
-# so `import tensorrt` always failed on 3.14t. The replacement is a genuine
-# cp314t build (MSVC, /DPy_GIL_DISABLED=1 -> links python314t.dll) from
-# TensorRT OSS release/10.16. linux_x86_64 was already a real ft build.
+# tensorrt cp314t: bindings-only wheel built from NVIDIA/TensorRT OSS v11.1
+# (MSVC builds pass /DPy_GIL_DISABLED=1 so the .pyd links python314t.dll — the
+# original 10.16 win_amd64 asset was a GIL-ABI binary that could never import on
+# 3.14t). Declares Requires-Dist: tensorrt-cu13-libs==<version>, which resolves
+# from pypi.nvidia.com. Bare linux_x86_64 / win_amd64 platform tags.
+# Empty SHA => skip-with-warning until the wheel is built and pinned.
+TENSORRT_CP314_VERSION = "11.1.0.106"
 TENSORRT_CP314T_RELEASE = (
     f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
 )
 TENSORRT_CP314T_SHA256: dict[str, str] = {
-    "linux_x86_64": "92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8",
-    "win_amd64": "5ddda8519e7f62306c3caa8ddf24fe9e1cd38bc2c7835a2ea7c5996f1ac74306",
+    # build-tensorrt-wheels.yml run 37572716341; both import-gated under 3.14t.
+    "linux_x86_64": "e575da12bf525077afcc579283ae6069ea61ddafbeef3a7dd983eb871c927ca9",
+    "win_amd64": "4a6e79b5410e7e22bdb0995de48456baa48d5a6b1cf940b33b07150db34be5bf",
 }
 
-# torch-tensorrt cp314/cp314t: no upstream wheels (cp313 max; pytorch/TensorRT
-# disables 3.14 in its release matrix). Built in CI by
-# .github/workflows/build-torch-tensorrt-wheels.yml and published to a BFS
-# release (same pattern as mahotas). Keyed abi_tag -> platform_tag -> sha256.
-# Empty SHA => skip-with-warning (the label-free TRT backend falls back to plain
-# torch). cp314t additionally needs a torch cp314t+cu132 wheel to exist upstream
-# — see the workflow header.
-TORCH_TENSORRT_VERSION = "2.12.0"
+# torch-tensorrt cp314t: upstream disables 3.14t in its release matrix. Built
+# against torch 2.14.1 cp314t+cu132 and the tensorrt cp314t bindings above.
+# Keyed abi_tag -> platform_tag -> sha256. Empty SHA => skip-with-warning (the
+# label-free TRT backend falls back to plain torch).
+TORCH_TENSORRT_VERSION = "2.14.0"
 TORCH_TENSORRT_WHEEL_RELEASE = (
     f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
 )
-# auditwheel on ubuntu24.04 tags the repaired wheel with a COMPOUND platform tag
-# (manylinux_2_38 + manylinux_2_39); the published asset filename carries it
-# verbatim, so we match it exactly here and in the filename built at install time.
-TORCH_TENSORRT_LINUX_PLATFORM_TAG = "manylinux_2_38_x86_64.manylinux_2_39_x86_64"
+# The platform tag auditwheel gives the repaired wheel; the published asset
+# filename carries it verbatim, so we match it exactly here and in the filename
+# built at install time. auditwheel 6.8 emits the plain `manylinux_2_39_x86_64`
+# for `--plat manylinux_2_39_x86_64` (older releases emitted the compound
+# manylinux_2_38+2_39 tag the 2.12 wheels carry).
+TORCH_TENSORRT_LINUX_PLATFORM_TAG = "manylinux_2_39_x86_64"
 TORCH_TENSORRT_SHA256: dict[str, dict[str, str]] = {
-    "cp314": {
-        TORCH_TENSORRT_LINUX_PLATFORM_TAG: "dfd24d0514e0d9cda4235bddc5c8f4656ecf8cd3e16343147c74910b9f345732",
-        "win_amd64": "32692f14ed24ceb62968c52604f81db3065a713b0d9874841e44a1b282a00198",
-    },
+    # build-torch-tensorrt-wheels.yml runs 37572718912 (Windows) and 37585200713 (Linux).
     "cp314t": {
-        TORCH_TENSORRT_LINUX_PLATFORM_TAG: "77e4ee4004fb1e6c51363684aa253d9a77c3bf9473ce992acb244db7c4935f0f",
-        "win_amd64": "91ded23518f9e0e0135995fe7b65671a120f007702d1d8ba9b373f3a2935cb4a",
+        "manylinux_2_39_x86_64": "433d324f14ca81f98bdbfe20e4b3c87170b3491855774f99b3973a042cd93892",
+        "win_amd64": "51d77e435ab78938782796eede0636d533b5c831513bc739471d3ddd5a9f4684",
     },
 }
 
@@ -605,7 +546,7 @@ def _dist_name(spec: str) -> str:
 
     Strips version specifiers, extras, and markers, then lowercases and
     collapses runs of ``-_.`` to a single ``-`` so e.g. ``pyside6>=6.10``,
-    ``cupy-cuda13x>=14.0.1,<15`` and ``opencv-python-headless>=4.13`` become
+    ``cupy-cuda13x>=14.2,<15`` and ``opencv-python-headless>=4.13`` become
     ``pyside6``, ``cupy-cuda13x`` and ``opencv-python-headless``. Uses only stdlib
     ``re`` because ``packaging`` may not be in the PyInstaller bundle.
     """
@@ -1082,13 +1023,11 @@ class BFS2Installer:
             #   - pylibCZIrw                 (CZI reader, Cython source-built)
             #   - opencv-python-headless     (rebuilt with PR #1051's patch)
             #
-            # Windows-only (Linux has these on PyPI as of cupy 14.1.0):
-            #   - cupy-cuda13x  (14.0.1+py314.fork wheel; PyPI lacks
-            #                    cp314t for Windows at any version)
-            #   - fastrlock     (only needed because the Windows cupy
-            #                    fork wheel is 14.0.x which still
-            #                    requires it; cupy 14.1.0 dropped the dep)
+            # Windows-only:
             #   - pywin32, PySide6  (Windows-specific deps, retagged wheels)
+            #
+            # cupy-cuda13x resolves from PyPI: 14.2.0 ships cp314t wheels for
+            # Linux and Windows.
             #
             # Some packages (cupy, opencv, PySide6, pywin32) aren't yet
             # declared free-threading-safe upstream, so CPython will
@@ -1098,9 +1037,8 @@ class BFS2Installer:
                 "  NOTE: Python 3.14t (free-threaded) selected. Fork "
                 "wheels for cp314t-missing deps will be pre-installed: "
                 "pylibCZIrw + opencv-python-headless on "
-                "all platforms; cupy-cuda13x + fastrlock + pywin32 on "
-                "Windows only (Linux gets cupy 14.1.0 from "
-                "PyPI). Torch 2.12.1 has upstream cp314t wheels and "
+                "all platforms; pywin32 on Windows only. CuPy 14.2 and "
+                "Torch 2.14.1 have upstream cp314t wheels and "
                 "installs normally. Some packages haven't declared "
                 "free-threading safety yet, so CPython will auto-re-enable "
                 "the GIL when they're imported."
@@ -1699,15 +1637,10 @@ class BFS2Installer:
 
         # Pre-install fork wheels for deps that lack upstream Python 3.14
         # wheels (covers both regular cp314 and free-threaded cp314t).
-        # pylibCZIrw is a core dep (bfs2.io.czi_reader); cupy is in the [gpu]
-        # extra. Must run before uv's main resolve so it sees them as already
-        # satisfied and doesn't attempt source builds.
+        # pylibCZIrw is a core dep (bfs2.io.czi_reader). Must run before uv's
+        # main resolve so it sees them as already satisfied and doesn't attempt
+        # source builds.
         self._preinstall_pylibczirw_py314(venv_dir, bfs_dir)
-        # fastrlock must be installed before cupy — uv's resolver picks up
-        # cupy's Requires-Dist: fastrlock>=0.5 during the cupy install and
-        # would try to source-build it from PyPI if not already satisfied.
-        self._preinstall_fastrlock_py314(venv_dir, bfs_dir)
-        self._preinstall_cupy_py314(venv_dir, bfs_dir)
         # opencv ships only abi3 wheels which uv rejects on cp314t. Pre-install
         # a repackaged copy whose Tag has been rewritten to cp314-cp314t.
         self._preinstall_opencv_py314(venv_dir, bfs_dir)
@@ -1838,7 +1771,7 @@ class BFS2Installer:
             if self.gpu:
                 torch_index = self._select_torch_index()
                 # Pin torch/torchvision to the exact versions that match
-                # the chosen CUDA index (both variants: torch 2.12.1).
+                # the chosen CUDA index (both variants: torch 2.14.1).
                 pytorch_requirements = self._torch_specs_for_index(torch_index)
                 self.log("  Installing PyTorch CUDA packages with uv...")
                 torch_cmd += ["--index-url", torch_index]
@@ -1945,7 +1878,7 @@ class BFS2Installer:
         """Log a warning (NOT an error) when the venv's ABI tag diverges
         from what the user asked for.
 
-        Does not abort. Wheel pre-install gates (cupy fork, etc.) read
+        Does not abort. Wheel pre-install gates (pylibCZIrw fork, etc.) read
         ``_detect_venv_python_minor`` and select wheels for the venv's
         *actual* ABI, so the install still produces a coherent environment —
         just not the one the user clicked. Surfacing the divergence lets
@@ -2252,7 +2185,7 @@ class BFS2Installer:
             self.log(f"  WARNING: triton-windows cp314t wheel pre-install failed (non-fatal): {e}")
 
     def _preinstall_pywin32_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install pywin32 cp314t wheel from the cupy fork release.
+        """Install pywin32 cp314t wheel from the fork release.
 
         napari (bfs2[label-free] runtime dep) requires pywin32 on Windows.
         pywin32 311 ships per-version wheels (cp38-cp314) but no cp314t —
@@ -2328,7 +2261,7 @@ class BFS2Installer:
             self._mark_preinstalled("pywin32")
 
     def _preinstall_opencv_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install opencv-python-headless cp314t wheel from the cupy fork release.
+        """Install opencv-python-headless cp314t wheel from the fork release.
 
         opencv-python-headless ships only abi3 wheels, 5.0.x included
         (cp37-abi3-win_amd64). uv rejects abi3 wheels on cp314t per PEP 703
@@ -2407,178 +2340,6 @@ class BFS2Installer:
             wheel_url=wheel_url,
             expected_sha=expected_sha,
         )
-
-    def _preinstall_fastrlock_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install fastrlock cp314t wheel from the cupy fork release (Windows-only).
-
-        fastrlock was a hard runtime dep of cupy 14.0.x — used by
-        cupy.cuda.Stream for thread-safe stream/event management. PyPI
-        has no cp314t wheel for fastrlock; uv source builds fail with
-        __pyx_vectorcallfunc errors because fastrlock's setup.py can't
-        detect Cython 3.x and falls back to a stale pre-generated .c.
-
-        cupy 14.1.0 DROPPED the fastrlock requirement entirely, so:
-          - Linux 3.14t installs cupy 14.1.0 from PyPI → no fastrlock
-            needed at all → this pre-install is irrelevant.
-          - Windows 3.14t installs cupy 14.0.1+py314.fork (the fork wheel,
-            since no Windows cp314t wheel exists on PyPI at any version)
-            → cupy 14.0.1's metadata still requires fastrlock → we
-            pre-install the cp314t fastrlock wheel to satisfy it.
-
-        Remove this method when Windows gets a cupy 14.1+ cp314t wheel on
-        PyPI (whichever happens first: Windows wheel or fastrlock's own
-        upstream cp314t support).
-        """
-        if not self.gpu:
-            return
-
-        venv_py_minor = self._detect_venv_python_minor(venv_dir)
-        if venv_py_minor != "3.14t":
-            return
-
-        # Skip everything that isn't Windows x86_64 — see docstring.
-        if not (IS_WINDOWS and IS_X86_64):
-            return
-
-        abi_tag = "cp314t"
-        platform_tag = "win_amd64"
-
-        expected_sha = FASTRLOCK_CP314T_SHA256.get(platform_tag)
-        if not expected_sha:
-            raise RuntimeError(
-                f"No SHA256 pinned for fastrlock {abi_tag} / '{platform_tag}'. "
-                f"Build the wheel, publish it to {FASTRLOCK_CP314_RELEASE}, "
-                "and add the SHA256 to FASTRLOCK_CP314T_SHA256 in "
-                "bfs2_installer.py."
-            )
-
-        wheel_filename = f"fastrlock-{FASTRLOCK_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
-        wheel_url = f"{FASTRLOCK_CP314_RELEASE}/{wheel_filename}"
-
-        self.log(
-            f"  Pre-installing fastrlock {FASTRLOCK_CP314T_VERSION} from fork "
-            f"release ({abi_tag} wheel for {platform_tag})..."
-        )
-
-        with tempfile.TemporaryDirectory(prefix=f"fastrlock_{abi_tag}_") as tmpdir:
-            local_path = Path(tmpdir) / wheel_filename
-            self.log(f"  Downloading {wheel_url}")
-            try:
-                self._download_file(wheel_url, local_path)
-            except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"fastrlock {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
-
-            hasher = hashlib.sha256()
-            with local_path.open("rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    hasher.update(chunk)
-            actual_sha = hasher.hexdigest()
-            if actual_sha != expected_sha:
-                raise RuntimeError(
-                    f"fastrlock {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
-                    f"  URL:      {wheel_url}\n"
-                    f"  Expected: {expected_sha}\n"
-                    f"  Actual:   {actual_sha}\n"
-                    "If you trust a new fork release, update "
-                    "FASTRLOCK_CP314T_SHA256 in bfs2_installer.py."
-                )
-            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
-
-            result = _run(
-                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
-                cwd=bfs_dir,
-                log_fn=self.log,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"fastrlock {abi_tag} pip install failed: {result.stderr}")
-            self._mark_preinstalled("fastrlock")
-
-    def _preinstall_cupy_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install cupy-cuda13x cp314t wheel from a fork release (Windows-only).
-
-        cp314t wheel availability on PyPI is platform-asymmetric:
-          - Linux x86_64: upstream cupy 14.1.0 ships a real cp314t manylinux
-            wheel. uv resolves it directly; no pre-install needed.
-          - Windows x86_64: no cp314t wheel exists at any version on PyPI.
-            We pre-install the v14.0.1+py314.fork wheel (real cp314t-tagged
-            binary built with Cython 3.1) to satisfy the [gpu] extra's
-            ``cupy-cuda13x>=14.0.1,<15`` pin (PEP 440 ignores local-version
-            segments in spec matching).
-
-        So this method is Windows-only; non-Windows platforms fall through
-        to uv's regular PyPI resolve. SHA256 pinned per asset, hard fail
-        on hash mismatch. Remove this method once Windows gets a cupy
-        14.1+ cp314t wheel on PyPI.
-        """
-        # cupy is in the [gpu] extra only — non-GPU installs don't pull it in.
-        if not self.gpu:
-            return
-
-        # Only cp314t needs the fork wheel. cp314 (GIL) and 3.13 are on PyPI.
-        venv_py_minor = self._detect_venv_python_minor(venv_dir)
-        if venv_py_minor != "3.14t":
-            return
-
-        # Linux cp314t lands on PyPI as of cupy 14.1.0 — uv handles it. macOS
-        # has no CUDA. Skip everything that isn't Windows x86_64.
-        if not (IS_WINDOWS and IS_X86_64):
-            return
-
-        abi_tag = "cp314t"
-        platform_tag = "win_amd64"
-
-        expected_sha = CUPY_CP314T_SHA256.get(platform_tag)
-        if not expected_sha:
-            raise RuntimeError(
-                f"No SHA256 pinned for cupy-cuda13x {abi_tag} / '{platform_tag}'. "
-                f"Build the wheel, publish it to {CUPY_CP314_RELEASE}, and add "
-                "the SHA256 to CUPY_CP314T_SHA256 in bfs2_installer.py. Until "
-                "then, Python 3.14t installs cannot satisfy "
-                "cupy-cuda13x>=14.0.1,<15 without a 30-60 min local CUDA Toolkit "
-                "source build."
-            )
-
-        # PEP 427: dist name 'cupy-cuda13x' normalizes to 'cupy_cuda13x' (hyphen → underscore).
-        wheel_filename = f"cupy_cuda13x-{CUPY_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
-        wheel_url = f"{CUPY_CP314_RELEASE}/{wheel_filename}"
-
-        self.log(
-            f"  Pre-installing cupy-cuda13x {CUPY_CP314T_VERSION} from fork "
-            f"release ({abi_tag} wheel for {platform_tag})..."
-        )
-
-        with tempfile.TemporaryDirectory(prefix=f"cupy_{abi_tag}_") as tmpdir:
-            local_path = Path(tmpdir) / wheel_filename
-            self.log(f"  Downloading {wheel_url}")
-            try:
-                self._download_file(wheel_url, local_path)
-            except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"cupy-cuda13x {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
-
-            hasher = hashlib.sha256()
-            with local_path.open("rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    hasher.update(chunk)
-            actual_sha = hasher.hexdigest()
-            if actual_sha != expected_sha:
-                raise RuntimeError(
-                    f"cupy-cuda13x {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
-                    f"  URL:      {wheel_url}\n"
-                    f"  Expected: {expected_sha}\n"
-                    f"  Actual:   {actual_sha}\n"
-                    "If you trust a new fork release, update "
-                    "CUPY_CP314T_SHA256 in bfs2_installer.py."
-                )
-            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
-
-            result = _run(
-                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
-                cwd=bfs_dir,
-                log_fn=self.log,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"cupy-cuda13x {abi_tag} pip install failed: {result.stderr}")
-            self._mark_preinstalled("cupy-cuda13x")
 
     def _preinstall_mahotas(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Pre-install a prebuilt mahotas wheel on Windows for Python 3.13/3.14.
@@ -2978,31 +2739,31 @@ class BFS2Installer:
         `tensorrt-cu13-libs` as sdist download-stubs that break `uv pip compile`.
         This mirrors how torch is handled: its own indices, run after the main
         resolve, with the CUDA torch already present (torch-tensorrt depends on
-        the installed ``torch>=2.12,<2.13``).
+        the installed ``torch>=2.14,<2.15``).
 
         GPU installs only — TRT is a CUDA optimization with no CPU value.
         Failures are NON-FATAL: TRT degrades gracefully to plain torch at
         runtime, so a TRT install hiccup must never abort the BFS install.
 
-        - py3.13 (and any version with upstream wheels): resolve from PyPI
-          (bindings + torch-tensorrt) and pypi.nvidia.com (tensorrt libs).
-        - py3.14 / 3.14t: `onnx` resolves from PyPI; `tensorrt-cu13-bindings`
-          and `torch-tensorrt` come from fork wheels (skipped-with-warning until
-          those wheels are published — see the *_CP314_* constants block).
+        - py3.13 / 3.14: resolve from PyPI (bindings + torch-tensorrt) and
+          pypi.nvidia.com (tensorrt libs).
+        - py3.14t: `onnx` resolves from PyPI; `tensorrt` bindings and
+          `torch-tensorrt` come from BFS-built cp314t wheels (skipped-with-warning
+          until those wheels are published — see the *_CP314T_* constants block).
         """
         if not self.gpu:
             return
 
         specs = self._resolve_extra_requirements(["tensorrt"]) or [
             "onnx>=1.17",
-            "tensorrt>=10.16.1,<10.17",
-            "torch-tensorrt>=2.12,<2.13",
+            "tensorrt>=11.1,<11.2",
+            "torch-tensorrt>=2.14,<2.15",
         ]
         venv_py_minor = self._detect_venv_python_minor(venv_dir)
 
-        if venv_py_minor in ("3.14", "3.14t"):
-            # onnx HAS cp314/cp314t wheels on PyPI; bindings + torch-tensorrt do
-            # not, so they route through fork wheels.
+        if venv_py_minor == "3.14t":
+            # onnx HAS cp314t wheels on PyPI; bindings + torch-tensorrt do not,
+            # so they route through BFS-built wheels.
             onnx_specs = [s for s in specs if s.strip().lower().startswith("onnx")]
             if onnx_specs:
                 self.log("  Installing onnx (TensorRT stack) from PyPI...")
@@ -3017,7 +2778,7 @@ class BFS2Installer:
             self._preinstall_torchtensorrt_py314(venv_dir, bfs_dir, venv_py_minor)
             return
 
-        # py3.13 path: upstream wheels exist for everything.
+        # py3.13 / 3.14 path: upstream wheels exist for everything.
         torch_index = self._select_torch_index() if self.gpu else PYTORCH_CU132_INDEX
         self.log("  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)...")
         cmd = [
@@ -3170,15 +2931,13 @@ class BFS2Installer:
             self._mark_preinstalled(label)
 
     def _preinstall_tensorrt_py314(self, venv_dir: Path, bfs_dir: Path, venv_py_minor: str) -> None:
-        """Install the cp314/cp314t `tensorrt` binding wheel from a prebuilt release.
+        """Install the cp314t `tensorrt` binding wheel from the BFS-built release.
 
-        Upstream NVIDIA tops out at cp313. For cp314 (GIL) we use the SHA-pinned
-        community wheel from NevermindNilas/tensorrt-py3.14 (TensorRT 10.16.1.11,
-        CUDA 13, bindings-only). For cp314t (free-threaded) no prebuilt wheel
-        exists — build via .github/workflows/build-tensorrt-wheels.yml and fill
-        TENSORRT_CP314T_SHA256.
+        NVIDIA ships cp313/cp314 bindings but no cp314t, so BFS builds it
+        (.github/workflows/build-tensorrt-wheels.yml or install/wheel_builds/)
+        and pins it in TENSORRT_CP314T_SHA256. Only called for 3.14t.
 
-        The wheel declares Requires-Dist: tensorrt-cu13-libs==10.16.1.11, so the
+        The wheel declares Requires-Dist: tensorrt-cu13-libs==<version>, so the
         install adds the NVIDIA index to resolve the runtime libs. SKIPS-with-
         warning when no SHA is pinned. "Non-fatal" describes the INSTALL, not the
         consequence: a missing wheel does not abort the base install, but it does
@@ -3191,14 +2950,11 @@ class BFS2Installer:
         elif IS_LINUX and IS_X86_64:
             platform_tag = "linux_x86_64"
         else:
-            self.log("  Skipping tensorrt cp314 wheel (no CUDA/wheel for this platform).")
+            self.log("  Skipping tensorrt cp314t wheel (no CUDA/wheel for this platform).")
             return
 
-        is_freethreaded = venv_py_minor == "3.14t"
-        abi_tag = "cp314t" if is_freethreaded else "cp314"
-        release = TENSORRT_CP314T_RELEASE if is_freethreaded else TENSORRT_CP314_RELEASE
-        sha_map = TENSORRT_CP314T_SHA256 if is_freethreaded else TENSORRT_CP314_SHA256
-        expected_sha = sha_map.get(platform_tag)
+        abi_tag = "cp314t"
+        expected_sha = TENSORRT_CP314T_SHA256.get(platform_tag)
         if not expected_sha:
             self.log(
                 f"  NOTE: no prebuilt tensorrt wheel for {abi_tag}/{platform_tag}. "
@@ -3210,7 +2966,7 @@ class BFS2Installer:
 
         # Wheel filename: tensorrt-<ver>-cp314-<abi>-<platform>.whl
         wheel_filename = f"tensorrt-{TENSORRT_CP314_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
-        wheel_url = f"{release}/{wheel_filename}"
+        wheel_url = f"{TENSORRT_CP314T_RELEASE}/{wheel_filename}"
         self.log(f"  Pre-installing tensorrt {TENSORRT_CP314_VERSION} ({abi_tag}/{platform_tag})...")
         try:
             self._install_fork_wheel(
@@ -3231,22 +2987,22 @@ class BFS2Installer:
             )
 
     def _preinstall_torchtensorrt_py314(self, venv_dir: Path, bfs_dir: Path, venv_py_minor: str) -> None:
-        """Install torch-tensorrt cp314/cp314t from the BFS-hosted wheel release.
+        """Install torch-tensorrt cp314t from the BFS-hosted wheel release.
 
-        Upstream tops out at cp313 (3.14 disabled in its matrix), so BFS builds
-        the wheels in .github/workflows/build-torch-tensorrt-wheels.yml and
-        publishes them to a release. SKIPS-with-warning when no SHA is pinned:
+        Upstream ships cp313/cp314 but disables 3.14t in its matrix, so BFS
+        builds the wheel (.github/workflows/build-torch-tensorrt-wheels.yml or
+        install/wheel_builds/) and publishes it to a release. Only called for 3.14t. SKIPS-with-warning when no SHA is pinned:
         the label-free TRT backend degrades gracefully to plain torch, so a
         missing wheel must never abort the base install.
 
         Installed with --no-deps: torch and `tensorrt` are already present (from
         the prior install steps), and torch-tensorrt's declared `tensorrt-cu13`
-        deps would otherwise drag in the cp314-less `tensorrt-cu13-bindings`.
+        deps would otherwise drag in the cp314t-less `tensorrt-cu13-bindings`.
         """
-        # Windows is win_amd64; the Linux wheel carries the COMPOUND
-        # manylinux_2_38+2_39 platform tag that auditwheel emits on ubuntu24.04
-        # (glibc 2.39, matching the BFS Docker base) — the published asset
-        # filename contains it verbatim, so we match it exactly.
+        # Windows is win_amd64; the Linux wheel carries the
+        # manylinux_2_39 platform tag auditwheel emits on ubuntu24.04 (glibc 2.39,
+        # matching the BFS Docker base) — the published asset filename contains
+        # it verbatim, so we match it exactly.
         if IS_WINDOWS and IS_X86_64:
             platform_tag = "win_amd64"
         elif IS_LINUX and IS_X86_64:
@@ -3419,8 +3175,8 @@ class BFS2Installer:
     def _torch_specs_for_index(self, index_url: str) -> list[str]:
         """Return the torch/torchvision pip specs that match the chosen index.
 
-        Both the cu132 default and the cu130 fallback pin torch==2.12.1 (each
-        index ships matching cp313/cp314 wheels), so this returns the same specs
+        Both the cu132 default and the cu130 fallback pin torch==2.14.1 (each
+        index ships matching cp313/cp314/cp314t wheels), so this returns the same specs
         today. The per-index lookup remains so the pins can diverge again if
         upstream wheel availability forces it.
         """
@@ -3640,7 +3396,7 @@ class BFS2Installer:
             if not s.strip().lower().startswith("torch-tensorrt")
         ] or [
             "onnx>=1.17",
-            "tensorrt>=10.16.1,<11.2",
+            "tensorrt>=11.1,<11.2",
         ]
         self.log("  Installing TensorRT stack (onnx, tensorrt) in CP3 environment...")
         # Non-fatal by construction: TRT is an optimization and denoise degrades to
@@ -3684,7 +3440,7 @@ class BFS2Installer:
         The CP3 base install pulls torch in transitively as a CPU wheel; the
         GPU step is supposed to replace it from the CUDA index. If that replace
         silently no-ops (e.g. an install run without --reinstall, so the CPU
-        ``2.12.1`` already satisfies the pin), denoising falls back to CPU with
+        ``2.14.1`` already satisfies the pin), denoising falls back to CPU with
         no error. ``torch.version.cuda`` is non-None for any CUDA wheel — even
         with no GPU physically present — so it cleanly distinguishes a CPU
         build from a CUDA build. Probe it and surface the exact reinstall

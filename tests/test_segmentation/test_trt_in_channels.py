@@ -59,3 +59,13 @@ def test_trt_cache_for_custom_model_sits_beside_its_weights(tmp_path):
 
     weights = tmp_path / "models" / "nuclei" / "my_model.ckpt"
     assert _trt_cache_for(str(weights), is_custom=True, project_root=tmp_path) == weights.parent / ".trt_cache"
+
+
+@pytest.mark.unit
+def test_trt_in_channels_cpsam_3d_cyto_is_two():
+    """cpsam 3D cyto sees the 2-channel composite: Cellpose 4.2's 3D path never pads to 3.
+
+    A 3-channel engine failed every cpsam 3d_flows cell segmentation under TensorRT.
+    """
+    assert _trt_in_channels("cyto", "sam_vitl", "3d_flows") == 2
+    assert _trt_in_channels("cyto", "sam_vitl", "2d_stitched") is None

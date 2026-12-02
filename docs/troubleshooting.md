@@ -313,9 +313,9 @@ conda activate BFS-gpu
 pip uninstall torch torchvision
 
 # Install with CUDA 13.2 (default; needs NVIDIA driver R580+)
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
 # Or CUDA 13.0 fallback (R570-R579 drivers):
-# pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+# pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
 
 # Verify
 python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
@@ -335,17 +335,17 @@ nvidia-smi --query-gpu=driver_version --format=csv,noheader
 
 # Install PyTorch matching the detected driver:
 # R580+ → cu132 (default; full Blackwell perf)
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132
 # R570-R579 → cu130 (fallback)
-pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
 ```
 
 **Supported CUDA / Driver Matrix:**
 
 | NVIDIA Driver | CUDA Wheel | PyTorch Install | Notes |
 |---|---|---|---|
-| ≥ R580 | cu132 | `pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132` | **Default.** Full Blackwell optimizations for Cellpose 4 |
-| ≥ R570, < R580 | cu130 | `pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130` | Fallback. Most Blackwell features work; cu132-only kernels unavailable |
+| ≥ R580 | cu132 | `pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu132` | **Default.** Full Blackwell optimizations for Cellpose 4 |
+| ≥ R570, < R580 | cu130 | `pip3 install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130` | Fallback. Most Blackwell features work; cu132-only kernels unavailable |
 | < R570 | — | upgrade driver to R570+ | CUDA 12.x is no longer supported in this release |
 
 ### CuPy Installation Issues

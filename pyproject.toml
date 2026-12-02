@@ -24,7 +24,7 @@ exclude = ["tests*", "configs*", "scripts*", "install*"]
 
 [project]
 name = "bfs2"
-version = "2.35.0"
+version = "2.36.0"
 description = "BFS2: Bioimage Feature Suite 2 - 3D nuclei segmentation and tracking pipeline"
 authors = [
     {name = "Derek Thirstrup"}
@@ -79,8 +79,11 @@ dependencies = [
     # Zeiss CZI reading. Imported directly by bfs2/io/czi_reader.py and
     # czi_channel_metadata.py (as `_pylibCZIrw`); previously arrived only
     # transitively via bioio-czi, which is now an opt-in extra. LGPLv3 —
-    # imported, never vendored.
-    "pylibczirw>=6.1,<7",
+    # imported, never vendored. Floor is 6.0.1, not 6.1: Python 3.14/3.14t
+    # install the derekthirstrup fork wheel 6.0.1+py314.fork (upstream ships no
+    # cp314 wheels), and a 6.1 floor rejected it and forced a failing sdist
+    # build. 6.1.0 only adds subblock-header enumeration, which bfs2 never calls.
+    "pylibczirw>=6.0.1,<7",
     "tifffile>=2026.2,<2027",
     "imageio>=2.37",
     "imageio-ffmpeg>=0.6",
@@ -159,29 +162,29 @@ dependencies = [
 # Requires NVIDIA driver R580 or newer.
 # torch/torchvision are pinned to match install/requirements/requirements.txt
 # lockfile so Docker images and installers use identical versions.
-# cupy-cuda13x uses a bounded range so each platform resolves the best wheel
-# (Linux 3.14t picks 14.1.0 from PyPI; Windows 3.14t uses the fork preinstall).
+# cupy-cuda13x 14.2 is the first release with cp314t wheels on both Linux and
+# Windows, so every interpreter, 3.14t included, resolves it from PyPI.
 # Install torch wheels via: --index-url https://download.pytorch.org/whl/cu132
 gpu = [
-    "cupy-cuda13x>=14.0.1,<15",
+    "cupy-cuda13x>=14.2,<15",
     "cuda-pathfinder>=1.5",
-    "torch==2.12.1",
-    "torchvision==0.27.1",
+    "torch==2.14.1",
+    "torchvision==0.29.1",
     "nvidia-nvcomp-cu13>=5.1",
 ]
 
 # Alternative: GPU acceleration (CUDA 13.0 — for users on NVIDIA driver R570
 # who can't yet upgrade to R580). Cellpose 4 Blackwell optimizations still
 # work; some kernel improvements only present in cu132 are not available.
-# Pinned to the same torch==2.12.1 as the cu132 default: cu130 now ships
-# matching cp313/cp314 wheels, and torch-tensorrt (>=2.12,<2.13) requires
-# torch>=2.12.0, so the cu130 fallback must stay at 2.12.x too.
+# Pinned to the same torch==2.14.1 as the cu132 default: cu130 ships matching
+# cp313/cp314/cp314t wheels, and torch-tensorrt (>=2.14,<2.15) requires
+# torch>=2.14.0,<2.15, so the cu130 fallback must stay at 2.14.x too.
 # Install torch wheels via: --index-url https://download.pytorch.org/whl/cu130
 gpu-cu130 = [
-    "cupy-cuda13x>=14.0.1,<15",
+    "cupy-cuda13x>=14.2,<15",
     "cuda-pathfinder>=1.5",
-    "torch==2.12.1",
-    "torchvision==0.27.1",
+    "torch==2.14.1",
+    "torchvision==0.29.1",
     "nvidia-nvcomp-cu13>=5.1",
 ]
 
@@ -339,33 +342,36 @@ cpdino = [
 # version pins consumed by that installer step; it is also directly installable
 # via `uv pip install bfs2[tensorrt] --extra-index-url https://pypi.nvidia.com`.
 #
-# Wheel availability (checked PyPI): `onnx` ships cp313/cp314/cp314t wheels, but
-# `tensorrt-cu13-bindings` and `torch-tensorrt` top out at cp313 upstream. So on
-# py3.14 / 3.14t the installer pulls fork-built wheels (install/tensorrt_fork/
-# and install/torch_tensorrt_fork/) instead. Pins match torch-tensorrt 2.12.0's
-# own constraints (tensorrt>=10.16.1,<11.2; torch>=2.12,<2.13).
+# Wheel availability (checked PyPI, 2026-10): `onnx`, `tensorrt-cu13-bindings`
+# 11.1 and `torch-tensorrt` 2.14 all ship cp313 and cp314 wheels upstream; only
+# cp314t (free-threaded) has none, so 3.14t alone pulls BFS-built wheels
+# (install/wheel_builds/). Pins match torch-tensorrt 2.14.0's own constraints
+# (tensorrt>=11.1.0,<11.2.0; torch>=2.14.0,<2.15.0). TensorRT 11 builds
+# strongly typed networks only — precision comes from the ONNX dtypes, see
+# bfs2/segmentation/trt_compile.py.
 tensorrt = [
     "onnx>=1.17",
-    "tensorrt>=10.16.1,<11.2",
-    "torch-tensorrt>=2.12,<2.13",
+    "tensorrt>=11.1,<11.2",
+    "torch-tensorrt>=2.14,<2.15",
 ]
 
 # Triton kernel backend for torch.compile / TensorRT inductor on WINDOWS.
-# torch declares `triton==3.7.0` only for `platform_system == "Linux"`, and PyPI
+# torch declares `triton~=3.8.0` only for `platform_system == "Linux"`, and PyPI
 # `triton` ships no Windows wheels — so a Windows GPU env has torch's Inductor
 # backend with NO Triton, and torch.compile/TRT fail kernel lowering with
-# "object() takes no arguments". `triton-windows` 3.7.x matches triton 3.7.0
-# (torch 2.12's pin) and bundles ptxas-blackwell (sm_120). Linux gets triton via
-# torch itself, so this group is Windows-only by marker.
+# "object() takes no arguments". `triton-windows` 3.8.x matches the triton 3.8
+# that torch 2.14 pins on Linux (upstream: "Triton 3.8 is only guaranteed to
+# work with PyTorch 2.14 and 2.15") and bundles ptxas-blackwell (sm_120).
+# Linux gets triton via torch itself, so this group is Windows-only by marker.
 #
 # Kept OUT of `gpu`/LOCK_EXTRAS ON PURPOSE: triton-windows ships cp313/cp314 but
 # NO cp314t wheel, so a hard pin in the locked resolve would break free-threaded
 # (3.14t) Windows installs. Instead it is installed by a dedicated non-fatal
 # installer step (bfs2_installer.py:_install_triton_windows) for 3.13/3.14, and a
-# cp314t-retagged wheel is pre-installed for 3.14t (_preinstall_triton_py314).
+# source-built cp314t wheel is pre-installed for 3.14t (_preinstall_triton_py314).
 # Also directly installable via `uv pip install bfs2[compile]` on 3.13/3.14.
 compile = [
-    "triton-windows==3.7.1.post27; platform_system == 'Windows'",
+    "triton-windows==3.8.0.post29; platform_system == 'Windows'",
 ]
 
 # Analytics (DuckDB + Arrow)

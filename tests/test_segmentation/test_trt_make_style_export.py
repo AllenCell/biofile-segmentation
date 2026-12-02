@@ -16,94 +16,7 @@ from bfs2.segmentation.trt_compile import (  # noqa: E402
     _copy_cellpose_runtime_attrs,
     _export_friendly_make_style,
     _export_onnx,
-    _network_creation_flags,
-    _set_precision_flag,
 )
-
-
-class _FlagEnum:
-    """Stand-in for trt.NetworkDefinitionCreationFlag with EXPLICIT_BATCH."""
-
-    EXPLICIT_BATCH = 0
-
-
-class _TrtWithExplicitBatch:
-    NetworkDefinitionCreationFlag = _FlagEnum
-
-
-class _FlagEnumNoBatch:
-    """TensorRT 10+ enum: EXPLICIT_BATCH was removed."""
-
-
-class _TrtWithoutExplicitBatch:
-    NetworkDefinitionCreationFlag = _FlagEnumNoBatch
-
-
-@pytest.mark.unit
-def test_network_creation_flags_sets_explicit_batch_on_old_trt():
-    """On TRT <10 (EXPLICIT_BATCH present), the flag bit must be set."""
-    assert _network_creation_flags(_TrtWithExplicitBatch) == (1 << 0)
-
-
-@pytest.mark.unit
-def test_network_creation_flags_zero_on_trt10_plus():
-    """On TRT 10+ (EXPLICIT_BATCH removed), create_network takes no flags."""
-    assert _network_creation_flags(_TrtWithoutExplicitBatch) == 0
-
-
-class _Config:
-    def __init__(self):
-        self.flags: list[object] = []
-
-    def set_flag(self, flag):
-        self.flags.append(flag)
-
-
-class _BuilderFlagWithBF16:
-    BF16 = "BF16"
-    FP16 = "FP16"
-
-
-class _TrtWithBF16:
-    BuilderFlag = _BuilderFlagWithBF16
-
-
-class _BuilderFlagNoBF16:
-    FP16 = "FP16"  # BF16 absent, FP16 present
-
-
-class _TrtWithoutBF16:
-    BuilderFlag = _BuilderFlagNoBF16
-
-
-class _BuilderFlagNoPrecision:
-    """tensorrt-cu13 11.x binding: neither BF16 nor FP16 exposed."""
-
-
-class _TrtWithoutPrecisionFlags:
-    BuilderFlag = _BuilderFlagNoPrecision
-
-
-@pytest.mark.unit
-def test_set_precision_flag_uses_bf16_when_available():
-    cfg = _Config()
-    assert _set_precision_flag(_TrtWithBF16, cfg, use_bfloat16=True) == "bf16"
-    assert cfg.flags == ["BF16"]
-
-
-@pytest.mark.unit
-def test_set_precision_flag_falls_back_to_fp16_when_bf16_missing():
-    """bf16 requested but the binding has no BuilderFlag.BF16 -> build FP16, don't crash."""
-    cfg = _Config()
-    assert _set_precision_flag(_TrtWithoutBF16, cfg, use_bfloat16=True) == "fp16"
-    assert cfg.flags == ["FP16"]
-
-
-@pytest.mark.unit
-def test_set_precision_flag_fp16_when_not_requested():
-    cfg = _Config()
-    assert _set_precision_flag(_TrtWithBF16, cfg, use_bfloat16=False) == "fp16"
-    assert cfg.flags == ["FP16"]
 
 
 class _DstWithDeviceProperty(nn.Module):
@@ -163,18 +76,6 @@ def test_copy_cellpose_runtime_attrs_skips_destination_properties():
 
 
 @pytest.mark.unit
-def test_set_precision_flag_default_when_no_precision_flags():
-    """Binding exposes neither BF16 nor FP16 -> build default precision, set no flag, don't crash."""
-    cfg = _Config()
-    assert _set_precision_flag(_TrtWithoutPrecisionFlags, cfg, use_bfloat16=True) == "default"
-    assert cfg.flags == []
-    # Same when bf16 not requested.
-    cfg2 = _Config()
-    assert _set_precision_flag(_TrtWithoutPrecisionFlags, cfg2, use_bfloat16=False) == "default"
-    assert cfg2.flags == []
-
-
-@pytest.mark.unit
 def test_export_friendly_make_style_matches_cellpose_formula():
     """The static replacement must be numerically identical to Cellpose's
     make_style (full-extent avg_pool2d -> flatten -> L2 normalize)."""
@@ -188,6 +89,22 @@ def test_export_friendly_make_style_matches_cellpose_formula():
     out = _export_friendly_make_style(x0)
     assert out.shape == ref.shape
     assert torch.allclose(out, ref, atol=1e-6)
+
+
+@pytest.mark.unit
+def test_export_friendly_make_style_does_not_overflow_in_fp16():
+    """In an fp16 export, sum(style**2) over 256 channels passes fp16's max (65504) once a
+    tile's mean activation reaches ~16. The norm must be computed in fp32 so a bright tile
+    keeps a finite, unit-length style instead of collapsing to zeros/NaN."""
+    x0 = torch.full((2, 256, 8, 8), 20.0)
+    x0[1] *= 0.01  # a dim tile alongside the bright one
+    ref = _export_friendly_make_style(x0)
+
+    out = _export_friendly_make_style(x0.half())
+    assert out.dtype == torch.float16
+    assert torch.isfinite(out).all()
+    assert torch.allclose(out.float(), ref, atol=1e-3)
+    assert torch.allclose(out.float().norm(dim=1), torch.ones(2), atol=1e-2)
 
 
 class _MakeStyleModule(nn.Module):
@@ -210,13 +127,13 @@ class _NetWithMakeStyleModule(nn.Module):
 @pytest.mark.unit
 def test_export_onnx_swaps_make_style_submodule_forward_and_restores(tmp_path: Path, monkeypatch):
     """When make_style is an nn.Module submodule, _export_onnx overrides its
-    forward for the export and restores the class method afterward."""
+    forward on the exported copy and leaves the caller's net untouched."""
     net = _NetWithMakeStyleModule()
     class_forward = _MakeStyleModule.forward
     seen: dict[str, object] = {}
 
     def fake_export(wrapper, dummy, path, **kwargs):
-        seen["during"] = net.make_style.forward
+        seen["during"] = wrapper.net.make_style.forward
 
     monkeypatch.setattr(torch.onnx, "export", fake_export)
 
@@ -257,7 +174,7 @@ def test_export_onnx_swaps_make_style_method_and_restores(tmp_path: Path, monkey
     seen: dict[str, object] = {}
 
     def fake_export(wrapper, dummy, path, **kwargs):
-        seen["during"] = net.make_style
+        seen["during"] = wrapper.net.make_style
 
     monkeypatch.setattr(torch.onnx, "export", fake_export)
 

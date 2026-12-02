@@ -581,300 +581,6 @@ class TestPreinstallPylibczirwPy314Cp314t:
 
 
 # ---------------------------------------------------------------------------
-# _preinstall_fastrlock_py314 tests — fastrlock is a cupy runtime dep, ships
-# no cp314t wheels on PyPI. We host one in the same v14.0.1+py314 release as
-# cupy and pre-install it before cupy so uv's resolver sees it as satisfied.
-# Only fires for 3.14t and only when gpu=True (cupy is gpu-only).
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-class TestPreinstallFastrlockPy314:
-    """Test the fastrlock cp314t fork-wheel pre-install path."""
-
-    def test_preinstall_fastrlock_skips_when_gpu_disabled(self, tmp_path):
-        """CPU-only install (gpu=False) skips fastrlock; cupy isn't pulled in."""
-        installer = _make_installer()
-        installer.gpu = False
-        installer.log = MagicMock()
-        installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_fastrlock_skips_when_minor_is_3_13(self, tmp_path):
-        """Non-3.14t interpreters skip the pre-install entirely."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
-            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_fastrlock_skips_silently_on_linux(self, tmp_path):
-        """Linux 3.14t uses cupy 14.1.0 from PyPI which dropped the fastrlock
-        dep, so the pre-install silently returns without logging."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", True),
-            patch.object(inst_mod, "IS_X86_64", True),
-        ):
-            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-        # No "Pre-installing fastrlock" log — silent return on non-Windows.
-        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_fastrlock_skips_silently_on_macos(self, tmp_path):
-        """macOS has no CUDA, so even if cupy were imported here the cupy
-        path wouldn't apply. Silent return."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", True),
-            patch.object(inst_mod, "IS_X86_64", False),
-            patch.object(inst_mod, "IS_ARM64", True),
-        ):
-            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_fastrlock_raises_when_sha_unpinned(self, tmp_path):
-        """Supported platform with no pinned SHA raises pointing at the constants."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {}),
-            pytest.raises(
-                RuntimeError,
-                match=r"No SHA256 pinned for fastrlock cp314t.*FASTRLOCK_CP314T_SHA256",
-            ),
-        ):
-            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-
-    def test_preinstall_fastrlock_installs_when_sha_matches(self, tmp_path):
-        """Supported cp314t platform installs the wheel when pinned SHA matches."""
-        import hashlib
-
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        installer._uv = "uv"
-        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
-
-        wheel_bytes = b"fake-fastrlock-cp314t-bytes"
-        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
-
-        def fake_download(_url, dest):
-            Path(dest).write_bytes(wheel_bytes)
-
-        ok = MagicMock()
-        ok.returncode = 0
-        ok.stderr = ""
-
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(installer, "_download_file", side_effect=fake_download),
-            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
-        ):
-            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-
-        assert mock_run.call_count == 1
-        called_cmd = mock_run.call_args.args[0]
-        assert called_cmd[:3] == ["uv", "pip", "install"]
-        assert called_cmd[-1].endswith(f"fastrlock-{inst_mod.FASTRLOCK_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
-        log_messages = [str(c) for c in installer.log.call_args_list]
-        assert any("Pre-installing fastrlock" in m for m in log_messages)
-        assert any("SHA256 verified" in m for m in log_messages)
-
-    def test_preinstall_fastrlock_raises_on_sha_mismatch(self, tmp_path):
-        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        installer._uv = "uv"
-        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
-
-        wheel_bytes = b"not-a-real-fastrlock-wheel"
-
-        def fake_download(_url, dest):
-            Path(dest).write_bytes(wheel_bytes)
-
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(installer, "_download_file", side_effect=fake_download),
-            pytest.raises(RuntimeError, match="fastrlock cp314t wheel SHA256 mismatch"),
-        ):
-            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-
-
-# ---------------------------------------------------------------------------
-# _preinstall_cupy_py314 tests — cupy-cuda13x ships no cp314t wheel
-# (cupy/cupy#8998). We host a Cython-rebuilt cp314t wheel in the
-# derekthirstrup/cupy fork and pre-install it. GPU extra only.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.unit
-class TestPreinstallCupyPy314:
-    """Test the cupy-cuda13x cp314t fork-wheel pre-install path."""
-
-    def test_preinstall_cupy_skips_when_gpu_disabled(self, tmp_path):
-        """CPU-only install (gpu=False) skips cupy entirely."""
-        installer = _make_installer()
-        installer.gpu = False
-        installer.log = MagicMock()
-        installer._preinstall_cupy_py314(tmp_path, tmp_path)
-        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_cupy_skips_when_minor_is_3_13(self, tmp_path):
-        """Non-3.14t interpreters skip the pre-install entirely."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
-            installer._preinstall_cupy_py314(tmp_path, tmp_path)
-        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_cupy_skips_silently_on_linux(self, tmp_path):
-        """Linux 3.14t resolves cupy-cuda13x 14.1.0 from PyPI directly
-        (upstream ships a real cp314t manylinux wheel as of 14.1.0).
-        The pre-install silently returns without logging."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", True),
-            patch.object(inst_mod, "IS_X86_64", True),
-        ):
-            installer._preinstall_cupy_py314(tmp_path, tmp_path)
-        # No "Pre-installing cupy-cuda13x" log — silent return on non-Windows.
-        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_cupy_skips_silently_on_macos(self, tmp_path):
-        """macOS has no CUDA; silent skip on the pre-install path."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", False),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", True),
-            patch.object(inst_mod, "IS_X86_64", False),
-            patch.object(inst_mod, "IS_ARM64", True),
-        ):
-            installer._preinstall_cupy_py314(tmp_path, tmp_path)
-        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
-
-    def test_preinstall_cupy_raises_when_sha_unpinned(self, tmp_path):
-        """Supported platform with no pinned SHA raises pointing at the constants."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "CUPY_CP314T_SHA256", {}),
-            pytest.raises(
-                RuntimeError,
-                match=r"No SHA256 pinned for cupy-cuda13x cp314t.*CUPY_CP314T_SHA256",
-            ),
-        ):
-            installer._preinstall_cupy_py314(tmp_path, tmp_path)
-
-    def test_preinstall_cupy_installs_when_sha_matches(self, tmp_path):
-        """Supported cp314t platform installs the wheel when pinned SHA matches."""
-        import hashlib
-
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        installer._uv = "uv"
-        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
-
-        wheel_bytes = b"fake-cupy-cuda13x-cp314t-bytes"
-        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
-
-        def fake_download(_url, dest):
-            Path(dest).write_bytes(wheel_bytes)
-
-        ok = MagicMock()
-        ok.returncode = 0
-        ok.stderr = ""
-
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "CUPY_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(installer, "_download_file", side_effect=fake_download),
-            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
-        ):
-            installer._preinstall_cupy_py314(tmp_path, tmp_path)
-
-        assert mock_run.call_count == 1
-        called_cmd = mock_run.call_args.args[0]
-        assert called_cmd[:3] == ["uv", "pip", "install"]
-        # PEP 427: dist name 'cupy-cuda13x' normalizes to 'cupy_cuda13x'
-        assert called_cmd[-1].endswith(f"cupy_cuda13x-{inst_mod.CUPY_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
-        log_messages = [str(c) for c in installer.log.call_args_list]
-        assert any("Pre-installing cupy-cuda13x" in m for m in log_messages)
-        assert any("SHA256 verified" in m for m in log_messages)
-
-    def test_preinstall_cupy_raises_on_sha_mismatch(self, tmp_path):
-        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
-        installer = _make_installer()
-        installer.gpu = True
-        installer.log = MagicMock()
-        installer._uv = "uv"
-        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
-
-        wheel_bytes = b"not-a-real-cupy-wheel"
-
-        def fake_download(_url, dest):
-            Path(dest).write_bytes(wheel_bytes)
-
-        with (
-            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
-            patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "CUPY_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(installer, "_download_file", side_effect=fake_download),
-            pytest.raises(RuntimeError, match="cupy-cuda13x cp314t wheel SHA256 mismatch"),
-        ):
-            installer._preinstall_cupy_py314(tmp_path, tmp_path)
-
-
-# ---------------------------------------------------------------------------
 # _preinstall_opencv_py314 tests — opencv-python-headless 4.13.x ships only
 # abi3 wheels, which fail to load under cp314t (no python3.dll forwarder on
 # Windows free-threaded). We host a real cp314t-tagged build (PR #1051 patch)
@@ -900,10 +606,6 @@ class TestPublicWheelHost:
         send no credentials. The TensorRT stack is included deliberately —
         "non-fatal install" is not the same as "optional", since a missing TRT
         wheel silently costs the GPU acceleration the environment was built for.
-
-        TENSORRT_CP314_RELEASE (cp314 GIL) points at the public NevermindNilas
-        fork, whose build the installer pins in preference to our own for that
-        ABI, so it legitimately sits off PUBLIC_WHEEL_REPO.
         """
         for name in (
             "MAHOTAS_WHEEL_RELEASE",
@@ -1371,6 +1073,31 @@ def test_pyside6_cp314t_version_satisfies_pyproject_constraint():
 
     assert version not in excluded, f"PYSIDE6_CP314T_VERSION {version} is excluded by '{spec}'"
     assert as_tuple(version) >= as_tuple(lower), f"PYSIDE6_CP314T_VERSION {version} is below '{spec}'"
+
+
+@pytest.mark.unit
+def test_pylibczirw_cp314_fork_version_satisfies_every_pylibczirw_pin():
+    """The cp314/cp314t fork wheel must satisfy the pins the main and CP3 installs resolve.
+
+    A `pylibczirw>=6.1` floor rejected the pre-installed 6.0.1+py314.fork wheel, so uv
+    replaced it with the 6.1.0 sdist (no cp314 wheels) and the Windows build failed.
+    """
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    deps = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["dependencies"]
+    specs = [d for d in deps if Requirement(d).name == "pylibczirw"]
+    specs += [d for d in inst_mod.CP3_PACKAGES if Requirement(d).name == "pylibczirw"]
+    assert len(specs) == 2, specs
+
+    version = Version(inst_mod.PYLIBCZIRW_CP314_VERSION)
+    for spec in specs:
+        assert Requirement(spec).specifier.contains(version), (
+            f"PYLIBCZIRW_CP314_VERSION {version} does not satisfy '{spec}'"
+        )
 
 
 @pytest.mark.unit
@@ -1900,7 +1627,7 @@ class TestInstallTensorrtStack:
         assert "unsafe-best-match" in cmd
         # falls back to pinned specs when BFS2_OPTIONAL_DEPS is unpopulated (dev run)
         assert any("torch-tensorrt" in c for c in cmd)
-        assert any(c.startswith("tensorrt>=10.16.1") for c in cmd)
+        assert any(c.startswith("tensorrt>=11.1") for c in cmd)
 
     def test_install_tensorrt_stack_py313_failure_non_fatal(self, tmp_path):
         """A failed TRT install logs a warning and does NOT raise (graceful fallback)."""
@@ -1913,8 +1640,8 @@ class TestInstallTensorrtStack:
             installer._install_tensorrt_stack(tmp_path, tmp_path)  # must not raise
         assert any("TensorRT stack install failed" in str(c) for c in installer.log.call_args_list)
 
-    def test_install_tensorrt_stack_py314_routes_onnx_and_fork_preinstalls(self, tmp_path):
-        """py3.14 installs onnx from PyPI, then defers bindings + torch-tensorrt to fork steps."""
+    def test_install_tensorrt_stack_py314_resolves_upstream_wheels(self, tmp_path):
+        """py3.14 (GIL) resolves the whole stack upstream: TRT 11.1 / torch-tensorrt 2.14 ship cp314."""
         installer = self._make(gpu=True)
         ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
         with (
@@ -1924,7 +1651,24 @@ class TestInstallTensorrtStack:
             patch.object(installer, "_preinstall_torchtensorrt_py314") as mock_trt,
         ):
             installer._install_tensorrt_stack(tmp_path, tmp_path)
-        # the only direct uv install on the 3.14 path is onnx
+        cmd = mock_run.call_args.args[0]
+        assert inst_mod.NVIDIA_PYPI_INDEX in cmd
+        assert any(c.startswith("torch-tensorrt") for c in cmd)
+        mock_bind.assert_not_called()
+        mock_trt.assert_not_called()
+
+    def test_install_tensorrt_stack_py314t_routes_onnx_and_fork_preinstalls(self, tmp_path):
+        """py3.14t installs onnx from PyPI, then defers bindings + torch-tensorrt to BFS-built wheels."""
+        installer = self._make(gpu=True)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+            patch.object(installer, "_preinstall_tensorrt_py314") as mock_bind,
+            patch.object(installer, "_preinstall_torchtensorrt_py314") as mock_trt,
+        ):
+            installer._install_tensorrt_stack(tmp_path, tmp_path)
+        # the only direct uv install on the 3.14t path is onnx
         onnx_cmd = mock_run.call_args.args[0]
         assert any(c.startswith("onnx") for c in onnx_cmd)
         assert inst_mod.NVIDIA_PYPI_INDEX not in onnx_cmd
@@ -2007,7 +1751,7 @@ class TestInstallCupyCtkHeaders:
 
 @pytest.mark.unit
 class TestPreinstallTensorrtForkPy314:
-    """Test the py3.14/3.14t fork-wheel pre-install steps for the TRT stack."""
+    """Test the py3.14t BFS-built wheel pre-install steps for the TRT stack."""
 
     def _make(self):
         installer = _make_installer()
@@ -2015,11 +1759,6 @@ class TestPreinstallTensorrtForkPy314:
         installer._uv = "uv"
         installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
         return installer
-
-    def test_tensorrt_cp314_sha_dict_prepopulated_both_platforms(self):
-        """The cp314 (GIL) prebuilt wheels are SHA-pinned for both platforms."""
-        assert set(inst_mod.TENSORRT_CP314_SHA256) == {"linux_x86_64", "win_amd64"}
-        assert all(len(v) == 64 for v in inst_mod.TENSORRT_CP314_SHA256.values())
 
     def test_preinstall_tensorrt_py314_cp314t_unpinned_skips_with_warning(self, tmp_path):
         """cp314t has no prebuilt wheel => skip with a NOTE, never raise."""
@@ -2035,8 +1774,8 @@ class TestPreinstallTensorrtForkPy314:
         mock_run.assert_not_called()
         assert any("no prebuilt tensorrt wheel for cp314t/linux_x86_64" in str(c) for c in installer.log.call_args_list)
 
-    def test_preinstall_tensorrt_py314_cp314_installs_with_nvidia_index(self, tmp_path):
-        """cp314 (GIL) installs the prebuilt wheel + adds the NVIDIA index for tensorrt-cu13-libs."""
+    def test_preinstall_tensorrt_py314_cp314t_installs_with_nvidia_index(self, tmp_path):
+        """cp314t installs the BFS-built wheel + adds the NVIDIA index for tensorrt-cu13-libs."""
         installer = self._make()
         wheel_bytes = b"fake-tensorrt-wheel"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
@@ -2046,18 +1785,18 @@ class TestPreinstallTensorrtForkPy314:
             patch.object(inst_mod, "IS_WINDOWS", False),
             patch.object(inst_mod, "IS_LINUX", True),
             patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "TENSORRT_CP314_SHA256", {"linux_x86_64": expected_sha}),
+            patch.object(inst_mod, "TENSORRT_CP314T_SHA256", {"linux_x86_64": expected_sha}),
             patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
-            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")
+            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14t")
         cmd = mock_run.call_args.args[0]
         assert cmd[:3] == ["uv", "pip", "install"]
         assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
-        assert any(c.endswith("tensorrt-10.16.1.11-cp314-cp314-linux_x86_64.whl") for c in cmd)
+        assert any(c.endswith("tensorrt-11.1.0.106-cp314-cp314t-linux_x86_64.whl") for c in cmd)
         assert any("SHA256 verified" in str(c) for c in installer.log.call_args_list)
 
-    def test_preinstall_tensorrt_py314_cp314_sha_mismatch_non_fatal(self, tmp_path):
+    def test_preinstall_tensorrt_py314_cp314t_sha_mismatch_non_fatal(self, tmp_path):
         """A SHA mismatch warns but does not raise.
 
         Non-fatal to the INSTALL, not inconsequential: the warning has to name
@@ -2070,10 +1809,10 @@ class TestPreinstallTensorrtForkPy314:
             patch.object(inst_mod, "IS_WINDOWS", True),
             patch.object(inst_mod, "IS_LINUX", False),
             patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "TENSORRT_CP314_SHA256", {"win_amd64": "de" * 32}),
+            patch.object(inst_mod, "TENSORRT_CP314T_SHA256", {"win_amd64": "de" * 32}),
             patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(b"tampered")),
         ):
-            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")  # must not raise
+            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14t")  # must not raise
         logged = " ".join(str(c) for c in installer.log.call_args_list)
         assert "FAILED" in logged, "the warning must be unmissable"
         assert "install continues" in logged, "must say the install is not aborted"
@@ -2086,13 +1825,13 @@ class TestPreinstallTensorrtForkPy314:
             patch.object(inst_mod, "IS_WINDOWS", False),
             patch.object(inst_mod, "IS_LINUX", True),
             patch.object(inst_mod, "IS_X86_64", True),
-            patch.object(inst_mod, "TORCH_TENSORRT_SHA256", {"cp314": {}, "cp314t": {}}),
+            patch.object(inst_mod, "TORCH_TENSORRT_SHA256", {"cp314t": {}}),
             patch.object(inst_mod, "_run") as mock_run,
         ):
-            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14")
+            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14t")
         mock_run.assert_not_called()
         assert any(
-            f"no torch-tensorrt wheel for cp314/{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}" in str(c)
+            f"no torch-tensorrt wheel for cp314t/{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}" in str(c)
             for c in installer.log.call_args_list
         )
 
@@ -2111,16 +1850,16 @@ class TestPreinstallTensorrtForkPy314:
             patch.object(
                 inst_mod,
                 "TORCH_TENSORRT_SHA256",
-                {"cp314": {inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG: expected_sha}, "cp314t": {}},
+                {"cp314t": {inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG: expected_sha}},
             ),
             patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
-            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14")
+            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14t")
         cmd = mock_run.call_args.args[0]
         assert "--no-deps" in cmd
         assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
-        expected_whl = f"torch_tensorrt-2.12.0-cp314-cp314-{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}.whl"
+        expected_whl = f"torch_tensorrt-2.14.0-cp314-cp314t-{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}.whl"
         assert any(c.endswith(expected_whl) for c in cmd)
 
 
@@ -2149,7 +1888,7 @@ class TestForkWheelBundledCopy:
     def test_bundled_wheel_is_installed_without_downloading(self, tmp_path):
         installer = self._make()
         payload = b"bundled-trt-wheel"
-        wheel = self._bundle(tmp_path, "tensorrt-10.16.1.11-cp314-cp314-win_amd64.whl", payload)
+        wheel = self._bundle(tmp_path, "tensorrt-11.1.0.106-cp314-cp314t-win_amd64.whl", payload)
         ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
 
         with (
@@ -2175,7 +1914,7 @@ class TestForkWheelBundledCopy:
     def test_bundled_wheel_sha_mismatch_raises(self, tmp_path):
         """Bundling a different build than the pins describe must fail loudly."""
         installer = self._make()
-        wheel = self._bundle(tmp_path, "torch_tensorrt-2.12.0-cp314-cp314-win_amd64.whl", b"other-build")
+        wheel = self._bundle(tmp_path, "torch_tensorrt-2.14.0-cp314-cp314t-win_amd64.whl", b"other-build")
 
         with (
             patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
@@ -2194,16 +1933,17 @@ class TestForkWheelBundledCopy:
     def test_bundled_sha_mismatch_stays_non_fatal_for_the_trt_stack(self, tmp_path):
         """The caller's wrapper turns a bad bundle into 'no TensorRT', not a crash."""
         installer = self._make()
-        wheel = self._bundle(tmp_path, "tensorrt-10.16.1.11-cp314-cp314-win_amd64.whl", b"other-build")
+        wheel = self._bundle(tmp_path, "tensorrt-11.1.0.106-cp314-cp314t-win_amd64.whl", b"other-build")
 
         with (
             patch.object(inst_mod, "IS_WINDOWS", True),
             patch.object(inst_mod, "IS_LINUX", False),
             patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TENSORRT_CP314T_SHA256", {"win_amd64": "ab" * 32}),
             patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
             patch.object(inst_mod, "_run") as mock_run,
         ):
-            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")  # must not raise
+            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14t")  # must not raise
 
         mock_run.assert_not_called()
         logged = " ".join(str(c) for c in installer.log.call_args_list)
@@ -2275,7 +2015,7 @@ class TestForkWheelBundledCopy:
                 tmp_path,
                 tmp_path,
                 label="tensorrt",
-                wheel_url="https://example.invalid/tensorrt-10.16.1.11-cp314-cp314-win_amd64.whl",
+                wheel_url="https://example.invalid/tensorrt-11.1.0.106-cp314-cp314t-win_amd64.whl",
                 expected_sha=hashlib.sha256(payload).hexdigest(),
             )
         mock_urlopen.assert_called_once()
@@ -2297,34 +2037,28 @@ class TestTensorrtWheelBundlingCoverage:
         start = wf.index("Stage prebuilt dependency wheels for bundling")
         return wf[start : wf.index("- name: Build installer", start)]
 
-    def test_tensorrt_gil_wheel_comes_from_the_public_fork(self):
-        """The GIL pins describe the NevermindNilas artifact, so stage it from there."""
-        assert "NevermindNilas/tensorrt-py3.14" in inst_mod.TENSORRT_CP314_RELEASE
-        assert "NevermindNilas/tensorrt-py3.14|v{TENSORRT_CP314_VERSION}-cp314" in self._staging_step()
-
-    def test_release_url_hosts_are_reachable_without_credentials(self):
-        """derekthirstrup/tensorrt never existed; every download from it 404'd."""
-        assert "derekthirstrup/tensorrt/" not in inst_mod.TENSORRT_CP314_RELEASE
-
-    def test_every_pinned_trt_wheel_has_a_staging_entry(self):
+    def test_gil_trt_wheels_are_not_staged(self):
+        """cp313/cp314 resolve the TRT stack from PyPI, so only cp314t is staged."""
         step = self._staging_step()
-        expected = {
-            ("cp314", "win_amd64"): "tensorrt-*-cp314-cp314-win_amd64.whl",
-            ("cp314", "linux_x86_64"): "tensorrt-*-cp314-cp314-linux_x86_64.whl",
-            ("cp314t", "win_amd64"): "tensorrt-*-cp314-cp314t-win_amd64.whl",
-            ("cp314t", "linux_x86_64"): "tensorrt-*-cp314-cp314t-linux_x86_64.whl",
-        }
-        for platform_tag in inst_mod.TENSORRT_CP314_SHA256:
-            assert expected[("cp314", platform_tag)] in step
-        for platform_tag in inst_mod.TENSORRT_CP314T_SHA256:
-            assert expected[("cp314t", platform_tag)] in step
+        assert "NevermindNilas" not in step
+        assert not hasattr(inst_mod, "TENSORRT_CP314_RELEASE")
+        assert "-cp314-cp314-" not in "".join(re.findall(r"\|((?:tensorrt|torch_tensorrt)-\*[^|]*\.whl)\|", step))
 
-        for abi_tag, table in inst_mod.TORCH_TENSORRT_SHA256.items():
-            for platform_tag in table:
-                glob = (
-                    "torch_tensorrt-*win_amd64.whl" if platform_tag == "win_amd64" else "torch_tensorrt-*manylinux*.whl"
-                )
-                assert glob in step, f"no staging entry for torch-tensorrt {abi_tag}/{platform_tag}"
+    def test_every_cp314t_trt_wheel_has_a_staging_entry(self):
+        """Checked against the platforms the installer serves, not the pins.
+
+        The SHA tables are empty between a version bump and the first build, so
+        iterating them would pass vacuously exactly when a staging entry is
+        easiest to lose.
+        """
+        step = self._staging_step()
+        for glob in (
+            "tensorrt-*-cp314-cp314t-win_amd64.whl",
+            "tensorrt-*-cp314-cp314t-linux_x86_64.whl",
+            "torch_tensorrt-*-cp314-cp314t-win_amd64.whl",
+            "torch_tensorrt-*-cp314-cp314t-manylinux*.whl",
+        ):
+            assert glob in step, f"no staging entry for {glob}"
 
     def test_staged_globs_match_the_filenames_the_installer_looks_up(self):
         """_find_bundled_prebuilt_wheel matches on the exact filename.
@@ -2334,13 +2068,10 @@ class TestTensorrtWheelBundlingCoverage:
         """
         step = self._staging_step()
         wanted = [
-            f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314-win_amd64.whl",
-            f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314-linux_x86_64.whl",
             f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314t-win_amd64.whl",
             f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314t-linux_x86_64.whl",
-            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314-win_amd64.whl",
             f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314t-win_amd64.whl",
-            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314-{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}.whl",
+            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314t-{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}.whl",
         ]
         globs = re.findall(r"\|((?:tensorrt|torch_tensorrt)-\*[^|]*\.whl)\|", step)
         for filename in wanted:
@@ -3773,6 +3504,34 @@ def test_pyproject_overrides_centrosomes_pillow_cap():
     )
 
 
+@pytest.mark.unit
+def test_gpu_extras_require_the_first_cupy_with_windows_cp314t_wheels():
+    """Every installer route resolves cupy-cuda13x from PyPI, 3.14t included.
+
+    The cupy and fastrlock fork-wheel pre-installs for Windows 3.14t were removed
+    when cupy-cuda13x 14.2.0 shipped cp314t wheels for win_amd64 and manylinux.
+    A floor below 14.2 would let a 3.14t Windows resolve fall back to a cupy with
+    no cp314t wheel and source-build it.
+    """
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    for extra in ("gpu", "gpu-cu130"):
+        deps = pyproject["project"]["optional-dependencies"][extra]
+        cupy = next(Requirement(d) for d in deps if _dist_name_of(d) == "cupy-cuda13x")
+        assert not cupy.specifier.contains(Version("14.1.1")), (
+            f"[{extra}] {cupy} admits a cupy without cp314t Windows wheels"
+        )
+        assert cupy.specifier.contains(Version("14.2.0")), f"[{extra}] {cupy} excludes cupy 14.2.0"
+    # Neither installer may still fetch a cupy fork wheel.
+    assert not hasattr(inst_mod.BFS2Installer, "_preinstall_cupy_py314")
+    ps1 = (Path(__file__).resolve().parents[1] / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+    assert "cupy_cuda13x-" not in ps1
+
+
 def _dist_name_of(spec: str) -> str:
     """Normalized distribution name from a requirement spec (see _dist_name)."""
     return inst_mod._dist_name(spec)
@@ -3785,8 +3544,6 @@ class TestStepInstallNonBundledPath:
     _NOOP_METHODS = [
         "_preinstall_pylibczirw_py314",
         "_preinstall_aicspylibczi_py314",
-        "_preinstall_fastrlock_py314",
-        "_preinstall_cupy_py314",
         "_preinstall_opencv_py314",
         "_preinstall_pywin32_py314",
         "_preinstall_pyside6_py314",

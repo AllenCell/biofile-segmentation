@@ -586,7 +586,7 @@ pint==0.26.1
     #   ome-types
 pip==26.2.1
     # via napari-plugin-manager
-platformdirs==4.12.3
+platformdirs==4.12.4
     # via
     #   choreographer
     #   jupyter-core
@@ -805,7 +805,7 @@ segment-anything==1.0
     # via cellpose
 semver==3.1.0
     # via bioio
-setuptools==81.0.0
+setuptools==84.0.0
     # via
     #   dash
     #   torch
@@ -870,13 +870,13 @@ toolz==1.2.0
     #   napari
     #   ome-zarr
     #   partd
-torch==2.12.1+cu132
+torch==2.14.1+cu132
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
     #   monai
     #   torchvision
-torchvision==0.27.1+cu132
+torchvision==0.29.1+cu132
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose

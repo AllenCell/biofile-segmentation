@@ -238,54 +238,10 @@ class TestBf16DeconvWorkaround:
     """A bf16 TRT build failure on Blackwell is a compiler bug, not missing hardware.
 
     Blackwell runs bf16 ConvTranspose natively; TensorRT's Myelin pass fails when
-    the Casts it inserts for bf16 conversion sit either side of the deconv.
-    NVIDIA's workaround is to separate them, which pinning the layer to fp32 does.
+    Casts sit either side of a bf16 deconv. NVIDIA's workaround is to run the deconv
+    in fp32. TensorRT 11 has no per-layer precision, so the bf16 export keeps it in
+    fp32 inside the ONNX graph (tests/test_segmentation/test_trt_strongly_typed.py).
     """
-
-    @pytest.mark.unit
-    def test_deconv_layers_are_pinned_and_the_constraint_flag_is_set(self):
-        """Test that deconvolution layers are constrained to fp32 for a bf16 build."""
-        from types import SimpleNamespace
-
-        pytest.importorskip("torch", reason="trt_compile imports torch at module load")
-        from bfs2.segmentation.trt_compile import _pin_deconv_layers_to_fp32
-
-        class _Layer:
-            def __init__(self, layer_type):
-                self.type = layer_type
-                self.num_outputs = 1
-                self.precision = None
-                self.output_types = {}
-
-            def set_output_type(self, index, dtype):
-                self.output_types[index] = dtype
-
-        deconv, conv = _Layer("DECONV"), _Layer("CONV")
-        network = SimpleNamespace(num_layers=2, get_layer=lambda i: (deconv, conv)[i])
-        flags = []
-        config = SimpleNamespace(set_flag=flags.append)
-        trt = SimpleNamespace(
-            BuilderFlag=SimpleNamespace(PREFER_PRECISION_CONSTRAINTS="CONSTRAIN"),
-            LayerType=SimpleNamespace(DECONVOLUTION="DECONV"),
-            float32="FP32",
-        )
-
-        assert _pin_deconv_layers_to_fp32(trt, config, network) == 1
-        assert deconv.precision == "FP32" and deconv.output_types == {0: "FP32"}
-        assert conv.precision is None, "only deconvolution layers may be constrained"
-        assert flags == ["CONSTRAIN"]
-
-    @pytest.mark.unit
-    def test_a_binding_without_the_constraint_api_degrades_instead_of_raising(self):
-        """Test that an older/newer TRT binding falls back rather than aborting the build."""
-        from types import SimpleNamespace
-
-        pytest.importorskip("torch", reason="trt_compile imports torch at module load")
-        from bfs2.segmentation.trt_compile import _pin_deconv_layers_to_fp32
-
-        trt = SimpleNamespace(BuilderFlag=SimpleNamespace(), LayerType=SimpleNamespace(), float32="FP32")
-
-        assert _pin_deconv_layers_to_fp32(trt, SimpleNamespace(), SimpleNamespace()) == 0
 
     @pytest.mark.unit
     def test_the_bf16_fallback_reports_the_real_tensorrt_error(self):
@@ -469,35 +425,6 @@ class TestBf16DoesNotSelectTheEngineePrecision:
 
         assert "_plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels)" in source
         assert "_plan_filename(batch_size, bsize, use_bfloat16, model_name, in_channels)" not in source
-
-    @pytest.mark.unit
-    def test_precision_flag_still_honours_an_explicit_bf16_request(self):
-        """Test that the low-level helper is not itself hard-wired to fp16."""
-        from types import SimpleNamespace
-
-        pytest.importorskip("torch", reason="trt_compile imports torch at module load")
-        from bfs2.segmentation.trt_compile import _set_precision_flag
-
-        flags = []
-        trt = SimpleNamespace(BuilderFlag=SimpleNamespace(BF16="BF16", FP16="FP16"))
-        config = SimpleNamespace(set_flag=flags.append)
-
-        assert _set_precision_flag(trt, config, use_bfloat16=True) == "bf16"
-        assert flags == ["BF16"]
-
-    @pytest.mark.unit
-    def test_precision_flag_falls_back_to_fp16_when_bf16_is_absent(self):
-        """Test that a binding without BF16 still builds an fp16 engine."""
-        from types import SimpleNamespace
-
-        pytest.importorskip("torch", reason="trt_compile imports torch at module load")
-        from bfs2.segmentation.trt_compile import _set_precision_flag
-
-        flags = []
-        trt = SimpleNamespace(BuilderFlag=SimpleNamespace(FP16="FP16"))
-
-        assert _set_precision_flag(trt, SimpleNamespace(set_flag=flags.append), use_bfloat16=True) == "fp16"
-        assert flags == ["FP16"]
 
 
 class TestCublasWarmupRunsOncePerProcess:

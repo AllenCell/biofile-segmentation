@@ -18,7 +18,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: Builder - install BFS2 with GPU dependencies
 # ---------------------------------------------------------------------------
-FROM nvidia/cuda:13.2.0-cudnn-devel-ubuntu24.04 AS builder
+FROM nvidia/cuda:13.2.1-cudnn-devel-ubuntu24.04 AS builder
 
 ARG PYTHON_VERSION=3.13
 ARG DEBIAN_FRONTEND=noninteractive
@@ -91,12 +91,12 @@ COPY scripts/cache_cellpose_models.py scripts/cache_cellpose_models.py
 # RUN --mount=type=cache, and with --layers the cache persists across runs.
 # --relocatable makes venv use relative paths so it works after COPY to runtime stage.
 #
-# torch index: without an explicit PyTorch index, `torch==2.12.1` resolves to
+# torch index: without an explicit PyTorch index, `torch==2.14.1` resolves to
 # PyPI's default wheel, which is the +cu130 build — diverging from the Windows
 # installers and the install/requirements/requirements.txt lockfile, both of
 # which use +cu132. Pass the cu132 wheel index (and the same unsafe-best-match
 # strategy the lockfile was compiled with) so the image installs torch
-# 2.12.1+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
+# 2.14.1+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --python /app/.venv/bin/python \
@@ -178,7 +178,7 @@ RUN cp -a /root/.local/share/uv/python /app/.uv-python
 # ---------------------------------------------------------------------------
 # Stage 2: Runtime - slim image with pre-built environments
 # ---------------------------------------------------------------------------
-FROM nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04 AS runtime
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -245,7 +245,7 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 #   CUDA 13.0 GA  →  Linux >= 580.65.06
 #   CUDA 13.x MVC →  Driver >= 580 (Minor Version Compatibility, no max)
 #
-# The nvidia/cuda:13.2.0-cudnn-runtime-ubuntu24.04 base image's default
+# The nvidia/cuda:13.2.1-cudnn-runtime-ubuntu24.04 base image's default
 # NVIDIA_REQUIRE_CUDA lists tested driver branches (535.x, 570.x, 580.x,
 # 590.x) but does NOT list 595+, so the NVIDIA Container Runtime would
 # reject hosts running the Linux 595+ drivers that NVIDIA actually

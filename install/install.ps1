@@ -689,6 +689,43 @@ function Install-PythonWithWinget {
 }
 
 # -----------------------------------------------------------------------------
+# Function: PyTorch CUDA wheel index for this machine's NVIDIA driver
+# -----------------------------------------------------------------------------
+# cu132 (CUDA 13.2) needs driver R580+; cu130 needs R570+. Both ship torch 2.14.1
+# (PYTORCH_PINS_BY_INDEX in bfs2_installer.py). Drivers older than R570 cannot run
+# CUDA 13.x at all, so that is fatal rather than a fallback.
+function Get-TorchCudaIndex {
+    $index = "https://download.pytorch.org/whl/cu132"
+    $nvSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if ($nvSmi) {
+        $unsupportedDriverMarker = "Unsupported NVIDIA driver for GPU install"
+        try {
+            $driverLine = (& nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>$null | Select-Object -First 1)
+            if ($driverLine) {
+                $driverVer = $driverLine.Trim()
+                $driverMajor = [int]($driverVer -split '\.')[0]
+                if ($driverMajor -lt 570) {
+                    Write-Host "    Driver $driverVer < R570 - CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer." -ForegroundColor Red
+                    throw "$unsupportedDriverMarker (requires R570+)."
+                } elseif ($driverMajor -lt 580) {
+                    Write-Host "    Driver $driverVer < R580 - using the cu130 PyTorch index (torch 2.14.1)" -ForegroundColor Cyan
+                    $index = "https://download.pytorch.org/whl/cu130"
+                }
+            }
+        } catch {
+            # The unsupported-driver throw above is fatal — rethrow so
+            # callers (and CI) see the failure. The broad catch is only
+            # meant to swallow nvidia-smi parse / IO errors, not policy.
+            if ($_.Exception.Message -like "*$unsupportedDriverMarker*") {
+                throw
+            }
+            Write-Host "    WARNING: Could not parse NVIDIA driver version ($($_.Exception.Message)); defaulting to cu132." -ForegroundColor Yellow
+        }
+    }
+    return $index
+}
+
+# -----------------------------------------------------------------------------
 # Helper function: Create venv with fallback and auto-install
 # Returns: Python path that was used (or $null if failed)
 # -----------------------------------------------------------------------------
@@ -867,22 +904,31 @@ if (Test-Path $venvPython) {
     # but cannot load a win_amd64 wheel. platform.machine() + struct.calcsize("P")
     # report what the interpreter itself is, which is what pip resolves against.
     # Avoid an f-string brace expression for the bit-width because that would
-    # nest the same `"` quote inside the f-string delimiter — works only under
-    # PEP 701 (Python 3.12+). Plain concatenation keeps the probe parseable on
-    # any 3.x interpreter the venv might surface during fallback bootstraps.
-    $pyProbe = 'import platform, struct, sys, sysconfig; t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""; print(str(sys.version_info.major) + "." + str(sys.version_info.minor) + t + "|" + platform.machine().lower() + "|" + str(struct.calcsize("P") * 8))'
-    # Capture before .Trim() — invoking .Trim() on $null throws
-    # InvalidOperationException and pollutes the log even though the
-    # error-action policy lets execution continue.
-    $probeOut = & $venvPython -c $pyProbe 2>$null
-    if ($LASTEXITCODE -eq 0 -and $probeOut) {
-        $parts = (($probeOut | Select-Object -First 1).Trim() -split '\|', 3)
-        if ($parts.Count -eq 3) {
-            $actualPyMinor = $parts[0]
-            $actualPyArch = $parts[1]
-            $actualPyBits = [int]$parts[2]
-        }
+    # nest a quote inside the f-string delimiter — works only under PEP 701
+    # (Python 3.12+). Plain concatenation keeps the probe parseable on any 3.x
+    # interpreter the venv might surface during fallback bootstraps.
+    #
+    # The Python code must contain NO double quotes. Windows PowerShell 5.1
+    # (`powershell.exe`) passes native arguments without escaping embedded `"`, so
+    # Python received truncated code, the probe failed, and every gate keyed on
+    # $actualPyMinor below silently did nothing: the cp314t Qt exclusion, the
+    # fork-wheel pre-installs and the mahotas wheel. PowerShell 7.3+ escapes them,
+    # which is why the bug did not show under pwsh.
+    $pyProbe = "import platform, struct, sys, sysconfig; t = 't' if sysconfig.get_config_var('Py_GIL_DISABLED') else ''; print(str(sys.version_info.major) + '.' + str(sys.version_info.minor) + t + '|' + platform.machine().lower() + '|' + str(struct.calcsize('P') * 8))"
+    $probeOut = @(& $venvPython -c $pyProbe 2>&1 | ForEach-Object { "$_" })
+    $probeLine = $probeOut | Where-Object { $_ -match '^\d+\.\d+t?\|' } | Select-Object -First 1
+    if ($LASTEXITCODE -ne 0 -or -not $probeLine) {
+        # Everything below depends on knowing the interpreter; guessing produces an
+        # install that fails late (or silently lacks its platform wheels).
+        $ErrorActionPreference = $oldErrorAction
+        Write-Host "  ERROR: could not identify the venv interpreter ($venvPython):" -ForegroundColor Red
+        $probeOut | ForEach-Object { Write-Host "    $_" -ForegroundColor Red }
+        throw "venv interpreter probe failed"
     }
+    $parts = ($probeLine.Trim() -split '\|', 3)
+    $actualPyMinor = $parts[0]
+    $actualPyArch = $parts[1]
+    $actualPyBits = [int]$parts[2]
 }
 # Architecture must match: win_amd64 is the only Windows wheel built. Gate on
 # the venv interpreter's reported arch + bit-width, not host-OS env vars.
@@ -940,81 +986,9 @@ if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $archAMD64) 
 # All gate on the PROBED venv ABI ($actualPyMinor) + $archAMD64, matching
 # the .exe which gates on the venv interpreter, not the requested version.
 # Must run BEFORE the main editable install so uv sees them satisfied and
-# does not attempt a source build. ORDERING: fastrlock before cupy (cupy's
-# Requires-Dist: fastrlock>=0.5 is resolved during the cupy install).
+# does not attempt a source build. cupy-cuda13x is not among them: 14.2.0
+# ships cp314t wheels for Windows and Linux on PyPI.
 # ---------------------------------------------------------------------------
-
-# fastrlock (cupy 14.0.1+py314.fork Requires-Dist: fastrlock>=0.5). GPU-only,
-# cp314t-only on Windows; Linux's cupy 14.1.0 dropped the dep. SHA from
-# FASTRLOCK_CP314T_SHA256["win_amd64"] in bfs2_installer.py. MUST precede cupy.
-if ($InstallGpu -and ($actualPyMinor -eq "3.14t") -and $archAMD64) {
-    $fastrlockSha = "c89b8c5bf2fd371fd47a50390a0bed921bffdb063f8d84954065033c551e6e25"
-    $fastrlockWheelName = "fastrlock-0.8.3-cp314-cp314t-win_amd64.whl"
-    $fastrlockWheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$fastrlockWheelName"
-    Write-Host "  Pre-installing fastrlock 0.8.3 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
-    $tmpWheel = Join-Path $env:TEMP $fastrlockWheelName
-    try {
-        Invoke-WebRequest -Uri $fastrlockWheel -OutFile $tmpWheel -UseBasicParsing
-    } catch {
-        Write-Host "  ERROR: fastrlock cp314t wheel download failed: $_" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "fastrlock cp314t download failed (url: $fastrlockWheel)"
-    }
-    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
-    if ($actualSha -ne $fastrlockSha) {
-        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-        Write-Host "  ERROR: fastrlock cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
-        Write-Host "    Expected: $fastrlockSha" -ForegroundColor Red
-        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "fastrlock cp314t SHA256 mismatch"
-    }
-    Write-Host "  SHA256 verified" -ForegroundColor Green
-    & uv pip install $tmpWheel 2>&1 | Write-Host
-    $installRC = $LASTEXITCODE
-    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-    if ($installRC -ne 0) {
-        Write-Host "  ERROR: fastrlock cp314t pre-install failed" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "fastrlock cp314t pre-install failed"
-    }
-}
-
-# cupy-cuda13x (GPU [gpu] extra). cp314t-only on Windows; Linux gets cupy
-# 14.1.0 cp314t from PyPI. Install AFTER fastrlock. SHA from
-# CUPY_CP314T_SHA256["win_amd64"] in bfs2_installer.py.
-if ($InstallGpu -and ($actualPyMinor -eq "3.14t") -and $archAMD64) {
-    $cupySha = "59e8e85f3edc0df544d73e268d1914a16164360c2144a7802fd4fd9e750f3e06"
-    $cupyWheelName = "cupy_cuda13x-14.0.1+py314.fork-cp314-cp314t-win_amd64.whl"
-    $cupyWheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$cupyWheelName"
-    Write-Host "  Pre-installing cupy-cuda13x 14.0.1+py314.fork from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
-    $tmpWheel = Join-Path $env:TEMP $cupyWheelName
-    try {
-        Invoke-WebRequest -Uri $cupyWheel -OutFile $tmpWheel -UseBasicParsing
-    } catch {
-        Write-Host "  ERROR: cupy-cuda13x cp314t wheel download failed: $_" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "cupy-cuda13x cp314t download failed (url: $cupyWheel)"
-    }
-    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
-    if ($actualSha -ne $cupySha) {
-        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-        Write-Host "  ERROR: cupy-cuda13x cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
-        Write-Host "    Expected: $cupySha" -ForegroundColor Red
-        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "cupy-cuda13x cp314t SHA256 mismatch"
-    }
-    Write-Host "  SHA256 verified" -ForegroundColor Green
-    & uv pip install $tmpWheel 2>&1 | Write-Host
-    $installRC = $LASTEXITCODE
-    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-    if ($installRC -ne 0) {
-        Write-Host "  ERROR: cupy-cuda13x cp314t pre-install failed" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "cupy-cuda13x cp314t pre-install failed"
-    }
-}
 
 # opencv-python-headless: ships only an abi3 wheel which uv rejects on cp314t.
 # cp314t-only. SHA from OPENCV_CP314T_SHA256["win_amd64"] in bfs2_installer.py.
@@ -1288,13 +1262,28 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
     }
 }
 
+# PyPI's Windows torch wheels are CPU-only, so the [gpu] extra needs the PyTorch CUDA
+# index or every GPU path (Cellpose 4, TensorRT) silently runs without CUDA. The locked
+# requirements are compiled with the same two flags.
+$torchIndexArgs = @()
+if ($InstallGpu) {
+    $torchCudaIndex = Get-TorchCudaIndex
+    $torchIndexArgs = @("--extra-index-url", $torchCudaIndex, "--index-strategy", "unsafe-best-match")
+}
 if ($extras.Count -gt 0) {
     $extrasStr = $extras -join ","
     Write-Host "  Installing with extras: [$extrasStr]" -ForegroundColor Cyan
-    & uv pip install -e ".[$extrasStr]" @qtOverrideArgs 2>&1 | Write-Host
+    & uv pip install -e ".[$extrasStr]" @qtOverrideArgs @torchIndexArgs 2>&1 | Write-Host
 } else {
     Write-Host "  Installing base package" -ForegroundColor Cyan
-    & uv pip install -e "." @qtOverrideArgs 2>&1 | Write-Host
+    & uv pip install -e "." @qtOverrideArgs @torchIndexArgs 2>&1 | Write-Host
+}
+if ($LASTEXITCODE -ne 0) {
+    # Every step after this assumes bfs2 and its dependencies are importable, so a
+    # failed resolve/build here must stop the install instead of reporting success.
+    $ErrorActionPreference = $oldErrorAction
+    Write-Host "  ERROR: installing BFS2 and its dependencies failed (uv exit code $LASTEXITCODE). See the uv output above." -ForegroundColor Red
+    throw "BFS2 package install failed"
 }
 
 # triton-windows: torch.compile / TensorRT inductor kernel backend on Windows.
@@ -1313,35 +1302,39 @@ if ($InstallGpu) {
         # No cp314t triton-windows on PyPI; pull the source-built wheel from the
         # freethreaded release and SHA-verify it. Keep the SHA in sync with
         # TRITON_CP314T_SHA256 in bfs2_installer.py.
-        $tritonSha = "c779eddf19081e80d1b3a1e15416506ec9afb50a1080e4ab9082fd519defaaac"
-        $tritonWheelName = "triton_windows-3.7.0.post26-cp314-cp314t-win_amd64.whl"
-        $tritonWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$tritonWheelName"
-        Write-Host "  Pre-installing triton-windows 3.7.0.post26 cp314t (source-built free-threaded wheel)..." -ForegroundColor Cyan
-        $tmpWheel = Join-Path $env:TEMP $tritonWheelName
-        $tritonDownloaded = $true
-        try {
-            Invoke-WebRequest -Uri $tritonWheel -OutFile $tmpWheel -UseBasicParsing
-        } catch {
-            Write-Host "  Warning: triton-windows cp314t download failed (non-fatal; torch.compile falls back to eager): $_" -ForegroundColor Yellow
-            $tritonDownloaded = $false
-        }
-        if ($tritonDownloaded) {
-            $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
-            if ($actualSha -ne $tritonSha) {
-                Write-Host "  Warning: triton-windows cp314t SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
-                Write-Host "    Expected: $tritonSha" -ForegroundColor Yellow
-                Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
-            } else {
-                & uv pip install $tmpWheel 2>&1 | Write-Host
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Host "  Warning: triton-windows cp314t install failed (non-fatal)." -ForegroundColor Yellow
-                }
+        $tritonSha = "8868bd460d2eca5c360b61df3fffe4a3d88795bcbbd1ece53e2eab1d3392ede3"
+        if ([string]::IsNullOrWhiteSpace($tritonSha)) {
+            Write-Host "  NOTE: no cp314t triton-windows wheel pinned yet; torch.compile/TensorRT are unavailable on 3.14t Windows (falls back to eager)." -ForegroundColor Yellow
+        } else {
+            $tritonWheelName = "triton_windows-3.8.0.post29-cp314-cp314t-win_amd64.whl"
+            $tritonWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/freethreaded-wheels-v1/$tritonWheelName"
+            Write-Host "  Pre-installing triton-windows 3.8.0.post29 cp314t (source-built free-threaded wheel)..." -ForegroundColor Cyan
+            $tmpWheel = Join-Path $env:TEMP $tritonWheelName
+            $tritonDownloaded = $true
+            try {
+                Invoke-WebRequest -Uri $tritonWheel -OutFile $tmpWheel -UseBasicParsing
+            } catch {
+                Write-Host "  Warning: triton-windows cp314t download failed (non-fatal; torch.compile falls back to eager): $_" -ForegroundColor Yellow
+                $tritonDownloaded = $false
             }
-            Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+            if ($tritonDownloaded) {
+                $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+                if ($actualSha -ne $tritonSha) {
+                    Write-Host "  Warning: triton-windows cp314t SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
+                    Write-Host "    Expected: $tritonSha" -ForegroundColor Yellow
+                    Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
+                } else {
+                    & uv pip install $tmpWheel 2>&1 | Write-Host
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "  Warning: triton-windows cp314t install failed (non-fatal)." -ForegroundColor Yellow
+                    }
+                }
+                Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+            }
         }
     } elseif (($actualPyMinor -in @("3.13", "3.14")) -and $archAMD64) {
         Write-Host "  Installing triton-windows (torch.compile / TensorRT kernel backend)..." -ForegroundColor Cyan
-        & uv pip install "triton-windows==3.7.0.post26" 2>&1 | Write-Host
+        & uv pip install "triton-windows==3.8.0.post29" 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "  Warning: triton-windows install failed (non-fatal; torch.compile falls back to eager)." -ForegroundColor Yellow
         }
@@ -1353,42 +1346,35 @@ if ($InstallGpu) {
 # ---------------------------------------------------------------------------
 # TensorRT optimization stack (onnx + tensorrt + torch-tensorrt). GPU-only,
 # post-resolve (torch already present). Mirrors _install_tensorrt_stack:
-#   - 3.13 (upstream wheels exist): resolve onnx>=1.17, tensorrt>=10.16.1,<10.17,
-#     torch-tensorrt>=2.12,<2.13 from PyPI + pypi.nvidia.com + the torch index.
-#   - 3.14 / 3.14t: onnx from PyPI, then fork wheels for the tensorrt bindings
+#   - 3.13 / 3.14 (upstream wheels exist): resolve onnx>=1.17, tensorrt>=11.1,<11.2,
+#     torch-tensorrt>=2.14,<2.15 from PyPI + pypi.nvidia.com + the torch index.
+#   - 3.14t: onnx from PyPI, then BFS-built cp314t wheels for the tensorrt bindings
 #     (_preinstall_tensorrt_py314) and torch-tensorrt (_preinstall_torchtensorrt_py314).
 # NON-FATAL throughout: TRT degrades to plain PyTorch at runtime, so a hiccup
 # never aborts the install. SHAs from TENSORRT_*/TORCH_TENSORRT_* in bfs2_installer.py.
 # ---------------------------------------------------------------------------
 if ($InstallGpu -and $archAMD64) {
-    if ($actualPyMinor -in @("3.14", "3.14t")) {
-        # onnx HAS cp314/cp314t wheels on PyPI; bindings + torch-tensorrt do not.
+    if ($actualPyMinor -eq "3.14t") {
+        # onnx HAS cp314t wheels on PyPI; bindings + torch-tensorrt do not.
         Write-Host "  Installing onnx (TensorRT stack) from PyPI..." -ForegroundColor Cyan
         & uv pip install "onnx>=1.17" 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "  Warning: onnx install failed (non-fatal)." -ForegroundColor Yellow
         }
 
-        # tensorrt bindings (cp314 GIL from the public NevermindNilas fork; cp314t
-        # from the BFS-repo release). Declares Requires-Dist:
-        # tensorrt-cu13-libs==10.16.1.11, so add the NVIDIA index. Bare win_amd64
-        # platform tag. Keep the GIL host in sync with TENSORRT_CP314_RELEASE in
-        # bfs2_installer.py — the SHA below pins the NevermindNilas artifact.
-        if ($actualPyMinor -eq "3.14t") {
-            $trtAbi = "cp314t"
-            $trtSha = "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb"
-            $trtRelease = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/tensorrt-wheels-v10.16.1.11"
-        } else {
-            $trtAbi = "cp314"
-            $trtSha = "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d"
-            $trtRelease = "https://github.com/NevermindNilas/tensorrt-py3.14/releases/download/v10.16.1.11-cp314"
-        }
+        # tensorrt bindings: BFS-built cp314t wheel. Declares Requires-Dist:
+        # tensorrt-cu13-libs==11.1.0.106, so add the NVIDIA index. Bare win_amd64
+        # platform tag. Keep the SHA in sync with TENSORRT_CP314T_SHA256 in
+        # bfs2_installer.py.
+        $trtAbi = "cp314t"
+        $trtSha = "4a6e79b5410e7e22bdb0995de48456baa48d5a6b1cf940b33b07150db34be5bf"
+        $trtRelease = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/tensorrt-wheels-v11.1.0.106"
         if ([string]::IsNullOrWhiteSpace($trtSha)) {
             Write-Host "  NOTE: no prebuilt tensorrt wheel for $trtAbi/win_amd64. TensorRT acceleration unavailable on Python $actualPyMinor (falls back to plain PyTorch)." -ForegroundColor Yellow
         } else {
-            $trtWheelName = "tensorrt-10.16.1.11-cp314-${trtAbi}-win_amd64.whl"
+            $trtWheelName = "tensorrt-11.1.0.106-cp314-${trtAbi}-win_amd64.whl"
             $trtWheel = "$trtRelease/$trtWheelName"
-            Write-Host "  Pre-installing tensorrt 10.16.1.11 ($trtAbi/win_amd64)..." -ForegroundColor Cyan
+            Write-Host "  Pre-installing tensorrt 11.1.0.106 ($trtAbi/win_amd64)..." -ForegroundColor Cyan
             $tmpWheel = Join-Path $env:TEMP $trtWheelName
             $trtDownloaded = $true
             try {
@@ -1413,21 +1399,16 @@ if ($InstallGpu -and $archAMD64) {
             }
         }
 
-        # torch-tensorrt (BFS-repo release for both ABIs). --no-deps: torch + tensorrt
-        # already present. Interpreter tag is always cp314; only the ABI tag differs.
-        if ($actualPyMinor -eq "3.14t") {
-            $ttAbi = "cp314t"
-            $ttSha = "91ded23518f9e0e0135995fe7b65671a120f007702d1d8ba9b373f3a2935cb4a"
-        } else {
-            $ttAbi = "cp314"
-            $ttSha = "32692f14ed24ceb62968c52604f81db3065a713b0d9874841e44a1b282a00198"
-        }
+        # torch-tensorrt: BFS-built cp314t wheel. --no-deps: torch + tensorrt already
+        # present. Keep the SHA in sync with TORCH_TENSORRT_SHA256["cp314t"].
+        $ttAbi = "cp314t"
+        $ttSha = "51d77e435ab78938782796eede0636d533b5c831513bc739471d3ddd5a9f4684"
         if ([string]::IsNullOrWhiteSpace($ttSha)) {
             Write-Host "  NOTE: no torch-tensorrt wheel for $ttAbi/win_amd64. The label-free TensorRT backend is unavailable on Python $actualPyMinor." -ForegroundColor Yellow
         } else {
-            $ttWheelName = "torch_tensorrt-2.12.0-cp314-${ttAbi}-win_amd64.whl"
-            $ttWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/torch-tensorrt-wheels-v2.12.0/$ttWheelName"
-            Write-Host "  Pre-installing torch-tensorrt 2.12.0 ($ttAbi/win_amd64)..." -ForegroundColor Cyan
+            $ttWheelName = "torch_tensorrt-2.14.0-cp314-${ttAbi}-win_amd64.whl"
+            $ttWheel = "https://github.com/derekthirstrup/bfs2-wheels/releases/download/torch-tensorrt-wheels-v2.14.0/$ttWheelName"
+            Write-Host "  Pre-installing torch-tensorrt 2.14.0 ($ttAbi/win_amd64)..." -ForegroundColor Cyan
             $tmpWheel = Join-Path $env:TEMP $ttWheelName
             $ttDownloaded = $true
             try {
@@ -1452,18 +1433,28 @@ if ($InstallGpu -and $archAMD64) {
             }
         }
     } else {
-        # py3.13 (and any version with upstream wheels): resolve the whole stack
-        # from PyPI + the NVIDIA index + the torch index. Default to cu132 (the
-        # repo default; matches _select_torch_index's fallback).
+        # py3.13 / 3.14 (upstream wheels exist): resolve the whole stack
+        # from PyPI + the NVIDIA index + the driver-selected torch index (the one
+        # torch itself came from, so the resolve cannot mix CUDA builds).
         Write-Host "  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)..." -ForegroundColor Cyan
-        & uv pip install "onnx>=1.17" "tensorrt>=10.16.1,<10.17" "torch-tensorrt>=2.12,<2.13" `
+        & uv pip install "onnx>=1.17" "tensorrt>=11.1,<11.2" "torch-tensorrt>=2.14,<2.15" `
             --extra-index-url "https://pypi.nvidia.com" `
-            --extra-index-url "https://download.pytorch.org/whl/cu132" `
+            --extra-index-url $torchCudaIndex `
             --index-strategy unsafe-best-match 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) {
             Write-Host "  Warning: TensorRT stack install failed — continuing without it. Segmentation and label-free will fall back to plain PyTorch (slower, still correct)." -ForegroundColor Yellow
         }
     }
+}
+
+# Meta's dinov3: the backbone code for Cellpose cpdino / cpdino-vitb models (the [cpdino]
+# extra). Not on PyPI, so it installs from the pinned archive (no git needed), exactly as
+# bfs2_installer.py's _install_cpdino_backbone does; keep the SHA equal to DINOV3_ARCHIVE_URL.
+# Non-fatal: without it only cpdino models fail to load.
+Write-Host "  Installing dinov3 (Cellpose cpdino backbone)..." -ForegroundColor Cyan
+& uv pip install "https://github.com/facebookresearch/dinov3/archive/346f38fee679c56a6888f91c51670fae61d364e0.zip" 2>&1 | Write-Host
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  Warning: dinov3 install failed - Cellpose cpdino models will not load; cpsam and other models are unaffected." -ForegroundColor Yellow
 }
 
 $ErrorActionPreference = $oldErrorAction
@@ -1550,29 +1541,11 @@ if ($InstallCp3) {
         Remove-Item -Recurse -Force ".venv-cp3"
     }
 
-    # Create CP3 venv using the same Python as the main environment, minus free-threading:
-    # Cellpose 3 gains nothing from it, and cp314t wheel coverage is far thinner, so a 3.14t
-    # main env would otherwise drag the denoising env onto the same scarce ABI. install.sh
-    # does the same (`CP3_PYTHON="${USED_PYTHON%t}"`). Two shapes reach here: a uv-managed
-    # version string, which carries the suffix, and a resolved interpreter PATH, which ends
-    # in python.exe and so has no "t" to strip -- that one has to be probed and turned back
-    # into a version string, or a free-threaded path would sail through untouched.
-    $cp3Requested = $script:UsedPython
-    if ($cp3Requested -match '^\d+\.\d+t$') {
-        $cp3Requested = $cp3Requested -replace 't$', ''
-    } elseif ((Test-Path $cp3Requested -ErrorAction SilentlyContinue) -and (Test-PythonFreeThreaded $cp3Requested)) {
-        $cp3Ver = & $cp3Requested -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $cp3Ver) {
-            $cp3Requested = "$cp3Ver".Trim()
-        } else {
-            # This branch has already CONFIRMED the interpreter is free-threaded, so
-            # forwarding it would build exactly the cp314t CP3 env this block exists to
-            # prevent. Fall back to the default GIL version and let New-VenvWithFallback
-            # resolve it rather than passing a known-bad interpreter through.
-            Write-Host "  WARNING: could not read the version of $cp3Requested; requesting Python 3.13 for .venv-cp3 instead." -ForegroundColor Yellow
-            $cp3Requested = "3.13"
-        }
-    }
+    # CP3 always runs on Python 3.12 (CP3_PYTHON in bfs2_installer.py), whatever the main
+    # env uses. Cellpose 3 caps numpy<2.1 and numpy 2.0.x ships wheels only through cp312,
+    # so on 3.13, 3.14 or 3.14t the cap forces a from-source numpy build that fails on
+    # Windows. --only-binary below turns any future drift into a fast resolve error.
+    $cp3Requested = "3.12"
     Write-Host "  Creating .venv-cp3 with Python $cp3Requested (main env: $script:UsedPython)..." -ForegroundColor Cyan
     $cp3Params = @{
         VenvPath = ".venv-cp3"
@@ -1593,54 +1566,43 @@ if ($InstallCp3) {
         $ErrorActionPreference = "Continue"
 
         # Install packages - cellpose<4.0 gets Cellpose 3.x
-        & uv pip install --python .venv-cp3 "cellpose>=3.0,<4.0" bioio tifffile numpy psutil 2>&1 | Write-Host
+        & uv pip install --python .venv-cp3 --only-binary numpy,scipy,scikit-image,numba "cellpose>=3.0,<4.0" bioio tifffile numpy psutil 2>&1 | Write-Host
+        $cp3InstallRC = $LASTEXITCODE
 
-        # Install PyTorch for GPU support if requested.
-        # Default to cu132 (CUDA 13.2 - needs NVIDIA driver R580+). If
-        # nvidia-smi reports an older driver, fall back to cu130 (R570+).
+        # Install PyTorch for GPU support if requested, from the driver-matched CUDA index.
         if ($InstallGpu) {
             Write-Host "  Installing PyTorch with CUDA for CP3..." -ForegroundColor Cyan
-            # cu132 has torch==2.12.0+cu132 for cp313; cu130 only goes up to
-            # torch==2.11.0+cu130 for cp313 (NVIDIA/PyTorch stopped backporting
-            # newer torch to CUDA 13.0 once 13.2 shipped).
-            $TorchIndex = "https://download.pytorch.org/whl/cu132"
-            $TorchPkg = "torch==2.12.0"
-            $TorchvisionPkg = "torchvision==0.27.0"
-            $nvSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
-            if ($nvSmi) {
-                $unsupportedDriverMarker = "Unsupported NVIDIA driver for GPU install"
-                try {
-                    $driverLine = (& nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>$null | Select-Object -First 1)
-                    if ($driverLine) {
-                        $driverVer = $driverLine.Trim()
-                        $driverMajor = [int]($driverVer -split '\.')[0]
-                        if ($driverMajor -lt 570) {
-                            Write-Host "    Driver $driverVer < R570 - CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer." -ForegroundColor Red
-                            throw "$unsupportedDriverMarker (requires R570+)."
-                        } elseif ($driverMajor -lt 580) {
-                            Write-Host "    Driver $driverVer < R580 - using cu130 fallback for CP3 (torch 2.11.0)" -ForegroundColor Cyan
-                            $TorchIndex = "https://download.pytorch.org/whl/cu130"
-                            $TorchPkg = "torch==2.11.0"
-                            $TorchvisionPkg = "torchvision==0.26.0"
-                        }
-                    }
-                } catch {
-                    # The unsupported-driver throw above is fatal — rethrow so
-                    # callers (and CI) see the failure. The broad catch is only
-                    # meant to swallow nvidia-smi parse / IO errors, not policy.
-                    if ($_.Exception.Message -like "*$unsupportedDriverMarker*") {
-                        throw
-                    }
-                    Write-Host "    WARNING: Could not parse NVIDIA driver version ($($_.Exception.Message)); defaulting to cu132." -ForegroundColor Yellow
-                }
-            }
-            & uv pip install --python .venv-cp3 $TorchPkg $TorchvisionPkg --index-url $TorchIndex 2>&1 | Write-Host
+            $TorchIndex = Get-TorchCudaIndex
+            $TorchPkg = "torch==2.14.1"
+            $TorchvisionPkg = "torchvision==0.29.1"
+            # --reinstall-package: the Cellpose 3 install above already pulled torch from PyPI
+            # (a CPU build on Windows), which satisfies torch==2.14.1, so without it uv keeps the
+            # CPU wheel and denoising silently runs on the CPU. bfs2_installer.py does the same.
+            & uv pip install --python .venv-cp3 $TorchPkg $TorchvisionPkg --index-url $TorchIndex --reinstall-package torch --reinstall-package torchvision 2>&1 | Write-Host
         } else {
             Write-Host "  Installing PyTorch CPU-only for CP3..." -ForegroundColor Cyan
-            & uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 torch==2.14.1 torchvision==0.29.1 2>&1 | Write-Host
         }
 
+        $cp3TorchRC = $LASTEXITCODE
+
+        # TensorRT for denoise_use_tensorrt: the denoise engine is built INSIDE this env
+        # (denoise_cp3_runner.py -> compile_model_trt), so tensorrt and onnx must be importable
+        # here. torch-tensorrt is not needed. Non-fatal, as in bfs2_installer.py: without it the
+        # runner logs "TensorRT unavailable" and denoises on plain PyTorch.
+        if ($InstallGpu -and $cp3InstallRC -eq 0 -and $cp3TorchRC -eq 0) {
+            Write-Host "  Installing TensorRT stack (onnx, tensorrt) in CP3 environment..." -ForegroundColor Cyan
+            & uv pip install --python .venv-cp3 "onnx>=1.17" "tensorrt>=11.1,<11.2" --extra-index-url "https://pypi.nvidia.com" --index-strategy unsafe-best-match 2>&1 | Write-Host
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "  Warning: TensorRT install in .venv-cp3 failed - denoising will run on plain PyTorch (slower, still correct)." -ForegroundColor Yellow
+            }
+        }
         $ErrorActionPreference = $oldErrorAction
+
+        if ($cp3InstallRC -ne 0 -or $cp3TorchRC -ne 0) {
+            Write-Host "  ERROR: installing Cellpose 3 or PyTorch into .venv-cp3 failed (see the uv output above). Denoising will not be available; re-run with -NoCp3 to skip it." -ForegroundColor Red
+            $InstallCp3 = $false
+        } else {
 
         # Get absolute path to CP3 environment
         $Cp3AbsPath = (Resolve-Path ".venv-cp3").Path
@@ -1663,6 +1625,7 @@ if ($InstallCp3) {
             Set-Content $configFile $content -NoNewline
             Write-Host "  Config updated with CP3 paths" -ForegroundColor Green
         }
+        }
     }
 }
 
@@ -1681,7 +1644,7 @@ try:
     print(f'  CuPy version: {cp.__version__}')
     print(f'  CUDA available: {cp.cuda.is_available()}')
     if cp.cuda.is_available():
-        print(f'  GPU device: {cp.cuda.Device(0).name}')
+        print('  GPU device: ' + cp.cuda.runtime.getDeviceProperties(0)['name'].decode())
         print('  GPU support verified!')
     else:
         print('  Warning: CUDA not available. GPU features disabled.')
@@ -1703,7 +1666,9 @@ print(f'  Python: {sys.version}')
 # Check for free-threading
 if hasattr(sys, '_is_gil_enabled'):
     gil_status = 'disabled' if not sys._is_gil_enabled() else 'enabled'
-    print(f'  GIL: {gil_status} (free-threading build)')
+    import sysconfig
+    build = 'free-threading build' if sysconfig.get_config_var('Py_GIL_DISABLED') else 'standard build'
+    print(f'  GIL: {gil_status} ({build})')
 
 # Test core imports
 try:
@@ -1728,8 +1693,10 @@ print('Installation complete!')
 
 & python -c $verifyScript
 
-# Clean up temporary uv Python/cache directories
-foreach ($tmpDir in @(".uv-python", ".uv-cache")) {
+# Clean up the temporary uv cache. NOT .uv-python: when uv downloaded the interpreter
+# (e.g. 3.14t), that directory IS the base Python .venv and .venv-cp3 launch through,
+# and deleting it leaves "uv trampoline failed to spawn Python child process".
+foreach ($tmpDir in @(".uv-cache")) {
     $tmpPath = Join-Path $RepoRoot $tmpDir
     if (Test-Path $tmpPath) {
         Write-Host "  Cleaning up $tmpDir..." -ForegroundColor Gray
