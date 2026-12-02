@@ -32,6 +32,24 @@ def _fake_trt11(created_flags: list[int]) -> types.ModuleType:
 
     class _Config:
         builder_optimization_level = 0
+        timing_cache = None
+
+        def create_timing_cache(self, data):
+            return types.SimpleNamespace(serialize=lambda: data or b"timings")
+
+        def set_timing_cache(self, cache, ignore_mismatch):
+            self.timing_cache = cache
+            return True
+
+        def get_timing_cache(self):
+            return self.timing_cache
+
+        def set_flag(self, flag):
+            # The only flag a build may set: strict replay of a saved timing cache.
+            assert flag == "ERROR_ON_TIMING_CACHE_MISS"
+
+        def clear_flag(self, flag):
+            pass
 
         def set_memory_pool_limit(self, pool, size):
             pass
@@ -61,7 +79,7 @@ def _fake_trt11(created_flags: list[int]) -> types.ModuleType:
     trt.OnnxParser = lambda network, logger: types.SimpleNamespace(parse_from_file=lambda p: True, num_errors=0)
     trt.MemoryPoolType = types.SimpleNamespace(WORKSPACE=0)
     trt.NetworkDefinitionCreationFlag = types.SimpleNamespace(STRONGLY_TYPED=1)
-    trt.BuilderFlag = types.SimpleNamespace(TF32=5)
+    trt.BuilderFlag = types.SimpleNamespace(TF32=5, ERROR_ON_TIMING_CACHE_MISS="ERROR_ON_TIMING_CACHE_MISS")
     return trt
 
 

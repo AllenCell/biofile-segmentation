@@ -48,6 +48,24 @@ def _fake_trt11(created_flags: list[int]) -> types.ModuleType:
         """No set_flag: a strongly typed build must not need one."""
 
         builder_optimization_level = 0
+        timing_cache = None
+
+        def create_timing_cache(self, data):
+            return types.SimpleNamespace(serialize=lambda: data or b"timings")
+
+        def set_timing_cache(self, cache, ignore_mismatch):
+            self.timing_cache = cache
+            return True
+
+        def get_timing_cache(self):
+            return self.timing_cache
+
+        def set_flag(self, flag):
+            # The only flag a build may set: strict replay of a saved timing cache.
+            assert flag == "ERROR_ON_TIMING_CACHE_MISS"
+
+        def clear_flag(self, flag):
+            pass
 
         def set_memory_pool_limit(self, pool, size):
             pass
@@ -88,7 +106,7 @@ def _fake_trt11(created_flags: list[int]) -> types.ModuleType:
     # TensorRT 11: STRONGLY_TYPED (deprecated, always on) but no EXPLICIT_BATCH;
     # BuilderFlag has no FP16/BF16/INT8/precision-constraint members.
     trt.NetworkDefinitionCreationFlag = types.SimpleNamespace(STRONGLY_TYPED=1)
-    trt.BuilderFlag = types.SimpleNamespace(TF32=5, REFIT=4)
+    trt.BuilderFlag = types.SimpleNamespace(TF32=5, REFIT=4, ERROR_ON_TIMING_CACHE_MISS="ERROR_ON_TIMING_CACHE_MISS")
     return trt
 
 
@@ -105,6 +123,20 @@ def test_build_trt_engine_creates_a_strongly_typed_network(tmp_path: Path, monke
     assert created == [1 << 1]
     assert plan.read_bytes() == b"plan"
     assert "input dtype=DataType.HALF" in caplog.text
+
+
+@pytest.mark.unit
+def test_build_trt_engine_saves_its_timing_cache_and_a_rebuild_replays_it(tmp_path: Path, monkeypatch):
+    """Test that a rebuilt engine reuses the first build's kernel choices (same output)."""
+    monkeypatch.setitem(sys.modules, "tensorrt", _fake_trt11([]))
+    plan = tmp_path / "engine.plan"
+    trt_compile._build_trt_engine(tmp_path / "model.onnx", plan, batch_size=4, bsize=8)
+    assert (tmp_path / "engine.timing").read_bytes() == b"timings"
+
+    # The fake serializes an empty cache as b"timings", so only a replay writes these bytes back.
+    (tmp_path / "engine.timing").write_bytes(b"first build")
+    trt_compile._build_trt_engine(tmp_path / "model.onnx", plan, batch_size=4, bsize=8)
+    assert (tmp_path / "engine.timing").read_bytes() == b"first build"
 
 
 @pytest.mark.unit

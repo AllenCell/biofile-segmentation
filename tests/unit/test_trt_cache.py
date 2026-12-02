@@ -164,3 +164,134 @@ def test_label_free_cache_dir_of_an_engine_only_folder_is_the_folder(
     model_dir = tmp_path / "nucleus"
     model_dir.mkdir()
     assert label_free_trt_cache_dir(model_dir) == model_dir
+
+
+class _FakeConfig:
+    """The timing-cache surface of a TensorRT ``IBuilderConfig``."""
+
+    def __init__(self, accept: bool = True) -> None:
+        self.accept = accept
+        self.cache = b""
+        self.flags: set[str] = set()
+
+    def create_timing_cache(self, data: bytes):
+        return data
+
+    def set_timing_cache(self, cache: bytes, ignore_mismatch: bool) -> bool:
+        assert ignore_mismatch is False
+        if cache and not self.accept:
+            return False
+        self.cache = cache
+        return True
+
+    def set_flag(self, flag: str) -> None:
+        self.flags.add(flag)
+
+    def clear_flag(self, flag: str) -> None:
+        self.flags.discard(flag)
+
+    def get_timing_cache(self):
+        return type("Cache", (), {"serialize": lambda _self: b"new timings"})()
+
+
+class _FakeBuilder:
+    """Builds b"plan"; with ERROR_ON_TIMING_CACHE_MISS set it fails unless the cache covers the graph."""
+
+    def __init__(self, complete: bool = True) -> None:
+        self.complete = complete
+        self.builds: list[tuple[bytes, bool]] = []
+
+    def build_serialized_network(self, network, config: _FakeConfig):
+        strict = "MISS" in config.flags
+        self.builds.append((config.cache, strict))
+        return None if strict and not self.complete else b"plan"
+
+
+_TRT = type("trt", (), {"BuilderFlag": type("BuilderFlag", (), {"ERROR_ON_TIMING_CACHE_MISS": "MISS"})})
+
+
+@pytest.mark.unit
+def test_build_with_no_saved_cache_times_afresh_and_saves_the_cache(tmp_path: Path) -> None:
+    """Test that a first build runs with an empty cache, not strict, and saves its cache."""
+    builder = _FakeBuilder()
+    blob = trt_cache.build_with_timing_cache(_TRT, builder, None, _FakeConfig(), tmp_path / "engine.plan")
+    assert blob == b"plan"
+    assert builder.builds == [(b"", False)]
+    assert (tmp_path / "engine.timing").read_bytes() == b"new timings"
+
+
+@pytest.mark.unit
+def test_build_replays_the_saved_cache_strictly(tmp_path: Path) -> None:
+    """Test that a rebuild replays the earlier build's kernel choices and refuses to re-time any."""
+    (tmp_path / "engine.timing").write_bytes(b"saved timings")
+    config, builder = _FakeConfig(), _FakeBuilder()
+    trt_cache.build_with_timing_cache(_TRT, builder, None, config, tmp_path / "engine.plan")
+    assert builder.builds == [(b"saved timings", True)]
+    assert config.flags == set()
+
+
+@pytest.mark.unit
+def test_build_with_an_incomplete_cache_says_so_and_times_afresh(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Test that a cache missing a layer is reported, and the engine is still built."""
+    (tmp_path / "engine.timing").write_bytes(b"saved timings")
+    builder = _FakeBuilder(complete=False)
+    with caplog.at_level("WARNING", logger=trt_cache.__name__):
+        blob = trt_cache.build_with_timing_cache(_TRT, builder, None, _FakeConfig(), tmp_path / "engine.plan")
+    assert blob == b"plan"
+    assert builder.builds == [(b"saved timings", True), (b"", False)]
+    assert "does not cover every layer" in caplog.text
+
+
+@pytest.mark.unit
+def test_build_drops_a_cache_from_another_gpu_and_says_so(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Test that a cache this GPU cannot use is logged and the build times afresh."""
+    (tmp_path / "engine.timing").write_bytes(b"saved timings")
+    builder = _FakeBuilder()
+    with caplog.at_level("WARNING", logger=trt_cache.__name__):
+        trt_cache.build_with_timing_cache(_TRT, builder, None, _FakeConfig(accept=False), tmp_path / "engine.plan")
+    assert builder.builds == [(b"", False)]
+    assert "different GPU" in caplog.text
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("error", [PermissionError("read-only"), RuntimeError("serialize failed")])
+def test_build_that_cannot_save_its_cache_still_returns_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Test that a failed cache write or serialization is logged and does not fail a good build."""
+
+    def refuse(config, path):
+        raise error
+
+    monkeypatch.setattr(trt_cache, "_save_timing_cache", refuse)
+    with caplog.at_level("WARNING", logger=trt_cache.__name__):
+        blob = trt_cache.build_with_timing_cache(_TRT, _FakeBuilder(), None, _FakeConfig(), tmp_path / "engine.plan")
+    assert blob == b"plan"
+    assert "Cannot save TensorRT timing cache" in caplog.text
+
+
+@pytest.mark.unit
+def test_save_timing_cache_writes_the_cache_and_leaves_no_temp_file(tmp_path: Path) -> None:
+    """Test that the cache lands at its path through a rename, with nothing left beside it."""
+    path = tmp_path / "engine.timing"
+    trt_cache._save_timing_cache(_FakeConfig(), path)
+    assert path.read_bytes() == b"new timings"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["engine.timing"]
+
+
+@pytest.mark.unit
+def test_save_timing_cache_that_fails_leaves_no_temp_file_and_raises(tmp_path: Path) -> None:
+    """Test that a failed write neither replaces the cache nor leaves its temp file behind."""
+
+    class _Broken(_FakeConfig):
+        def get_timing_cache(self):
+            raise RuntimeError("serialize failed")
+
+    path = tmp_path / "engine.timing"
+    path.write_bytes(b"old")
+    with pytest.raises(RuntimeError, match="serialize failed"):
+        trt_cache._save_timing_cache(_Broken(), path)
+    assert path.read_bytes() == b"old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["engine.timing"]

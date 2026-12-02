@@ -583,6 +583,7 @@ def _build_trt_engine(
     """
     import tensorrt as trt
 
+    from bfs2.utils.trt_cache import build_with_timing_cache
     from bfs2.utils.trt_logger import get_trt_logger
 
     trt_logger = get_trt_logger()
@@ -618,7 +619,7 @@ def _build_trt_engine(
         f"input dtype={inp.dtype}, workspace={vram_mb}MB"
     )
 
-    engine_blob = builder.build_serialized_network(network, config)
+    engine_blob = build_with_timing_cache(trt, builder, network, config, plan_path)
     if engine_blob is None:
         raise RuntimeError("TRT engine build failed (returned empty blob)")
 
