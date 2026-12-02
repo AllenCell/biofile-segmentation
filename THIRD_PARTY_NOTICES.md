@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.42.2
+# Third-party software notices — BFS2 2.43.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-11-26  
+Generated: 2026-12-02  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=d2561803ff30d433b35a0ef2b483676128133898f9cb8091df7e74161155de82 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=a40d5763c55d19e26643871f0cea79b24a19cc480ac3de0bc4d73627fccbe06c options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -55,13 +55,12 @@ release, it will be provided on request.
 
 - rangehttpserver 1.4.0 — <https://github.com/danvk/RangeHTTPServer/>
 
-### Apache-2.0  (32)
+### Apache-2.0  (31)
 
 - aiobotocore 3.10.0 — <https://github.com/aio-libs/aiobotocore>
 - aiosignal 1.4.0 — declared as "Apache 2.0" — <https://gitter.im/aio-libs/Lobby>
 - asttokens 3.0.2 — declared as "Apache 2.0" — <https://asttokens.readthedocs.io/en/latest/index.html>
 - botocore 1.43.117 — <https://github.com/boto/botocore>
-- cmake 4.4.5 — declared as "Apache 2.0" — <https://cmake.org>
 - cuda-pathfinder 1.9.1 — <https://github.com/NVIDIA/cuda-python>
 - deprecation 2.1.0 — declared as "Apache 2" — <https://github.com/briancurtin/deprecation>
 - fire 0.7.1 — <https://github.com/google/python-fire>
@@ -74,7 +73,7 @@ release, it will be provided on request.
 - msgpack 1.2.4 — <https://msgpack.org/>
 - multidict 7.2.1 — <https://github.com/aio-libs/multidict>
 - opencv-python-headless 5.1.0.95 — declared as "Apache 2.0" — <https://github.com/opencv/opencv-python>
-- opentelemetry-api 1.45.2 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
+- opentelemetry-api 1.45.3 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
 - propcache 0.5.4 — <https://matrix.to/#/#aio-libs:matrix.org>
 - pyarrow 26.0.1 — <https://arrow.apache.org/>
 - pydeck 0.9.3 — declared as "Apache License 2.0" — <https://github.com/visgl/deck.gl/tree/master/bindings/pydeck>
@@ -83,8 +82,8 @@ release, it will be provided on request.
 - retrying 1.4.2 — <https://github.com/groodt/retrying>
 - segment-anything 1.0 — not declared by the package; read from <https://pypi.org/project/segment-anything/1.0/>
 - sortedcontainers 2.4.0 — declared as "Apache 2.0" — <http://www.grantjenks.com/docs/sortedcontainers/>
-- streamlit 1.67.0 — <https://streamlit.io>
-- tornado 6.6.1 — <https://github.com/tornadoweb/tornado>
+- streamlit 1.68.0 — <https://streamlit.io>
+- tornado 6.6.2 — <https://github.com/tornadoweb/tornado>
 - tzdata 2026.6 — <https://github.com/python/tzdata>
 - watchdog 7.1.1 — <https://github.com/gorakhargosh/watchdog/>
 - xarray 2026.9.0 — <https://xarray.dev/>
@@ -93,6 +92,10 @@ release, it will be provided on request.
 ### Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib  (1)
 
 - torch 2.15.0+cu134 — <https://pytorch.org>
+
+### Apache-2.0 AND BSD-3-Clause  (1)
+
+- cmake 4.5.1 — <https://cmake.org>
 
 ### Apache-2.0 AND MIT  (1)
 
@@ -104,14 +107,14 @@ release, it will be provided on request.
 
 ### Apache-2.0 OR BSD-3-Clause  (1)
 
-- cryptography 50.0.2 — <https://github.com/pyca/cryptography>
+- cryptography 51.0.0 — <https://github.com/pyca/cryptography>
 
 ### BSD (clause count not declared)  (39)
 
 - altair 6.3.0 — declared as "BSD License" — <https://github.com/vega/altair>
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
-- bioio 3.7.1 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
-- bioio-base 3.6.0 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
+- bioio 4.0.1 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
+- bioio-base 4.0.2 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
 - cachey 0.2.1 — declared as "BSD" — <http://github.com/dask/cachey/>
 - cellpose 4.2.1.1 — declared as "BSD" — <https://github.com/MouseLand/cellpose>
 - centrosome 1.3.4 — declared as "BSD" — <https://github.com/CellProfiler/centrosome>
@@ -151,11 +154,11 @@ release, it will be provided on request.
 ### BSD-2-Clause  (8)
 
 - ImageIO 2.38.2 — <https://github.com/imageio/imageio>
-- imageio-ffmpeg 0.8.1 — <https://github.com/imageio/imageio-ffmpeg>
+- imageio-ffmpeg 0.8.2 — <https://github.com/imageio/imageio-ffmpeg>
 - locket 1.0.0 — <http://github.com/mwilliamson/locket.py>
 - ome-zarr 0.21.0 — <https://github.com/ome/ome-zarr-py>
 - Pygments 2.21.0 — <https://pygments.org>
-- pynndescent 0.7.0 — <http://github.com/lmcinnes/pynndescent>
+- pynndescent 0.8.0 — <http://github.com/lmcinnes/pynndescent>
 - tblib 3.2.2 — <https://github.com/ionelmc/python-tblib>
 - wrapt 2.5.2 — <https://github.com/GrahamDumpleton/wrapt>
 
@@ -174,8 +177,8 @@ release, it will be provided on request.
 - Flask 3.1.3 — <https://github.com/pallets/flask/>
 - flexparser 0.4 — <https://github.com/hgrecco/flexparser>
 - fsspec 2026.9.0 — <https://github.com/fsspec/filesystem_spec>
-- httpcore2 2.16.2 — <https://github.com/pydantic/httpx2>
-- httpx2 2.16.2 — <https://github.com/pydantic/httpx2>
+- httpcore2 2.17.0 — <https://github.com/pydantic/httpx2>
+- httpx2 2.17.0 — <https://github.com/pydantic/httpx2>
 - idna 3.20 — <https://github.com/kjd/idna>
 - imagecodecs 2026.11.11 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
@@ -184,11 +187,11 @@ release, it will be provided on request.
 - joblib 1.6.0 — <https://joblib.readthedocs.io>
 - jupyter_core 5.9.1 — <https://jupyter.org>
 - lazy-loader 0.6 — <https://github.com/scientific-python/lazy-loader>
-- lxml 6.1.3 — <https://github.com/lxml/lxml>
+- lxml 6.2.1 — <https://github.com/lxml/lxml>
 - MarkupSafe 3.0.4 — <https://github.com/pallets/markupsafe/>
 - matplotlib-inline 0.2.2 — <https://github.com/ipython/matplotlib-inline>
 - mrc 0.4.0 — <https://github.com/tlambert03/mrc>
-- msgspec 0.22.0 — <https://msgspec.dev>
+- msgspec 0.23.0 — <https://msgspec.dev>
 - napari 0.10.0 — <https://napari.org>
 - napari-console 0.1.5 — <https://github.com/napari/napari-console>
 - napari-matplotlib 3.0.2 — <https://github.com/matplotlib/napari-matplotlib/issues>
@@ -196,10 +199,10 @@ release, it will be provided on request.
 - napari-plugin-manager 0.1.12 — <https://github.com/napari/napari-plugin-manager>
 - napari-resources 1.0.1 — <https://github.com/napari/napari-resources>
 - napari-svg 0.2.1 — declared as "BSD-3" — <https://github.com/napari/napari-svg>
-- nd2 0.12.0 — declared as "BSD 3-Clause License" — <https://github.com/tlambert03/nd2>
+- nd2 0.12.1 — declared as "BSD 3-Clause License" — <https://github.com/tlambert03/nd2>
 - networkx 3.7 — <https://networkx.org/>
 - npe2 0.10.2 — <https://github.com/napari/npe2>
-- pandas 3.1.1 — <https://pandas.pydata.org>
+- pandas 3.1.2 — <https://pandas.pydata.org>
 - Pint 0.26.2 — <https://github.com/hgrecco/pint>
 - pooch 1.9.0 — <https://www.fatiando.org/pooch>
 - protobuf 7.36.2 — declared as "3-Clause BSD License" — <https://developers.google.com/protocol-buffers/>
@@ -212,14 +215,14 @@ release, it will be provided on request.
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
-- semver 3.1.3 — <https://github.com/python-semver/python-semver>
+- semver 3.2.0 — <https://github.com/python-semver/python-semver>
 - sse-starlette 3.7.1 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
-- tifffile 2026.11.16 — <https://github.com/cgohlke/tifffile/issues>
+- tifffile 2026.11.26 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
-- uvicorn 0.54.0 — <https://uvicorn.dev/>
+- uvicorn 0.55.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
 - websockets 17.4 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
@@ -265,8 +268,8 @@ release, it will be provided on request.
 
 ### LICENSE AGREEMENT FOR NVIDIA SOFTWARE DEVELOPMENT KITS  (2)
 
-- nvidia-libnvcomp-cu13 6.0.0.12 — <https://developer.nvidia.com/nvcomp>
-- nvidia-nvcomp-cu13 6.0.0.12 — <https://developer.nvidia.com/nvcomp>
+- nvidia-libnvcomp-cu13 6.1.0.15 — <https://developer.nvidia.com/nvcomp>
+- nvidia-nvcomp-cu13 6.1.0.15 — <https://developer.nvidia.com/nvcomp>
 
 ### MIT  (94)
 
@@ -279,17 +282,17 @@ release, it will be provided on request.
 - bioio-dv 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
 - bioio-nd2 3.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
 - bioio-ome-tiff 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
-- bioio-ome-zarr 4.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
+- bioio-ome-zarr 4.1.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
 - bioio-tifffile 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
 - blinker 1.9.0 — declared as "MIT License" — <https://github.com/pallets-eco/blinker/>
-- bottle 0.13.4 — <https://github.com/bottlepy/bottle>
+- bottle 0.13.5 — <https://github.com/bottlepy/bottle>
 - build 1.6.1 — <https://build.pypa.io>
 - charset-normalizer 3.5.3 — <https://github.com/jawah/charset_normalizer>
 - choreographer 1.4.0 — <https://github.com/plotly/choreographer>
 - clr_loader 0.3.1 — not declared by the package; read from <https://github.com/pythonnet/clr-loader/blob/v0.3.1/LICENSE> — <https://github.com/pythonnet/clr-loader>
 - cp_measure 0.2.0 — not declared by the package; read from <https://github.com/afermg/cp_measure/blob/v0.2.0/LICENSE> — <https://github.com/afermg/cp_measure>
 - cupy-cuda13x 14.2.0 — <https://cupy.dev/>
-- dash 4.5.1 — <https://github.com/plotly/dash>
+- dash 4.5.2 — <https://github.com/plotly/dash>
 - dash-iconify 0.1.2 — <https://github.com/snehilvj/dash-iconify>
 - dash_ag_grid 35.3.0 — <https://github.com/plotly/dash-ag-grid>
 - dash_dynamic_grid_layout 0.1.3
@@ -302,7 +305,7 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.165.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.3.1 — <https://github.com/tox-dev/filelock>
+- filelock 4.3.2 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
@@ -322,14 +325,14 @@ release, it will be provided on request.
 - mcp-types 2.3.0 — <https://modelcontextprotocol.io>
 - mdurl 0.1.2 — declared as "MIT License" — <https://github.com/executablebooks/mdurl>
 - napari-plugin-engine 0.2.1 — <https://github.com/napari/napari-plugin-engine>
-- narwhals 2.29.0 — <https://github.com/narwhals-dev/narwhals>
+- narwhals 2.30.0 — <https://github.com/narwhals-dev/narwhals>
 - natsort 8.4.0 — <https://github.com/SethMMorton/natsort>
 - numcodecs 0.17.1 — <https://github.com/zarr-developers/numcodecs>
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
 - ome-zarr-models 1.9.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.7 — <https://github.com/davidhalter/parso>
 - pip 26.3 — <https://pip.pypa.io/>
-- platformdirs 4.14.8 — <https://github.com/tox-dev/platformdirs>
+- platformdirs 4.14.9 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.2.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -360,8 +363,8 @@ release, it will be provided on request.
 - validators 0.36.0 — <https://python-validators.github.io/validators>
 - wcwidth 0.9.5 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
-- xmltodict 1.0.4 — <https://github.com/martinblech/xmltodict>
-- xsdata 26.11 — <https://github.com/tefra/xsdata>
+- xmltodict 1.0.5 — <https://github.com/martinblech/xmltodict>
+- xsdata 26.11.1 — <https://github.com/tefra/xsdata>
 - zarr 3.4.2 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.2 — <https://github.com/jaraco/zipp>
 
@@ -1731,7 +1734,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### bioio 3.7.1 — licenses/LICENSE
+### bioio 4.0.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1764,7 +1767,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-base 3.6.0 — licenses/LICENSE
+### bioio-base 4.0.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1896,7 +1899,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-zarr 4.0.0 — licenses/LICENSE
+### bioio-ome-zarr 4.1.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -2234,7 +2237,7 @@ one at http://mozilla.org/MPL/2.0/.
 ***** END LICENSE BLOCK *****
 ```
 
-### bottle 0.13.4 — licenses/LICENSE
+### bottle 0.13.5 — licenses/LICENSE
 
 ```text
 Copyright (c) 2009-2024, Marcel Hellkamp.
@@ -2574,17 +2577,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### cmake 4.4.5 — licenses/AUTHORS.rst
-
-```text
-=======
-Credits
-=======
-
-Please see the GitHub project page at https://github.com/scikit-build/cmake-python-distributions/graphs/contributors
-```
-
-### cmake 4.4.5 — licenses/LICENSE_Apache_20
+### cmake 4.5.1 — licenses/LICENSE_Apache_20
 
 ```text
 Apache License
@@ -2780,31 +2773,133 @@ third-party archives.
    limitations under the License.
 ```
 
-### cmake 4.4.5 — licenses/LICENSE_BSD_3
+### cmake 4.5.1 — licenses/cmake-licenses/CONTRIBUTORS.rst
 
 ```text
-CMake is distributed under the OSI-approved BSD 3-clause License:
+Contributors
+************
 
-CMake - Cross Platform Makefile Generator
-Copyright 2000-2014 Kitware, Inc.
-Copyright 2000-2011 Insight Software Consortium
-All rights reserved.
+The following individuals and institutions are among the contributors:
+
+* `Aaron C. Meadows <mailto:cmake@shadowguarddev.com>`__
+* `Adriaan de Groot <mailto:groot@kde.org>`__
+* `Aleksey Avdeev <mailto:solo@altlinux.ru>`__
+* `Alexander Neundorf <mailto:neundorf@kde.org>`__
+* `Alexander Smorkalov <mailto:alexander.smorkalov@itseez.com>`__
+* `Alexey Sokolov <mailto:sokolov@google.com>`__
+* `Alex Merry <mailto:alex.merry@kde.org>`__
+* `Alex Turbov <mailto:i.zaufi@gmail.com>`__
+* `Andreas Pakulat <mailto:apaku@gmx.de>`__
+* `Andreas Schneider <mailto:asn@cryptomilk.org>`__
+* `André Rigland Brodtkorb <mailto:Andre.Brodtkorb@ifi.uio.no>`__
+* Axel Huebl, Helmholtz-Zentrum Dresden - Rossendorf
+* Benjamin Eikel
+* `Bjoern Ricks <mailto:bjoern.ricks@gmail.com>`__
+* `Brad Hards <mailto:bradh@kde.org>`__
+* Christopher Harvey
+* `Christoph Grüninger <mailto:foss@grueninger.de>`__
+* `Clement Creusot <mailto:creusot@cs.york.ac.uk>`__
+* `Daniel Blezek <mailto:blezek@gmail.com>`__
+* `Daniel Pfeifer <mailto:daniel@pfeifer-mail.de>`__
+* `Dawid Wróbel <mailto:me@dawidwrobel.com>`__
+* `Enrico Scholz <mailto:enrico.scholz@informatik.tu-chemnitz.de>`__
+* `Eran Ifrah <mailto:eran.ifrah@gmail.com>`__
+* Esben Mose Hansen, Ange Optimization ApS
+* `Geoffrey Viola <mailto:geoffrey.viola@asirobots.com>`__
+* `Georg Brandl <mailto:georg@python.org>`__
+* `Google Inc <https://www.google.com/>`__
+* Gregor Jasny
+* `Helio Chissini de Castro <mailto:helio@kde.org>`__
+* `Ilya Lavrenov <mailto:ilya.lavrenov@itseez.com>`__
+* `Insight Software Consortium <https://insightsoftwareconsortium.org/>`__
+* `Intel Corporation <https://www.intel.com/>`__
+* Jan Woetzel
+* `Jordan Williams <mailto:jordan@jwillikers.com>`__
+* Julien Schueller
+* `Kelly Thompson <mailto:kgt@lanl.gov>`__
+* `Konstantin Podsvirov <mailto:konstantin@podsvirov.su>`__
+* `Laurent Montel <mailto:montel@kde.org>`__
+* `Mario Bensi <mailto:mbensi@ipsquad.net>`__
+* `Martin Gräßlin <mailto:mgraesslin@kde.org>`__
+* `Mathieu Malaterre <mailto:mathieu.malaterre@gmail.com>`__
+* Matthaeus G. Chajdas
+* `Matthias Kretz <mailto:kretz@kde.org>`__
+* `Matthias Maennich <mailto:matthias@maennich.net>`__
+* `Michael Hirsch, Ph.D. <https://www.scivision.dev/>`__
+* Michael Stürmer
+* Miguel A. Figueroa-Villanueva
+* `Mike Durso <mailto:rbprogrammer@gmail.com>`__
+* Mike Jackson
+* `Mike McQuaid <mailto:mike@mikemcquaid.com>`__
+* `Nicolas Bock <mailto:nicolasbock@gmail.com>`__
+* `Nicolas Despres <mailto:nicolas.despres@gmail.com>`__
+* `Nikita Krupen'ko <mailto:krnekit@gmail.com>`__
+* `NVIDIA Corporation <https://www.nvidia.com/>`__
+* `OpenGamma Ltd. <https://opengamma.com/>`__
+* `Patrick Stotko <mailto:stotko@cs.uni-bonn.de>`__
+* `Per Øyvind Karlsen <mailto:peroyvind@mandriva.org>`__
+* `Peter Collingbourne <mailto:peter@pcc.me.uk>`__
+* `Petr Gotthard <mailto:gotthard@honeywell.com>`__
+* `Philip Lowman <mailto:philip@yhbt.com>`__
+* `Philippe Proulx <mailto:pproulx@efficios.com>`__
+* `Qualcomm Technologies, Inc. <https://www.qualcomm.com>`__
+* Raffi Enficiaud, Max Planck Society
+* Raumfeld
+* `Roger Leigh <mailto:rleigh@codelibre.net>`__
+* `Rolf Eike Beer <mailto:eike@sf-mail.de>`__
+* `Roman Donchenko <mailto:roman.donchenko@itseez.com>`__
+* `Roman Kharitonov <mailto:roman.kharitonov@itseez.com>`__
+* Ruslan Baratov
+* `Sebastian Holtermann <mailto:sebholt@xwmw.org>`__
+* `Stephen Kelly <mailto:steveire@gmail.com>`__
+* `Sylvain Joubert <mailto:joubert.sy@gmail.com>`__
+* `The Khronos Group <https://www.Khronos.org/>`__
+* `The Qt Company Ltd. <https://www.qt.io/>`__
+* `Thomas Sondergaard <mailto:ts@medical-insight.com>`__
+* `Tobias Hunger <mailto:tobias.hunger@qt.io>`__
+* `Todd Gamblin <mailto:tgamblin@llnl.gov>`__
+* Tristan Carel
+* `University of Dundee <https://www.dundee.ac.uk/>`__
+* Vadim Zhukov
+* `Will Dicharry <mailto:wdicharry@stellarscience.com>`__
+
+See version control history for details of individual contributions.
+
+Copyright
+=========
+
+The accompanying `LICENSE.rst`_ notice applies to distributions of CMake
+in source and binary form.  We do not require any formal copyright
+assignment or contributor license agreement.  Any contributions
+intentionally sent upstream are presumed to be offered under terms
+of the OSI-approved BSD 3-clause License.
+
+Third-party software packages supplied with CMake under compatible
+licenses provide their own copyright notices documented in corresponding
+subdirectories or source files.
+
+.. _`LICENSE.rst`: LICENSE.rst
+```
+
+### cmake 4.5.1 — licenses/cmake-licenses/LICENSE.rst
+
+```text
+Copyright 2000-2026 Kitware, Inc. and `Contributors <CONTRIBUTORS.rst>`_
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions
 are met:
 
 * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
+  notice, this list of conditions and the following disclaimer.
 
 * Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
 
-* Neither the names of Kitware, Inc., the Insight Software Consortium,
-nor the names of their contributors may be used to endorse or promote
-products derived from this software without specific prior written
-permission.
+* Neither the name of Kitware, Inc. nor the names of Contributors
+  may be used to endorse or promote products derived from this
+  software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
@@ -2945,7 +3040,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### cryptography 50.0.2 — licenses/LICENSE
+### cryptography 51.0.0 — licenses/LICENSE
 
 ```text
 This software is made available under the terms of *either* of the licenses
@@ -2953,7 +3048,7 @@ found in LICENSE.APACHE or LICENSE.BSD. Contributions to cryptography are made
 under the terms of *both* these licenses.
 ```
 
-### cryptography 50.0.2 — licenses/LICENSE.APACHE
+### cryptography 51.0.0 — licenses/LICENSE.APACHE
 
 ```text
 
@@ -3160,7 +3255,7 @@ under the terms of *both* these licenses.
    limitations under the License.
 ```
 
-### cryptography 50.0.2 — licenses/LICENSE.BSD
+### cryptography 51.0.0 — licenses/LICENSE.BSD
 
 ```text
 Copyright (c) Individual contributors.
@@ -3596,7 +3691,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### dash 4.5.1 — licenses/LICENSE
+### dash 4.5.2 — licenses/LICENSE
 
 ```text
 MIT License
@@ -4209,7 +4304,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.3.1 — licenses/LICENSE
+### filelock 4.3.2 — licenses/LICENSE
 
 ```text
 MIT License
@@ -6153,7 +6248,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### httpcore2 2.16.2 — licenses/LICENSE.md
+### httpcore2 2.17.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6186,7 +6281,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### httpx2 2.16.2 — licenses/LICENSE.md
+### httpx2 2.17.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6333,7 +6428,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### imageio-ffmpeg 0.8.1 — licenses/LICENSE
+### imageio-ffmpeg 0.8.2 — licenses/LICENSE
 
 ```text
 BSD 2-Clause License
@@ -7787,7 +7882,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### lxml 6.1.3 — licenses/LICENSE.txt
+### lxml 6.2.1 — licenses/LICENSE.txt
 
 ```text
 BSD 3-Clause License
@@ -7823,7 +7918,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### lxml 6.1.3 — licenses/LICENSES.txt
+### lxml 6.2.1 — licenses/LICENSES.txt
 
 ```text
 lxml is copyright Infrae and distributed under the BSD license (see
@@ -9753,7 +9848,7 @@ Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
    limitations under the License.
 ```
 
-### msgspec 0.22.0 — licenses/LICENSE
+### msgspec 0.23.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2021, Jim Crist-Harif
@@ -10278,7 +10373,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### narwhals 2.29.0 — licenses/LICENSE.md
+### narwhals 2.30.0 — licenses/LICENSE.md
 
 ```text
 MIT License
@@ -10328,7 +10423,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### nd2 0.12.0 — licenses/LICENSE
+### nd2 0.12.1 — licenses/LICENSE
 
 ```text
 Copyright (c) 2021 Talley Lambert
@@ -13629,7 +13724,7 @@ worldwide. This software is distributed without any warranty.
 See <http://creativecommons.org/publicdomain/zero/1.0/>.
 ```
 
-### nvidia-libnvcomp-cu13 6.0.0.12 — licenses/LICENSE
+### nvidia-libnvcomp-cu13 6.1.0.15 — licenses/LICENSE
 
 ```text
 LICENSE AGREEMENT FOR NVIDIA SOFTWARE DEVELOPMENT KITS
@@ -13779,7 +13874,7 @@ If the distribution terms in this Agreement are not suitable for your organizati
 (v. April 26, 2022)
 ```
 
-### nvidia-libnvcomp-cu13 6.0.0.12 — licenses/NOTICE
+### nvidia-libnvcomp-cu13 6.1.0.15 — licenses/NOTICE
 
 ```text
 ## For ANS Enhancements
@@ -14144,7 +14239,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### nvidia-nvcomp-cu13 6.0.0.12 — licenses/LICENSE
+### nvidia-nvcomp-cu13 6.1.0.15 — licenses/LICENSE
 
 ```text
 LICENSE AGREEMENT FOR NVIDIA SOFTWARE DEVELOPMENT KITS
@@ -14294,7 +14389,7 @@ If the distribution terms in this Agreement are not suitable for your organizati
 (v. April 26, 2022)
 ```
 
-### nvidia-nvcomp-cu13 6.0.0.12 — licenses/NOTICE
+### nvidia-nvcomp-cu13 6.1.0.15 — licenses/NOTICE
 
 ```text
 ## For ANS Enhancements
@@ -18438,7 +18533,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### opentelemetry-api 1.45.2 — licenses/LICENSE
+### opentelemetry-api 1.45.3 — licenses/LICENSE
 
 ```text
                                  Apache License
@@ -18862,7 +18957,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSE
+### pandas 3.1.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -18898,7 +18993,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/BOTTLENECK_LICENCE
+### pandas 3.1.2 — licenses/LICENSES/BOTTLENECK_LICENCE
 
 ```text
 Copyright (c) 2010-2019 Keith Goodman
@@ -18928,7 +19023,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/DATEUTIL_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/DATEUTIL_LICENSE
 
 ```text
 Copyright 2017- Paul Ganssle <paul@ganssle.io>
@@ -18987,7 +19082,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The above BSD License Applies to all code, even that also covered by Apache 2.0.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/HAVEN_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/HAVEN_LICENSE
 
 ```text
 # MIT License
@@ -19013,7 +19108,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/HAVEN_MIT
+### pandas 3.1.2 — licenses/LICENSES/HAVEN_MIT
 
 ```text
 Based on http://opensource.org/licenses/MIT
@@ -19050,7 +19145,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/KLIB_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/KLIB_LICENSE
 
 ```text
 The MIT License
@@ -19078,7 +19173,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/MUSL_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/MUSL_LICENSE
 
 ```text
 musl as a whole is licensed under the following standard MIT license:
@@ -19276,7 +19371,7 @@ permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/NUMPY_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/NUMPY_LICENSE
 
 ```text
 Copyright (c) 2005-2023, NumPy Developers.
@@ -19311,7 +19406,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/PACKAGING_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/PACKAGING_LICENSE
 
 ```text
 
@@ -19518,7 +19613,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/PSF_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/PSF_LICENSE
 
 ```text
 A. HISTORY OF THE SOFTWARE
@@ -19802,7 +19897,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/PYPERCLIP_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/PYPERCLIP_LICENSE
 
 ```text
 Copyright (c) 2014, Al Sweigart
@@ -19834,7 +19929,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/PYUPGRADE_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/PYUPGRADE_LICENSE
 
 ```text
 Copyright (c) 2017 Anthony Sottile
@@ -19858,7 +19953,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/SAS7BDAT_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/SAS7BDAT_LICENSE
 
 ```text
 Copyright (c) 2015-2019 Jared Hobbs
@@ -19882,7 +19977,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/STATSBASE_JL_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/STATSBASE_JL_LICENSE
 
 ```text
 StatsBase.jl is licensed under the MIT License:
@@ -19910,7 +20005,7 @@ StatsBase.jl is licensed under the MIT License:
 > WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/ULTRAJSON_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/ULTRAJSON_LICENSE
 
 ```text
 Developed by ESN, an Electronic Arts Inc. studio.
@@ -20029,7 +20124,7 @@ https://opensource.apple.com/source/tcl/tcl-14/tcl/license.terms
   terms specified in this license.
 ```
 
-### pandas 3.1.1 — licenses/LICENSES/XSIMD_LICENSE
+### pandas 3.1.2 — licenses/LICENSES/XSIMD_LICENSE
 
 ```text
 Copyright (c) 2016, Johan Mabille, Sylvain Corlay, Wolf Vollprecht and Martin Renou
@@ -20063,7 +20158,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.1 — licenses/subprojects/fast_float-8.2.10/LICENSE-APACHE
+### pandas 3.1.2 — licenses/subprojects/fast_float-8.2.10/LICENSE-APACHE
 
 ```text
                                  Apache License
@@ -20258,7 +20353,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### pandas 3.1.1 — licenses/subprojects/fast_float-8.2.10/LICENSE-BOOST
+### pandas 3.1.2 — licenses/subprojects/fast_float-8.2.10/LICENSE-BOOST
 
 ```text
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -20286,7 +20381,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### pandas 3.1.1 — licenses/subprojects/fast_float-8.2.10/LICENSE-MIT
+### pandas 3.1.2 — licenses/subprojects/fast_float-8.2.10/LICENSE-MIT
 
 ```text
 MIT License
@@ -24348,7 +24443,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.14.8 — licenses/LICENSE
+### platformdirs 4.14.9 — licenses/LICENSE
 
 ```text
 MIT License
@@ -28646,7 +28741,7 @@ This product includes software developed at
 Carl Zeiss Microscopy GmbH – (https://www.zeiss.com/microscopy/int/home.html)
 ```
 
-### pynndescent 0.7.0 — licenses/LICENSE
+### pynndescent 0.8.0 — licenses/LICENSE
 
 ```text
 BSD 2-Clause License
@@ -33033,7 +33128,7 @@ Public License instead of this License.  But first, please read
    limitations under the License.
 ```
 
-### semver 3.1.3 — licenses/LICENSE.txt
+### semver 3.2.0 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2013, Konstantine Rybnikov
@@ -35216,7 +35311,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### tifffile 2026.11.16 — licenses/LICENSE
+### tifffile 2026.11.26 — licenses/LICENSE
 
 ```text
 BSD-3-Clause license
@@ -39299,7 +39394,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### tornado 6.6.1 — licenses/LICENSE
+### tornado 6.6.2 — licenses/LICENSE
 
 ```text
 
@@ -40363,7 +40458,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### uvicorn 0.54.0 — licenses/LICENSE.md
+### uvicorn 0.55.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).
@@ -41138,7 +41233,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xmltodict 1.0.4 — licenses/LICENSE
+### xmltodict 1.0.5 — licenses/LICENSE
 
 ```text
 Copyright (C) 2012 Martin Blech and individual contributors.
@@ -41150,7 +41245,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### xsdata 26.11 — licenses/LICENSE
+### xsdata 26.11.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -41176,7 +41271,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xsdata 26.11 — licenses/THIRD_PARTY_LICENSES.md
+### xsdata 26.11.1 — licenses/THIRD_PARTY_LICENSES.md
 
 ```text
 # Third-party licenses
