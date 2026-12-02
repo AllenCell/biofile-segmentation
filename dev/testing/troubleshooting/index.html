@@ -235,7 +235,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../code-signing/#2-obtaining-a-certificate">2. Obtaining a certificate</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../code-signing/#it-has-to-go-through-the-institute-not-an-individual">It has to go through the institute, not an individual</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../code-signing/#an-organization-or-an-individual-developer">An organization or an individual developer</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../code-signing/#ask-it-two-questions-first">Ask IT two questions first</a>
     </li>
@@ -1598,7 +1598,7 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../coverage-reports/#what-is-coverage">What is Coverage?</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../coverage-reports/#coverage-targets">Coverage Targets</a>
+    <li class="toctree-l3"><a class="reference internal" href="../coverage-reports/#coverage-gates">Coverage Gates</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
     </li>
@@ -1624,13 +1624,9 @@
                 </li>
                 <li class="toctree-l2"><a class="reference internal" href="../gui-testing/">GUI Testing</a>
     <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#testing-the-streamlit-app">Testing the Streamlit App</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#streamlit-apptest">Streamlit AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#selenium-webdriver">Selenium WebDriver</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#testing-napari-qt-widgets">Testing Napari / Qt Widgets</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#best-practices">Best Practices</a>
     </li>
@@ -3253,18 +3249,28 @@
 <h2 id="test-execution-failures">Test Execution Failures<a class="headerlink" href="#test-execution-failures" title="Permanent link">&para;</a></h2>
 <h3 id="import-error-in-tests">Import Error in Tests<a class="headerlink" href="#import-error-in-tests" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="ne">ImportError</span><span class="p">:</span> <span class="n">cannot</span> <span class="kn">import</span><span class="w"> </span><span class="nn">name</span> <span class="s1">'run_crop'</span> <span class="kn">from</span><span class="w"> </span><span class="s1">'BFS.preprocessing.crop'</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="ne">ImportError</span><span class="p">:</span> <span class="n">cannot</span> <span class="kn">import</span><span class="w"> </span><span class="nn">name</span> <span class="s1">'apply_crop_to_volume'</span> <span class="kn">from</span><span class="w"> </span><span class="s1">'bfs2.preprocessing.crop'</span>
 </code></pre></div></p>
 <p><strong>Solution 1: Install package in editable mode</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># Ensure you're in project root</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="nb">cd</span><span class="w"> </span>BFS
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># Ensure you're in the repo root (the directory holding pyproject.toml)</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="nb">cd</span><span class="w"> </span>/path/to/BFS
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>
 <a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="c1"># Install in editable mode</span>
 <a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
 <a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="c1"># Verify installation</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from BFS.preprocessing import crop; print('OK')"</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="c1"># Verify installation - and verify WHICH checkout it resolved to</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import bfs2; print(bfs2.__file__)"</span>
 </code></pre></div></p>
+<div class="admonition warning">
+<p class="admonition-title">The editable install may point at a different clone</p>
+<p><code>bfs2</code> is installed editable, and its <code>.pth</code> points at whichever clone was
+last <code>pip install -e</code>'d. Running from anywhere outside this repo can import
+a <em>different</em> checkout, so a test appears to pass against code you never
+changed. Always run <code>pytest</code> / <code>python -c</code> from the repo root (cwd wins on
+<code>sys.path</code>) and check <code>bfs2.__file__</code> before trusting a result.</p>
+<p>Note there is no importable <code>BFS</code> package — <code>BFS.py</code> at the repo root is the
+Streamlit entrypoint script, and <code>import BFS</code> executes it.</p>
+</div>
 <p><strong>Solution 2: Check PYTHONPATH</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># Add project root to PYTHONPATH</span>
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"/path/to/BFS:</span><span class="nv">$PYTHONPATH</span><span class="s2">"</span>
@@ -3278,7 +3284,7 @@
 <a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>conda<span class="w"> </span>info<span class="w"> </span>--envs
 <a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>
 <a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="c1"># Activate correct environment</span>
-<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w">     </span><span class="c1"># main env; bfs2-cp3 is the Cellpose 3 denoise env</span>
 </code></pre></div></p>
 <hr />
 <h3 id="assertion-failures">Assertion Failures<a class="headerlink" href="#assertion-failures" title="Permanent link">&para;</a></h3>
@@ -3481,17 +3487,17 @@ Fixture is recreated too often or shared unexpectedly.</p>
 <h2 id="import-and-module-issues">Import and Module Issues<a class="headerlink" href="#import-and-module-issues" title="Permanent link">&para;</a></h2>
 <h3 id="modulenotfounderror">ModuleNotFoundError<a class="headerlink" href="#modulenotfounderror" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="ne">ModuleNotFoundError</span><span class="p">:</span> <span class="n">No</span> <span class="n">module</span> <span class="n">named</span> <span class="s1">'BFS'</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="ne">ModuleNotFoundError</span><span class="p">:</span> <span class="n">No</span> <span class="n">module</span> <span class="n">named</span> <span class="s1">'bfs2'</span>
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="c1"># Install in editable mode</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="c1"># Install in editable mode (from the repo root)</span>
 <a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
 <a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a>
-<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="c1"># Or add to PYTHONPATH</span>
+<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="c1"># Or add the repo root to PYTHONPATH</span>
 <a id="__codelineno-41-5" name="__codelineno-41-5" href="#__codelineno-41-5"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span><span class="nb">pwd</span><span class="k">)</span><span class="s2">:</span><span class="nv">$PYTHONPATH</span><span class="s2">"</span>
 <a id="__codelineno-41-6" name="__codelineno-41-6" href="#__codelineno-41-6"></a>
-<a id="__codelineno-41-7" name="__codelineno-41-7" href="#__codelineno-41-7"></a><span class="c1"># Verify</span>
-<a id="__codelineno-41-8" name="__codelineno-41-8" href="#__codelineno-41-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import BFS; print('OK')"</span>
+<a id="__codelineno-41-7" name="__codelineno-41-7" href="#__codelineno-41-7"></a><span class="c1"># Verify - and confirm it resolved to THIS checkout</span>
+<a id="__codelineno-41-8" name="__codelineno-41-8" href="#__codelineno-41-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import bfs2; print(bfs2.__file__)"</span>
 </code></pre></div></p>
 <hr />
 <h3 id="circular-import">Circular Import<a class="headerlink" href="#circular-import" title="Permanent link">&para;</a></h3>
@@ -3562,29 +3568,37 @@ Tests pass serially but fail with <code>pytest -n auto</code></p>
 <p><strong>Fix: Avoid global state, use fixtures</strong></p>
 <hr />
 <h2 id="coverage-issues">Coverage Issues<a class="headerlink" href="#coverage-issues" title="Permanent link">&para;</a></h2>
-<h3 id="coverage-report-shows-0">Coverage Report Shows 0%<a class="headerlink" href="#coverage-report-shows-0" title="Permanent link">&para;</a></h3>
+<h3 id="coverage-report-shows-0-or-no-report-at-all">Coverage Report Shows 0% (or no report at all)<a class="headerlink" href="#coverage-report-shows-0-or-no-report-at-all" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>$<span class="w"> </span>pytest<span class="w"> </span>--cov<span class="o">=</span>BFS
-<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>----------<span class="w"> </span>coverage:<span class="w"> </span>platform<span class="w"> </span>linux<span class="w"> </span>-----------
-<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>Name<span class="w">                    </span>Stmts<span class="w">   </span>Miss<span class="w">  </span>Cover
-<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a>-------------------------------------------
-<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a>BFS/__init__.py<span class="w">            </span><span class="m">0</span><span class="w">      </span><span class="m">0</span><span class="w">   </span><span class="m">100</span>%
-<a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a>-------------------------------------------
-<a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a>TOTAL<span class="w">                       </span><span class="m">0</span><span class="w">      </span><span class="m">0</span><span class="w">   </span><span class="m">100</span>%
+<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>CoverageWarning: Module BFS was never imported. (module-not-imported)
+<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>CoverageWarning: No data was collected. (no-data-collected)
+<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>CovReportWarning: Failed to generate report: No data to report.
 </code></pre></div></p>
-<p><strong>Solutions:</strong></p>
-<p><strong>1. Check source parameter</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="c1"># Specify source explicitly</span>
-<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>BFS<span class="w"> </span>--cov-source<span class="o">=</span>BFS
+<p><strong>Cause:</strong> the <code>--cov</code> argument names something that is never imported. The most
+common mistake is <code>--cov=BFS</code>: there is no importable <code>BFS</code> package. The package
+is <strong><code>bfs2</code></strong>; <code>BFS.py</code> at the repo root is the Streamlit entrypoint script.</p>
+<p><strong>Solution:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>bfs2<span class="w"> </span>--cov-report<span class="o">=</span>term-missing
 </code></pre></div></p>
-<p><strong>2. Check working directory</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="c1"># Must be in project root</span>
-<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a><span class="nb">cd</span><span class="w"> </span>BFS
-<a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>BFS
+<p><strong>Other causes:</strong></p>
+<p><strong>1. Wrong working directory</strong> — run from the repo root so <code>bfs2</code> resolves to this
+checkout:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="nb">cd</span><span class="w"> </span>/path/to/BFS
+<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import bfs2; print(bfs2.__file__)"</span><span class="w">   </span><span class="c1"># must print this repo's path</span>
+<a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>bfs2
 </code></pre></div></p>
-<p><strong>3. Check BFS is installed</strong>
+<p><strong>2. Package not installed</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
 </code></pre></div></p>
+<p><strong>3. Stale <code>.coverage</code> data</strong> — <code>rm -rf .coverage htmlcov/</code> and re-run. See
+<a href="../coverage-reports/#missing-coverage-data">Missing Coverage Data</a>.</p>
+<div class="admonition danger">
+<p class="admonition-title"><code>--cov-source</code> is not a pytest-cov option</p>
+<p><code>pytest --cov=bfs2 --cov-source=bfs2</code> exits immediately with
+<code>error: unrecognized arguments: --cov-source=bfs2</code>. The source is the value of
+<code>--cov</code> itself; <code>[tool.coverage.run] source</code> in <code>pyproject.toml</code> sets the
+default.</p>
+</div>
 <hr />
 <h3 id="coverage-report-missing-lines">Coverage Report Missing Lines<a class="headerlink" href="#coverage-report-missing-lines" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -3600,10 +3614,10 @@ Lines are showing as not covered, but you wrote tests for them.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>pytest<span class="w"> </span>-s<span class="w"> </span>test_file.py::test_function
 </code></pre></div>
 <p><strong>2. Check coverage with -v to see which tests run</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>BFS<span class="w"> </span>--cov-report<span class="o">=</span>term-missing<span class="w"> </span>-v
+<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>bfs2<span class="w"> </span>--cov-report<span class="o">=</span>term-missing<span class="w"> </span>-v
 </code></pre></div></p>
 <p><strong>3. Check HTML report for details</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>BFS<span class="w"> </span>--cov-report<span class="o">=</span>html
+<div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>bfs2<span class="w"> </span>--cov-report<span class="o">=</span>html
 <a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a>open<span class="w"> </span>htmlcov/index.html
 </code></pre></div></p>
 <hr />
@@ -3613,90 +3627,75 @@ Lines are showing as not covered, but you wrote tests for them.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a><span class="ne">AttributeError</span><span class="p">:</span> <span class="s1">'AppTest'</span> <span class="nb">object</span> <span class="n">has</span> <span class="n">no</span> <span class="n">attribute</span> <span class="s1">'text_input'</span>
 </code></pre></div></p>
 <p><strong>Solutions:</strong></p>
-<p><strong>1. Check Streamlit version</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span>streamlit&gt;<span class="o">=</span><span class="m">1</span>.28.0
-</code></pre></div></p>
+<p><strong>1. Check Streamlit version</strong></p>
+<p><code>pyproject.toml</code> requires <code>streamlit&gt;=1.62</code>. Quote the specifier — unquoted, <code>&gt;=</code>
+is a shell redirect that creates a file named <code>=1.62</code> and installs plain
+<code>streamlit</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-U<span class="w"> </span><span class="s2">"streamlit&gt;=1.62"</span>
+<a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import streamlit; print(streamlit.__version__)"</span>
+</code></pre></div>
 <p><strong>2. Call at.run() after widget interaction</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a><span class="n">at</span> <span class="o">=</span> <span class="n">AppTest</span><span class="o">.</span><span class="n">from_file</span><span class="p">(</span><span class="s2">"BFS.py"</span><span class="p">)</span>
-<a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a><span class="n">at</span><span class="o">.</span><span class="n">run</span><span class="p">()</span>  <span class="c1"># Must run first</span>
-<a id="__codelineno-60-3" name="__codelineno-60-3" href="#__codelineno-60-3"></a>
-<a id="__codelineno-60-4" name="__codelineno-60-4" href="#__codelineno-60-4"></a><span class="n">at</span><span class="o">.</span><span class="n">text_input</span><span class="p">(</span><span class="s2">"field"</span><span class="p">)</span><span class="o">.</span><span class="n">set_value</span><span class="p">(</span><span class="s2">"value"</span><span class="p">)</span>
-<a id="__codelineno-60-5" name="__codelineno-60-5" href="#__codelineno-60-5"></a><span class="n">at</span><span class="o">.</span><span class="n">run</span><span class="p">()</span>  <span class="c1"># Must run after changes</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a><span class="n">at</span> <span class="o">=</span> <span class="n">AppTest</span><span class="o">.</span><span class="n">from_string</span><span class="p">(</span>
+<a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>    <span class="s2">"from bfs2.ui.streamlit_app.examples import render_examples_page</span><span class="se">\n</span><span class="s2">"</span>
+<a id="__codelineno-60-3" name="__codelineno-60-3" href="#__codelineno-60-3"></a>    <span class="s2">"render_examples_page()"</span>
+<a id="__codelineno-60-4" name="__codelineno-60-4" href="#__codelineno-60-4"></a><span class="p">)</span>
+<a id="__codelineno-60-5" name="__codelineno-60-5" href="#__codelineno-60-5"></a><span class="n">at</span><span class="o">.</span><span class="n">run</span><span class="p">()</span>  <span class="c1"># Must run first</span>
+<a id="__codelineno-60-6" name="__codelineno-60-6" href="#__codelineno-60-6"></a>
+<a id="__codelineno-60-7" name="__codelineno-60-7" href="#__codelineno-60-7"></a><span class="n">at</span><span class="o">.</span><span class="n">selectbox</span><span class="p">(</span><span class="n">key</span><span class="o">=</span><span class="s2">"examples_audience"</span><span class="p">)</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="s2">"Run pretrained models"</span><span class="p">)</span><span class="o">.</span><span class="n">run</span><span class="p">()</span>
 </code></pre></div></p>
+<p><code>AppTest.from_string</code> with a two-line driver that calls one page renderer is the
+pattern the suite uses (<code>tests/test_ui/test_home_examples.py</code>) — it keeps each
+test to the page under test and lets you seed <code>at.session_state</code> first.</p>
 <p><strong>3. Check widget key/label</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="c1"># Widget must exist in app</span>
-<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a><span class="n">at</span><span class="o">.</span><span class="n">text_input</span><span class="p">(</span><span class="s2">"raw_path"</span><span class="p">)</span>  <span class="c1"># Check exact key/label in app</span>
-</code></pre></div></p>
-<hr />
-<h3 id="selenium-issues">Selenium Issues<a class="headerlink" href="#selenium-issues" title="Permanent link">&para;</a></h3>
-<p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a><span class="n">selenium</span><span class="o">.</span><span class="n">common</span><span class="o">.</span><span class="n">exceptions</span><span class="o">.</span><span class="n">WebDriverException</span><span class="p">:</span> <span class="s1">'chromedriver'</span> <span class="n">executable</span> <span class="n">needs</span> <span class="n">to</span> <span class="n">be</span> <span class="ow">in</span> <span class="n">PATH</span>
-</code></pre></div></p>
-<p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a><span class="c1"># Install webdriver-manager</span>
-<a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>pip<span class="w"> </span>install<span class="w"> </span>webdriver-manager
-<a id="__codelineno-63-3" name="__codelineno-63-3" href="#__codelineno-63-3"></a>
-<a id="__codelineno-63-4" name="__codelineno-63-4" href="#__codelineno-63-4"></a><span class="c1"># Use in test</span>
-<a id="__codelineno-63-5" name="__codelineno-63-5" href="#__codelineno-63-5"></a>from<span class="w"> </span>webdriver_manager.chrome<span class="w"> </span>import<span class="w"> </span>ChromeDriverManager
-<a id="__codelineno-63-6" name="__codelineno-63-6" href="#__codelineno-63-6"></a>from<span class="w"> </span>selenium<span class="w"> </span>import<span class="w"> </span>webdriver
-<a id="__codelineno-63-7" name="__codelineno-63-7" href="#__codelineno-63-7"></a>
-<a id="__codelineno-63-8" name="__codelineno-63-8" href="#__codelineno-63-8"></a><span class="nv">driver</span><span class="w"> </span><span class="o">=</span><span class="w"> </span>webdriver.Chrome<span class="o">(</span>ChromeDriverManager<span class="o">()</span>.install<span class="o">())</span>
-</code></pre></div></p>
-<p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="n">selenium</span><span class="o">.</span><span class="n">common</span><span class="o">.</span><span class="n">exceptions</span><span class="o">.</span><span class="n">TimeoutException</span><span class="p">:</span> <span class="n">Message</span><span class="p">:</span>
-</code></pre></div></p>
-<p><strong>Solution: Increase timeout</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">selenium.webdriver.support.ui</span><span class="w"> </span><span class="kn">import</span> <span class="n">WebDriverWait</span>
-<a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>
-<a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a><span class="c1"># Increase timeout</span>
-<a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a><span class="n">wait</span> <span class="o">=</span> <span class="n">WebDriverWait</span><span class="p">(</span><span class="n">driver</span><span class="p">,</span> <span class="mi">30</span><span class="p">)</span>  <span class="c1"># 30 seconds instead of 10</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="c1"># Widget must exist in the page being rendered; prefer key= over label</span>
+<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a><span class="n">at</span><span class="o">.</span><span class="n">selectbox</span><span class="p">(</span><span class="n">key</span><span class="o">=</span><span class="s2">"examples_audience"</span><span class="p">)</span>
 </code></pre></div></p>
 <hr />
 <h2 id="performance-issues">Performance Issues<a class="headerlink" href="#performance-issues" title="Permanent link">&para;</a></h2>
 <h3 id="tests-take-too-long">Tests Take Too Long<a class="headerlink" href="#tests-take-too-long" title="Permanent link">&para;</a></h3>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Skip slow tests during development</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"not slow"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"not slow"</span>
 </code></pre></div></p>
 <p><strong>2. Run in parallel</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>pytest<span class="w"> </span>-n<span class="w"> </span>auto
+<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>pytest<span class="w"> </span>-n<span class="w"> </span>auto
 </code></pre></div></p>
 <p><strong>3. Run subset of tests</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a><span class="c1"># Only unit tests</span>
-<a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span>unit
-<a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>
-<a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a><span class="c1"># Only one file</span>
-<a id="__codelineno-68-5" name="__codelineno-68-5" href="#__codelineno-68-5"></a>pytest<span class="w"> </span>tests/test_preprocessing/test_crop.py
-<a id="__codelineno-68-6" name="__codelineno-68-6" href="#__codelineno-68-6"></a>
-<a id="__codelineno-68-7" name="__codelineno-68-7" href="#__codelineno-68-7"></a><span class="c1"># Only one test</span>
-<a id="__codelineno-68-8" name="__codelineno-68-8" href="#__codelineno-68-8"></a>pytest<span class="w"> </span>tests/test_preprocessing/test_crop.py::test_specific_function
+<div class="highlight"><pre><span></span><code><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="c1"># Only unit tests</span>
+<a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span>unit
+<a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>
+<a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a><span class="c1"># Only one file</span>
+<a id="__codelineno-64-5" name="__codelineno-64-5" href="#__codelineno-64-5"></a>pytest<span class="w"> </span>tests/test_preprocessing/test_crop.py
+<a id="__codelineno-64-6" name="__codelineno-64-6" href="#__codelineno-64-6"></a>
+<a id="__codelineno-64-7" name="__codelineno-64-7" href="#__codelineno-64-7"></a><span class="c1"># Only one test</span>
+<a id="__codelineno-64-8" name="__codelineno-64-8" href="#__codelineno-64-8"></a>pytest<span class="w"> </span>tests/test_preprocessing/test_crop.py::test_specific_function
 </code></pre></div></p>
 <p><strong>4. Use --lf to run only failed tests</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>pytest<span class="w"> </span>--lf<span class="w">  </span><span class="c1"># Last failed</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a>pytest<span class="w"> </span>--lf<span class="w">  </span><span class="c1"># Last failed</span>
 </code></pre></div></p>
 <hr />
 <h3 id="out-of-memory">Out of Memory<a class="headerlink" href="#out-of-memory" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>MemoryError: Unable to allocate array
+<div class="highlight"><pre><span></span><code><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>MemoryError: Unable to allocate array
 </code></pre></div></p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Use smaller test data</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="c1"># Instead of</span>
-<a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a><span class="n">volume</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1000</span><span class="p">,</span> <span class="mi">1024</span><span class="p">,</span> <span class="mi">1024</span><span class="p">))</span>  <span class="c1"># Too large!</span>
-<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>
-<a id="__codelineno-71-4" name="__codelineno-71-4" href="#__codelineno-71-4"></a><span class="c1"># Use</span>
-<a id="__codelineno-71-5" name="__codelineno-71-5" href="#__codelineno-71-5"></a><span class="n">volume</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">10</span><span class="p">,</span> <span class="mi">128</span><span class="p">,</span> <span class="mi">128</span><span class="p">))</span>  <span class="c1"># Reasonable for testing</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a><span class="c1"># Instead of</span>
+<a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a><span class="n">volume</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">1000</span><span class="p">,</span> <span class="mi">1024</span><span class="p">,</span> <span class="mi">1024</span><span class="p">))</span>  <span class="c1"># Too large!</span>
+<a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a>
+<a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a><span class="c1"># Use</span>
+<a id="__codelineno-67-5" name="__codelineno-67-5" href="#__codelineno-67-5"></a><span class="n">volume</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">10</span><span class="p">,</span> <span class="mi">128</span><span class="p">,</span> <span class="mi">128</span><span class="p">))</span>  <span class="c1"># Reasonable for testing</span>
 </code></pre></div></p>
 <p><strong>2. Clean up after tests</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="nd">@pytest</span><span class="o">.</span><span class="n">fixture</span>
-<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a><span class="k">def</span><span class="w"> </span><span class="nf">large_data</span><span class="p">():</span>
-<a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>    <span class="n">data</span> <span class="o">=</span> <span class="n">allocate_large_data</span><span class="p">()</span>
-<a id="__codelineno-72-4" name="__codelineno-72-4" href="#__codelineno-72-4"></a>    <span class="k">yield</span> <span class="n">data</span>
-<a id="__codelineno-72-5" name="__codelineno-72-5" href="#__codelineno-72-5"></a>    <span class="k">del</span> <span class="n">data</span>  <span class="c1"># Clean up</span>
-<a id="__codelineno-72-6" name="__codelineno-72-6" href="#__codelineno-72-6"></a>    <span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a><span class="nd">@pytest</span><span class="o">.</span><span class="n">fixture</span>
+<a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a><span class="k">def</span><span class="w"> </span><span class="nf">large_data</span><span class="p">():</span>
+<a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>    <span class="n">data</span> <span class="o">=</span> <span class="n">allocate_large_data</span><span class="p">()</span>
+<a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a>    <span class="k">yield</span> <span class="n">data</span>
+<a id="__codelineno-68-5" name="__codelineno-68-5" href="#__codelineno-68-5"></a>    <span class="k">del</span> <span class="n">data</span>  <span class="c1"># Clean up</span>
+<a id="__codelineno-68-6" name="__codelineno-68-6" href="#__codelineno-68-6"></a>    <span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>
 </code></pre></div></p>
 <p><strong>3. Run fewer tests in parallel</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a>pytest<span class="w"> </span>-n<span class="w"> </span><span class="m">2</span><span class="w">  </span><span class="c1"># Instead of -n auto</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>pytest<span class="w"> </span>-n<span class="w"> </span><span class="m">2</span><span class="w">  </span><span class="c1"># Instead of -n auto</span>
 </code></pre></div></p>
 <hr />
 <h2 id="debugging-tips">Debugging Tips<a class="headerlink" href="#debugging-tips" title="Permanent link">&para;</a></h2>
@@ -3704,43 +3703,43 @@ Lines are showing as not covered, but you wrote tests for them.</p>
 <ol>
 <li>
 <p><strong>Isolate the failing test</strong>
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a>pytest<span class="w"> </span>path/to/test_file.py::test_function<span class="w"> </span>-v
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>pytest<span class="w"> </span>path/to/test_file.py::test_function<span class="w"> </span>-v
 </code></pre></div></p>
 </li>
 <li>
 <p><strong>Add verbose output</strong>
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>pytest<span class="w"> </span>-vv<span class="w"> </span>-s<span class="w"> </span>test_file.py::test_function
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>pytest<span class="w"> </span>-vv<span class="w"> </span>-s<span class="w"> </span>test_file.py::test_function
 </code></pre></div></p>
 </li>
 <li>
 <p><strong>Show local variables</strong>
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>pytest<span class="w"> </span>-l<span class="w"> </span>test_file.py::test_function
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a>pytest<span class="w"> </span>-l<span class="w"> </span>test_file.py::test_function
 </code></pre></div></p>
 </li>
 <li>
 <p><strong>Drop into debugger</strong>
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>pytest<span class="w"> </span>--pdb<span class="w"> </span>test_file.py::test_function
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a>pytest<span class="w"> </span>--pdb<span class="w"> </span>test_file.py::test_function
 </code></pre></div></p>
 </li>
 <li>
 <p><strong>Add breakpoint in code</strong>
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_function</span><span class="p">():</span>
-<a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>    <span class="n">result</span> <span class="o">=</span> <span class="n">function</span><span class="p">()</span>
-<a id="__codelineno-78-3" name="__codelineno-78-3" href="#__codelineno-78-3"></a>    <span class="nb">breakpoint</span><span class="p">()</span>  <span class="c1"># Python 3.7+</span>
-<a id="__codelineno-78-4" name="__codelineno-78-4" href="#__codelineno-78-4"></a>    <span class="k">assert</span> <span class="n">result</span> <span class="o">==</span> <span class="n">expected</span>
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_function</span><span class="p">():</span>
+<a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>    <span class="n">result</span> <span class="o">=</span> <span class="n">function</span><span class="p">()</span>
+<a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a>    <span class="nb">breakpoint</span><span class="p">()</span>  <span class="c1"># Python 3.7+</span>
+<a id="__codelineno-74-4" name="__codelineno-74-4" href="#__codelineno-74-4"></a>    <span class="k">assert</span> <span class="n">result</span> <span class="o">==</span> <span class="n">expected</span>
 </code></pre></div></p>
 </li>
 </ol>
 <hr />
 <h3 id="using-pdb">Using pdb<a class="headerlink" href="#using-pdb" title="Permanent link">&para;</a></h3>
 <p>When in pdb debugger:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">p</span> <span class="n">variable</span>      <span class="c1"># Print variable</span>
-<a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">pp</span> <span class="n">variable</span>     <span class="c1"># Pretty-print variable</span>
-<a id="__codelineno-79-3" name="__codelineno-79-3" href="#__codelineno-79-3"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">l</span>               <span class="c1"># List source code</span>
-<a id="__codelineno-79-4" name="__codelineno-79-4" href="#__codelineno-79-4"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">n</span>               <span class="c1"># Next line</span>
-<a id="__codelineno-79-5" name="__codelineno-79-5" href="#__codelineno-79-5"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">s</span>               <span class="c1"># Step into function</span>
-<a id="__codelineno-79-6" name="__codelineno-79-6" href="#__codelineno-79-6"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">c</span>               <span class="c1"># Continue execution</span>
-<a id="__codelineno-79-7" name="__codelineno-79-7" href="#__codelineno-79-7"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">q</span>               <span class="c1"># Quit</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">p</span> <span class="n">variable</span>      <span class="c1"># Print variable</span>
+<a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">pp</span> <span class="n">variable</span>     <span class="c1"># Pretty-print variable</span>
+<a id="__codelineno-75-3" name="__codelineno-75-3" href="#__codelineno-75-3"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">l</span>               <span class="c1"># List source code</span>
+<a id="__codelineno-75-4" name="__codelineno-75-4" href="#__codelineno-75-4"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">n</span>               <span class="c1"># Next line</span>
+<a id="__codelineno-75-5" name="__codelineno-75-5" href="#__codelineno-75-5"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">s</span>               <span class="c1"># Step into function</span>
+<a id="__codelineno-75-6" name="__codelineno-75-6" href="#__codelineno-75-6"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">c</span>               <span class="c1"># Continue execution</span>
+<a id="__codelineno-75-7" name="__codelineno-75-7" href="#__codelineno-75-7"></a><span class="p">(</span><span class="n">Pdb</span><span class="p">)</span> <span class="n">q</span>               <span class="c1"># Quit</span>
 </code></pre></div></p>
 <hr />
 <h2 id="getting-help">Getting Help<a class="headerlink" href="#getting-help" title="Permanent link">&para;</a></h2>
@@ -3764,21 +3763,21 @@ Lines are showing as not covered, but you wrote tests for them.</p>
 </li>
 <li>
 <p><strong>Provide minimal reproducible example:</strong>
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pytest</span>
-<a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>
-<a id="__codelineno-80-4" name="__codelineno-80-4" href="#__codelineno-80-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_minimal_example</span><span class="p">():</span>
-<a id="__codelineno-80-5" name="__codelineno-80-5" href="#__codelineno-80-5"></a><span class="w">    </span><span class="sd">"""Minimal example that reproduces issue."""</span>
-<a id="__codelineno-80-6" name="__codelineno-80-6" href="#__codelineno-80-6"></a>    <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">10</span><span class="p">,</span> <span class="mi">10</span><span class="p">))</span>
-<a id="__codelineno-80-7" name="__codelineno-80-7" href="#__codelineno-80-7"></a>    <span class="n">result</span> <span class="o">=</span> <span class="n">process</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
-<a id="__codelineno-80-8" name="__codelineno-80-8" href="#__codelineno-80-8"></a>    <span class="k">assert</span> <span class="n">result</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>  <span class="c1"># Fails here</span>
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pytest</span>
+<a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>
+<a id="__codelineno-76-4" name="__codelineno-76-4" href="#__codelineno-76-4"></a><span class="k">def</span><span class="w"> </span><span class="nf">test_minimal_example</span><span class="p">():</span>
+<a id="__codelineno-76-5" name="__codelineno-76-5" href="#__codelineno-76-5"></a><span class="w">    </span><span class="sd">"""Minimal example that reproduces issue."""</span>
+<a id="__codelineno-76-6" name="__codelineno-76-6" href="#__codelineno-76-6"></a>    <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="mi">10</span><span class="p">,</span> <span class="mi">10</span><span class="p">))</span>
+<a id="__codelineno-76-7" name="__codelineno-76-7" href="#__codelineno-76-7"></a>    <span class="n">result</span> <span class="o">=</span> <span class="n">process</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+<a id="__codelineno-76-8" name="__codelineno-76-8" href="#__codelineno-76-8"></a>    <span class="k">assert</span> <span class="n">result</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>  <span class="c1"># Fails here</span>
 </code></pre></div></p>
 </li>
 <li>
 <p><strong>Include environment info:</strong>
-   <div class="highlight"><pre><span></span><code><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>pytest<span class="w"> </span>--version
-<a id="__codelineno-81-2" name="__codelineno-81-2" href="#__codelineno-81-2"></a>python<span class="w"> </span>--version
-<a id="__codelineno-81-3" name="__codelineno-81-3" href="#__codelineno-81-3"></a>pip<span class="w"> </span>list
+   <div class="highlight"><pre><span></span><code><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>pytest<span class="w"> </span>--version
+<a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>python<span class="w"> </span>--version
+<a id="__codelineno-77-3" name="__codelineno-77-3" href="#__codelineno-77-3"></a>pip<span class="w"> </span>list
 </code></pre></div></p>
 </li>
 </ol>

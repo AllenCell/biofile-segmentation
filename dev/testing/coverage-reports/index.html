@@ -235,7 +235,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../code-signing/#2-obtaining-a-certificate">2. Obtaining a certificate</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../code-signing/#it-has-to-go-through-the-institute-not-an-individual">It has to go through the institute, not an individual</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../code-signing/#an-organization-or-an-individual-developer">An organization or an individual developer</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../../code-signing/#ask-it-two-questions-first">Ask IT two questions first</a>
     </li>
@@ -1598,7 +1598,7 @@
     <ul class="current">
     <li class="toctree-l3"><a class="reference internal" href="#what-is-coverage">What is Coverage?</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="#coverage-targets">Coverage Targets</a>
+    <li class="toctree-l3"><a class="reference internal" href="#coverage-gates">Coverage Gates</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#generating-coverage-reports">Generating Coverage Reports</a>
     </li>
@@ -1624,13 +1624,9 @@
                 </li>
                 <li class="toctree-l2"><a class="reference internal" href="../gui-testing/">GUI Testing</a>
     <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#testing-the-streamlit-app">Testing the Streamlit App</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#streamlit-apptest">Streamlit AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#selenium-webdriver">Selenium WebDriver</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#testing-napari-qt-widgets">Testing Napari / Qt Widgets</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../gui-testing/#best-practices">Best Practices</a>
     </li>
@@ -3181,55 +3177,53 @@
 -  Well-tested code
 -  Partially tested code
 -  Untested code</p>
-<h2 id="coverage-targets">Coverage Targets<a class="headerlink" href="#coverage-targets" title="Permanent link">&para;</a></h2>
+<h2 id="coverage-gates">Coverage Gates<a class="headerlink" href="#coverage-gates" title="Permanent link">&para;</a></h2>
+<p>The only coverage gates are the two Codecov statuses configured in <code>.codecov.yml</code>
+at the repo root (there is no <code>codecov.yml</code>):</p>
 <table>
 <thead>
 <tr>
-<th>Level</th>
-<th>Target</th>
-<th>Current</th>
 <th>Status</th>
+<th>Target</th>
+<th>Meaning</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Overall Project</strong></td>
-<td>80%</td>
-<td>92%</td>
-<td>Exceeds</td>
+<td><strong>patch</strong></td>
+<td><code>50%</code></td>
+<td>At least half the lines your PR adds or changes must be covered.</td>
 </tr>
 <tr>
-<td><strong>New Code (PRs)</strong></td>
-<td>70%</td>
-<td>-</td>
-<td>Enforced</td>
-</tr>
-<tr>
-<td><strong>Preprocessing</strong></td>
-<td>90%</td>
-<td>94%</td>
-<td>Exceeds</td>
-</tr>
-<tr>
-<td><strong>Segmentation</strong></td>
-<td>80%</td>
-<td>76%</td>
-<td>In Progress</td>
-</tr>
-<tr>
-<td><strong>Tracking</strong></td>
-<td>80%</td>
-<td>72%</td>
-<td>In Progress</td>
-</tr>
-<tr>
-<td><strong>Features</strong></td>
-<td>80%</td>
-<td>68%</td>
-<td>Needs Work</td>
+<td><strong>project</strong></td>
+<td><code>auto</code>, <code>threshold: 2%</code></td>
+<td>Total coverage is compared against the base commit; a drop of more than 2 percentage points fails.</td>
 </tr>
 </tbody>
 </table>
+<p>Both are <code>if_ci_failed: error</code>, so a red test job also fails the coverage status.
+There are <strong>no per-module or per-component targets</strong> — a single <code>unittests</code> flag
+covers <code>bfs2/</code>, with <code>carryforward: true</code>.</p>
+<p>The report <code>range</code> is <code>"70...100"</code>, which only controls the red-to-green colouring
+in the Codecov UI. It is not a gate.</p>
+<h3 id="what-is-excluded">What is excluded<a class="headerlink" href="#what-is-excluded" title="Permanent link">&para;</a></h3>
+<p><code>.codecov.yml</code>'s <code>ignore:</code> list keeps whole subtrees out of the measurement, so a
+0% there does not move either status. Read the file for the authoritative list; as
+of this writing it covers <code>tests/</code>, <code>docs/</code>, <code>examples/</code>, <code>scripts/</code>, every
+<code>__init__.py</code> and <code>conftest.py</code>, plus code CI cannot execute:</p>
+<ul>
+<li><code>bfs2/ui/</code> and <code>bfs2/visualization/</code> (Streamlit / napari)</li>
+<li>the GPU feature paths (<code>bfs2/features/cp_measure_gpu/</code>, <code>gpu_measurements.py</code>,
+  <code>gpu_features.py</code>, <code>bfs2/utils/gpu_scheduler.py</code>)</li>
+<li>torch/TensorRT modules that import their dependency at module load
+  (<code>bfs2/segmentation/megaseg_prediction.py</code>, <code>bfs2/segmentation/trt_compile.py</code>,
+  <code>bfs2/preprocessing/label_free_prediction.py</code>, <code>bfs2/preprocessing/lf_trt_compile.py</code>)</li>
+<li><code>bfs2/utils/qt_dock.py</code>, <code>bfs2/postprocessing/nvcomp_codec.py</code>,
+  <code>bfs2/io/remote_file_utils.py</code></li>
+</ul>
+<p>If you add a module whose imports CI does not install, add it here — otherwise it
+lands as uncovered patch lines. The better fix is usually to extract the logic that
+does not need the dependency into a helper CI can import and test.</p>
 <h2 id="generating-coverage-reports">Generating Coverage Reports<a class="headerlink" href="#generating-coverage-reports" title="Permanent link">&para;</a></h2>
 <h3 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Run tests with coverage</span>
@@ -3260,22 +3254,16 @@
 <h3 id="basic-terminal-report">Basic Terminal Report<a class="headerlink" href="#basic-terminal-report" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>$<span class="w"> </span>pytest<span class="w"> </span>--cov<span class="o">=</span>bfs2<span class="w"> </span>--cov-report<span class="o">=</span>term
 </code></pre></div>
-<p><strong>Output:</strong>
+<p><strong>Output</strong> (shape of the report, not real numbers — the real <code>bfs2</code> tree is
+~300 modules and ~97,000 statements, so an actual run prints hundreds of rows):
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>---------- coverage: platform linux, python 3.13.0 -----------
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>Name                                    Stmts   Miss  Cover
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>-------------------------------------------------------------
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>bfs2/__init__.py                           5      0   100%
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>bfs2/preprocessing/__init__.py             8      0   100%
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>bfs2/preprocessing/crop.py                89      5    94%
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>bfs2/preprocessing/denoise.py            156     12    92%
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>bfs2/preprocessing/black_reference.py    201     18    91%
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>bfs2/preprocessing/z_attenuation.py       87      8    91%
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>bfs2/segmentation/__init__.py             12      2    83%
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>bfs2/segmentation/cellpose_wrapper.py    234     45    81%
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>bfs2/tracking/__init__.py                  9      1    89%
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>bfs2/tracking/nucleus_tracker.py         312     68    78%
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>-------------------------------------------------------------
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>TOTAL                                   1113    159    86%
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>bfs2/preprocessing/crop.py               &lt;n&gt;    &lt;n&gt;    &lt;p&gt;%
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>bfs2/preprocessing/denoise.py            &lt;n&gt;    &lt;n&gt;    &lt;p&gt;%
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>...
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>-------------------------------------------------------------
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>TOTAL                                    &lt;n&gt;    &lt;n&gt;    &lt;p&gt;%
 </code></pre></div></p>
 <p><strong>Column Meanings:</strong></p>
 <table>
@@ -3312,13 +3300,12 @@
 <h3 id="terminal-report-with-missing-lines">Terminal Report with Missing Lines<a class="headerlink" href="#terminal-report-with-missing-lines" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>$<span class="w"> </span>pytest<span class="w"> </span>--cov<span class="o">=</span>bfs2<span class="w"> </span>--cov-report<span class="o">=</span>term-missing
 </code></pre></div>
-<p><strong>Output:</strong>
+<p><strong>Output</strong> (abridged; the extra column is what matters):
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>Name                                    Stmts   Miss  Cover   Missing
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>-----------------------------------------------------------------------
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>bfs2/preprocessing/crop.py                89      5    94%   45-49
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>bfs2/preprocessing/denoise.py            156     12    92%   234-240, 301-305
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>bfs2/preprocessing/black_reference.py    201     18    91%   145-150, 287-295
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>-----------------------------------------------------------------------
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>bfs2/preprocessing/crop.py               &lt;n&gt;    &lt;n&gt;    &lt;p&gt;%   45-49
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>bfs2/preprocessing/denoise.py            &lt;n&gt;    &lt;n&gt;    &lt;p&gt;%   234-240, 301-305
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>-----------------------------------------------------------------------
 </code></pre></div></p>
 <p><strong>Missing column</strong> shows specific line numbers not covered by tests.</p>
 <h2 id="html-coverage-report">HTML Coverage Report<a class="headerlink" href="#html-coverage-report" title="Permanent link">&para;</a></h2>
@@ -3547,25 +3534,31 @@
 <a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="w">    </span><span class="s2">"*/tests/*"</span><span class="p">,</span>
 <a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="w">    </span><span class="s2">"*/test_*.py"</span><span class="p">,</span>
 <a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="w">    </span><span class="s2">"*/__pycache__/*"</span><span class="p">,</span>
-<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="p">]</span>
-<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a>
-<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="k">[tool.coverage.report]</span>
-<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="n">precision</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span>
-<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="n">show_missing</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
-<a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a><span class="n">skip_covered</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
-<a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a><span class="n">exclude_lines</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a><span class="w">    </span><span class="s2">"pragma: no cover"</span><span class="p">,</span>
-<a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="w">    </span><span class="s2">"def __repr__"</span><span class="p">,</span>
-<a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a><span class="w">    </span><span class="s2">"raise AssertionError"</span><span class="p">,</span>
-<a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a><span class="w">    </span><span class="s2">"raise NotImplementedError"</span><span class="p">,</span>
-<a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a><span class="w">    </span><span class="s2">"if __name__ == .__main__.:"</span><span class="p">,</span>
-<a id="__codelineno-19-19" name="__codelineno-19-19" href="#__codelineno-19-19"></a><span class="w">    </span><span class="s2">"if TYPE_CHECKING:"</span><span class="p">,</span>
-<a id="__codelineno-19-20" name="__codelineno-19-20" href="#__codelineno-19-20"></a><span class="w">    </span><span class="s2">"@abstractmethod"</span><span class="p">,</span>
-<a id="__codelineno-19-21" name="__codelineno-19-21" href="#__codelineno-19-21"></a><span class="p">]</span>
-<a id="__codelineno-19-22" name="__codelineno-19-22" href="#__codelineno-19-22"></a>
-<a id="__codelineno-19-23" name="__codelineno-19-23" href="#__codelineno-19-23"></a><span class="k">[tool.coverage.html]</span>
-<a id="__codelineno-19-24" name="__codelineno-19-24" href="#__codelineno-19-24"></a><span class="n">directory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"htmlcov"</span>
+<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="w">    </span><span class="s2">"*/site-packages/*"</span><span class="p">,</span>
+<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="p">]</span>
+<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>
+<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="k">[tool.coverage.report]</span>
+<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="n">precision</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span>
+<a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a><span class="n">show_missing</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a><span class="n">skip_covered</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+<a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a><span class="n">exclude_lines</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="w">    </span><span class="s2">"pragma: no cover"</span><span class="p">,</span>
+<a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a><span class="w">    </span><span class="s2">"def __repr__"</span><span class="p">,</span>
+<a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a><span class="w">    </span><span class="s2">"raise AssertionError"</span><span class="p">,</span>
+<a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a><span class="w">    </span><span class="s2">"raise NotImplementedError"</span><span class="p">,</span>
+<a id="__codelineno-19-19" name="__codelineno-19-19" href="#__codelineno-19-19"></a><span class="w">    </span><span class="s2">"if __name__ == .__main__.:"</span><span class="p">,</span>
+<a id="__codelineno-19-20" name="__codelineno-19-20" href="#__codelineno-19-20"></a><span class="w">    </span><span class="s2">"if TYPE_CHECKING:"</span><span class="p">,</span>
+<a id="__codelineno-19-21" name="__codelineno-19-21" href="#__codelineno-19-21"></a><span class="w">    </span><span class="s2">"@abstractmethod"</span><span class="p">,</span>
+<a id="__codelineno-19-22" name="__codelineno-19-22" href="#__codelineno-19-22"></a><span class="p">]</span>
 </code></pre></div>
+<p>There is no <code>[tool.coverage.html]</code> table — <code>htmlcov/</code> is simply pytest-cov's default
+output directory. Pass <code>--cov-report=html:&lt;dir&gt;</code> to write somewhere else.</p>
+<p><code>pytest.ini</code> also carries a near-identical <code>[coverage:run]</code> / <code>[coverage:report]</code>
+pair, but coverage.py never reads it: its config search is <code>.coveragerc</code>,
+<code>.coveragerc.toml</code>, <code>setup.cfg</code>, <code>tox.ini</code>, <code>pyproject.toml</code> (verified against
+coverage 7.14.1). <code>pyproject.toml</code> above is the one that takes effect today --
+adding a <code>.coveragerc</code> or <code>.coveragerc.toml</code> would silently override it, since
+the first file found wins and the rest are not consulted.</p>
 <h3 id="excluding-code-from-coverage">Excluding Code from Coverage<a class="headerlink" href="#excluding-code-from-coverage" title="Permanent link">&para;</a></h3>
 <p><strong>Temporary exclusion:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">debug_function</span><span class="p">():</span>  <span class="c1"># pragma: no cover</span>
@@ -3586,7 +3579,8 @@
 </code></pre></div></p>
 <h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">&para;</a></h2>
 <h3 id="do">DO<a class="headerlink" href="#do" title="Permanent link">&para;</a></h3>
-<p><strong>Aim for 80%+ overall coverage</strong>
+<p><strong>Keep the project status green (no more than a 2-point drop vs. the base commit)</strong>
+ <strong>Cover at least half of every patch — that is the enforced gate</strong>
  <strong>Focus on critical code paths</strong>
  <strong>Test edge cases and errors</strong>
  <strong>Use coverage to find gaps</strong>
@@ -3636,8 +3630,8 @@
 <h3 id="html-report-not-generated">HTML Report Not Generated<a class="headerlink" href="#html-report-not-generated" title="Permanent link">&para;</a></h3>
 <p><strong>Problem:</strong> <code>htmlcov/</code> directory empty</p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="c1"># Ensure pytest-cov installed</span>
-<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>pip<span class="w"> </span>install<span class="w"> </span>pytest-cov
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="c1"># pytest-cov (&gt;=7.0) ships in the dev extra; reinstall it if it is missing</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[dev]"</span>
 <a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>
 <a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="c1"># Generate report explicitly</span>
 <a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>pytest<span class="w"> </span>--cov<span class="o">=</span>bfs2<span class="w"> </span>--cov-report<span class="o">=</span>html

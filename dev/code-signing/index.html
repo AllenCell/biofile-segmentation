@@ -235,7 +235,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#2-obtaining-a-certificate">2. Obtaining a certificate</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#it-has-to-go-through-the-institute-not-an-individual">It has to go through the institute, not an individual</a>
+    <li class="toctree-l3"><a class="reference internal" href="#an-organization-or-an-individual-developer">An organization or an individual developer</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#ask-it-two-questions-first">Ask IT two questions first</a>
     </li>
@@ -1598,7 +1598,7 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-gates">Coverage Gates</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
     </li>
@@ -1624,13 +1624,9 @@
                 </li>
                 <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/">GUI Testing</a>
     <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#testing-the-streamlit-app">Testing the Streamlit App</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#testing-napari-qt-widgets">Testing Napari / Qt Widgets</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#best-practices">Best Practices</a>
     </li>
@@ -3262,8 +3258,9 @@ if the version file did not get applied.</p>
 <h2 id="2-obtaining-a-certificate">2. Obtaining a certificate<a class="headerlink" href="#2-obtaining-a-certificate" title="Permanent link">&para;</a></h2>
 <p>Everything below this line is blocked on a certificate existing. Getting one is a
 procurement conversation, not a code change.</p>
-<h3 id="it-has-to-go-through-the-institute-not-an-individual">It has to go through the institute, not an individual<a class="headerlink" href="#it-has-to-go-through-the-institute-not-an-individual" title="Permanent link">&para;</a></h3>
-<p>A publicly trusted code-signing certificate is issued to a <strong>legal entity</strong>: the CN
+<h3 id="an-organization-or-an-individual-developer">An organization or an individual developer<a class="headerlink" href="#an-organization-or-an-individual-developer" title="Permanent link">&para;</a></h3>
+<p>A publicly trusted code-signing certificate names a validated identity: either an
+organization's legal name or an individual developer's. For an organization the CN
 must be the entity's validated legal name (CA/Browser Forum Code Signing Baseline
 Requirements), and custom CN/O values are not accepted. Azure Artifact Signing's
 prerequisites add a geographic constraint:</p>
@@ -3279,8 +3276,10 @@ prerequisites add a geographic constraint:</p>
 <p>Check the <a href="https://learn.microsoft.com/azure/artifact-signing/quickstart">current prerequisites</a>
 before applying; this list moves. If the organization falls outside it, Microsoft's own
 guidance is to buy an OV certificate from a CA in the Microsoft Root Certificate Program.</p>
-<p>The certificate's subject is what Windows shows as "Publisher", which is why
-<code>COMPANY_NAME</code> in <code>build_installer.py</code> names the institute rather than a maintainer.</p>
+<p>The certificate's subject is what Windows shows as "Publisher". BFS2 is signed with
+an <strong>individual</strong> identity, so <code>COMPANY_NAME</code> in <code>build_installer.py</code> is the
+maintainer's name, matching that subject. If the signing identity ever moves to an
+organization, change <code>COMPANY_NAME</code> with it.</p>
 <h3 id="ask-it-two-questions-first">Ask IT two questions first<a class="headerlink" href="#ask-it-two-questions-first" title="Permanent link">&para;</a></h3>
 <p>Either answer can end the process early.</p>
 <ol>

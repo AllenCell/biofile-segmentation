@@ -235,7 +235,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../code-signing/#2-obtaining-a-certificate">2. Obtaining a certificate</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../code-signing/#it-has-to-go-through-the-institute-not-an-individual">It has to go through the institute, not an individual</a>
+    <li class="toctree-l3"><a class="reference internal" href="../code-signing/#an-organization-or-an-individual-developer">An organization or an individual developer</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../code-signing/#ask-it-two-questions-first">Ask IT two questions first</a>
     </li>
@@ -1598,7 +1598,7 @@
     <ul>
     <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#coverage-gates">Coverage Gates</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
     </li>
@@ -1624,13 +1624,9 @@
                 </li>
                 <li class="toctree-l2"><a class="reference internal" href="../testing/gui-testing/">GUI Testing</a>
     <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#testing-the-streamlit-app">Testing the Streamlit App</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
-    </li>
-    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#testing-napari-qt-widgets">Testing Napari / Qt Widgets</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../testing/gui-testing/#best-practices">Best Practices</a>
     </li>
@@ -3296,7 +3292,7 @@ policy behaves differently).</p>
 - <strong>CP3 denoising</strong> (Cellpose 3 in a separate environment)</p>
 <p>It automatically downloads <code>uv</code>, clones BFS2, creates both <code>.venv</code> (main) and <code>.venv-cp3</code> (denoising) environments, and creates launch scripts.</p>
 <p>After installation, use the generated launchers:
-- <strong>Windows</strong>: <code>bfs2-ui.bat</code> (GUI) or <code>bfs2-cli.bat --help</code> (CLI)
+- <strong>Windows</strong>: <strong>BFS2</strong> in the Start Menu or on the Desktop (GUI, opens in its own Edge/Chrome app window), or <strong>BFS2 Command Line</strong> in the Start Menu (CLI). <code>bfs2-ui.bat</code> and <code>bfs2-cli.bat --help</code> still work. Remove BFS2 from <strong>Settings &gt; Apps &gt; BFS2 &gt; Uninstall</strong>.
 - <strong>Linux</strong>: <code>./bfs2-ui.sh</code> (GUI) or <code>./bfs2-cli.sh --help</code> (CLI)</p>
 <blockquote>
 <p><strong>CLI mode</strong>: Run the installer without a GUI: <code>./BFS2-Installer --no-gui --python 3.13 --install-dir ~/BFS2</code></p>
