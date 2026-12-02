@@ -3684,6 +3684,7 @@ def convert_folder(
 
     # Parse selections
     chan_list = parse_index_list(channels)
+    time_list = parse_index_list(times)
 
     # Check for position subfolders (BFS2 structure)
     position_dirs = _find_position_subfolders(input_dir, patterns, selected_subdirs=selected_subdirs)
@@ -3696,6 +3697,7 @@ def convert_folder(
             output_dir=output_dir,
             patterns=patterns,
             chan_list=chan_list,
+            time_list=time_list,
             chunk_mode=chunk_mode,
             xy_chunk=xy_chunk,
             z_chunk=z_chunk,
@@ -3736,7 +3738,6 @@ def convert_folder(
             output_callback(f"WARNING: {msg}")
         return {"status": "no_files", "total": 0}
 
-    time_list = parse_index_list(times)
     chan_re = re.compile(channel_regex) if channel_regex else None
 
     total_files = len(files)
@@ -3941,6 +3942,7 @@ def _convert_position_folders(
     output_dir: Path,
     patterns: str,
     chan_list: list[int] | None,
+    time_list: list[int] | None,
     chunk_mode: str,
     xy_chunk: int,
     z_chunk: int,
@@ -3995,6 +3997,7 @@ def _convert_position_folders(
                 output_dir=output_dir,
                 patterns=patterns,
                 chan_list=chan_list,
+                time_list=time_list,
                 chunk_mode=chunk_mode,
                 xy_chunk=xy_chunk,
                 z_chunk=z_chunk,
@@ -4041,6 +4044,7 @@ def _convert_position_folders(
             output_dir=output_dir,
             patterns=patterns,
             chan_list=chan_list,
+            time_list=time_list,
             chunk_mode=chunk_mode,
             xy_chunk=xy_chunk,
             z_chunk=z_chunk,
@@ -4126,6 +4130,7 @@ def _convert_position_worker(
     output_dir: Path,
     patterns: str,
     chan_list: list[int] | None,
+    time_list: list[int] | None,
     chunk_mode: str,
     xy_chunk: int,
     z_chunk: int,
@@ -4184,7 +4189,7 @@ def _convert_position_worker(
             return pos_name, True, "SKIPPED (no files)"
 
         organized, orig_channels, _orig_timepoints = _organize_position_files(
-            files, channel_regex, time_regex, chan_list=chan_list
+            files, channel_regex, time_regex, chan_list=chan_list, time_list=time_list
         )
         resolved_channel_labels = [
             channel_name_map.get(chan_idx, f"C{chan_idx}") if channel_name_map else chan_idx
@@ -4237,9 +4242,13 @@ def _organize_position_files(
     channel_regex: str,
     time_regex: str,
     chan_list: list[int] | None = None,
+    time_list: list[int] | None = None,
 ) -> tuple[dict[tuple[int, int], str], list[int], list[int]]:
     """
     Organize files by (channel, timepoint) indices.
+
+    ``chan_list`` and ``time_list`` select by the raw indices the regexes read
+    from the filenames (``_T0012`` is timepoint 12), before re-indexing.
 
     Returns tuple of:
         - dict mapping (channel_idx, time_idx) -> file_path (0-based indices)
@@ -4277,10 +4286,17 @@ def _organize_position_files(
         selected_channels = {int(c) for c in chan_list}
         raw_data = [(c, t, f) for c, t, f in raw_data if c in selected_channels]
         unique_channels = sorted({c for c, t, f in raw_data})
+    if time_list is not None:
+        selected_timepoints = {int(t) for t in time_list}
+        raw_data = [(c, t, f) for c, t, f in raw_data if t in selected_timepoints]
+        unique_channels = sorted({c for c, t, f in raw_data})
     unique_timepoints = sorted({t for c, t, f in raw_data})
 
     if not raw_data:
-        raise ValueError("No files matched the selected channel filter")
+        raise ValueError(
+            f"No files matched the selected channels {chan_list} / timepoints {time_list}. "
+            "Check the selection against the indices in the filenames."
+        )
 
     # Create mapping from raw indices to 0-based indices
     chan_map = {c: i for i, c in enumerate(unique_channels)}

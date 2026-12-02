@@ -2184,6 +2184,67 @@ def test_convert_folder_time_combine_mask_image_label(tmp_path):
 
 
 @pytest.mark.unit
+def test_organize_position_files_time_list_selects_by_filename_index():
+    """`time_list` keeps only the named raw timepoints, then re-indexes from 0."""
+    from bfs2.postprocessing.omezarr_converter import _organize_position_files
+
+    files = [f"img_C0_T{t:03d}.tif" for t in range(5)]
+    organized, channels, timepoints = _organize_position_files(
+        files, r"_C(\d+)_", r"_T(\d+)", time_list=[1, 3]
+    )
+
+    assert channels == [0] and timepoints == [1, 3]
+    assert organized == {(0, 0): "img_C0_T001.tif", (0, 1): "img_C0_T003.tif"}
+
+
+@pytest.mark.unit
+def test_organize_position_files_time_list_without_a_match_raises():
+    """A selection that matches nothing must fail, not convert everything."""
+    from bfs2.postprocessing.omezarr_converter import _organize_position_files
+
+    with pytest.raises(ValueError, match=r"timepoints \[9\]"):
+        _organize_position_files(["img_C0_T000.tif"], r"_C(\d+)_", r"_T(\d+)", time_list=[9])
+
+
+@pytest.mark.unit
+def test_convert_folder_times_selects_timepoints_of_a_tiff_position_folder(tmp_path):
+    """`times` reached the single-file paths but was dropped for TIFF position folders.
+
+    convert_folder(times="1,3") on a 5-timepoint position folder converted all
+    five timepoints and reported success, so a "subset" run silently did the
+    whole dataset.
+    """
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    pos = tmp_path / "in" / "S0"
+    pos.mkdir(parents=True)
+    volumes = {t: np.full((4, 16, 16), t + 1, dtype=np.uint16) for t in range(5)}
+    for t, vol in volumes.items():
+        tifffile.imwrite(str(pos / f"img_C0_T{t:04d}.tif"), vol)
+
+    convert_folder(
+        input_dir=str(tmp_path / "in"),
+        output_dir=str(tmp_path / "out"),
+        patterns="*.tif",
+        times="1,3",
+        workers=1,
+        overwrite=True,
+        voxel_xy_um=0.5,
+        voxel_z_um=2.0,
+    )
+
+    zarrs = sorted((tmp_path / "out").rglob("*.zarr"))
+    assert len(zarrs) == 1
+    arr = zarr.open_array(str(zarrs[0] / "0"), mode="r")
+    assert arr.shape[0] == 2
+    np.testing.assert_array_equal(arr[0, 0], volumes[1])
+    np.testing.assert_array_equal(arr[1, 0], volumes[3])
+
+
+@pytest.mark.unit
 def test_build_single_level_ome_metadata_mask_float_dtype_raises():
     """A non-integer mask dtype is rejected (label images must be integer)."""
     from bfs2.postprocessing.omezarr_converter import build_single_level_ome_metadata
