@@ -115,7 +115,8 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 help=(
                     "Path to features file with centroid columns "
                     "(gpu_centroid_x/y/z or centroid_x/y/z). "
-                    "Relative paths resolved from project root."
+                    "Relative paths resolved from project root. "
+                    "Leave blank to use the project's own features table (the newest in features/)."
                 ),
             ),
             PluginWidget(
@@ -275,8 +276,6 @@ class CellSortingKineticsPlugin(BFS2Plugin):
             return f"Class source must be one of {list(CLASS_SOURCES)}, got {class_source!r}"
         if class_source == "predictions" and not params.get("classification_file", "").strip():
             return "Classification CSV path is required (or set Class Source to intensity)"
-        if not params.get("features_file", "").strip():
-            return "Features CSV/Parquet path is required"
         return None
 
     def run(
@@ -299,18 +298,19 @@ class CellSortingKineticsPlugin(BFS2Plugin):
         output_paths: dict[str, Path] = {}
         intensity_summary: dict[str, Any] = {}
 
-        # Resolve file paths (relative to project root)
-        features_path = _resolve_path(params["features_file"], project_root)
-
         # Load and merge data
         try:
+            features_path = _features_table(params.get("features_file", ""), project_root)
+            # One read per run: a features run rewriting the table between two reads would pair
+            # classes from the old table with centroids from the new one under the same keys.
+            features = _read_features(features_path)
             if class_source == "intensity":
                 channel_a = int(params.get("intensity_channel_a", 0))
                 channel_b = int(params.get("intensity_channel_b", 1))
                 class_a = class_a or f"C{channel_a}"
                 class_b = class_b or f"C{channel_b}"
                 predictions, intensity_columns = _classify_by_intensity(
-                    _read_features(features_path),
+                    features,
                     channel_a,
                     channel_b,
                     float(params.get("intensity_margin", 0.5)),
@@ -330,10 +330,11 @@ class CellSortingKineticsPlugin(BFS2Plugin):
                 classification_path = _resolve_path(params["classification_file"], project_root)
             merged_df, class_a, class_b = _load_and_merge(
                 classification_path,
-                features_path,
+                features,
                 min_probability,
                 class_a,
                 class_b,
+                features_path=features_path,
             )
         except Exception as exc:
             return PluginResult(success=False, error_message=str(exc))
@@ -453,6 +454,32 @@ class CellSortingKineticsPlugin(BFS2Plugin):
 # ============================================================================
 
 
+def _features_table(path_str: str, project_root: Path) -> Path:
+    """The features table to read: ``path_str``, or when it is blank the project's own main table.
+
+    A blank path takes the newest main table in ``features/``, as classification does, so a
+    run of the features stage feeds the plugin without anyone naming the table (it is named
+    after the preprocessing chain the features measured).
+    """
+    from bfs2.utils.folder_naming import is_main_features_table
+
+    if path_str.strip():
+        return _resolve_path(path_str, project_root)
+    features_dir = project_root / "features"
+    tables = [
+        p
+        for p in features_dir.glob("*")
+        if p.suffix in (".parquet", ".csv") and is_main_features_table(p) and p.is_file()
+    ]
+    if not tables:
+        raise FileNotFoundError(
+            f"No features table in {features_dir}: run the features stage first, or set Features CSV/Parquet."
+        )
+    chosen = max(tables, key=lambda p: p.stat().st_mtime)
+    logger.info(f"Features table: {chosen} (Features CSV/Parquet is blank)")
+    return chosen
+
+
 def _resolve_path(path_str: str, project_root: Path) -> Path:
     """Resolve a file path, treating relative paths as relative to project root."""
     p = Path(path_str.strip())
@@ -463,12 +490,19 @@ def _resolve_path(path_str: str, project_root: Path) -> Path:
 
 def _load_and_merge(
     classification_path: Path,
-    features_path: Path,
+    features: Any,
     min_probability: float,
     class_a: str,
     class_b: str,
+    *,
+    features_path: Path | None = None,
 ) -> tuple[Any, str, str]:
-    """Load classification and feature data, merge on (object_id, timepoint).
+    """Load the classification CSV and merge it with an already-read features table on (object_id, timepoint).
+
+    ``features`` is the frame :func:`_read_features` returned, read once per run so the classes and
+    the centroids come from the same table. ``features_path`` is where it was read from; only a table
+    with no plain centroid triplet needs it, to find the segmentation channel whose per-channel
+    triplet to use (see :func:`_segmentation_channel`).
 
     Returns:
         (merged_df, resolved_class_a, resolved_class_b)
@@ -494,7 +528,7 @@ def _load_and_merge(
     if missing:
         raise ValueError(f"Classification CSV missing columns: {missing}. Found: {list(cls_df.columns)}")
 
-    feat_df = _read_features(features_path)
+    feat_df = features
 
     # A recipe run is one field of view and one mask compartment. Repeated IDs
     # would multiply rows in a many-to-many join and create false neighbors.
@@ -526,7 +560,8 @@ def _load_and_merge(
             centroid_map = dict(zip(columns, ("cz", "cy", "cx"), strict=True))
             break
     else:
-        channel_columns = _channel_centroid_columns(feat_df.columns, _segmentation_channel(features_path))
+        segmentation_channel = _segmentation_channel(features_path) if features_path is not None else None
+        channel_columns = _channel_centroid_columns(feat_df.columns, segmentation_channel)
         if channel_columns is None:
             raise ValueError(
                 "Features file missing centroid column triplet; provide all Z/Y/X columns in the same coordinate units"
