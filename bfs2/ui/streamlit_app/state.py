@@ -360,7 +360,9 @@ def _coerce_default_param_value(raw_default: str) -> Any:
 #: Registry names that are also session keys the app owns. The CSV's copy is a record, not the
 #: source: syncing project_root from the CSV made a copied or moved project (whose row names its
 #: old folder) or a fresh CSV (an empty row) switch the app to another folder on startup.
-_SESSION_OWNED_PARAMS = frozenset({"project_root"})
+#: stages_completed is read from the project's output tree (restore_completed_stages_from_disk):
+#: syncing it marked an empty project's stages done when it imported another project's CSV.
+_SESSION_OWNED_PARAMS = frozenset({"project_root", "stages_completed"})
 
 
 def sync_widget_state_from_params(params: dict[str, str]) -> None:

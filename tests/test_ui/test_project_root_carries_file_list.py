@@ -8,6 +8,9 @@ comes up empty even though a file list was open. The project's
 The cause is ordering: ``reset_project_state()`` clears ``csv_filepath``, and
 the very next call read it back to seed the new project's CSV, so it always
 saw ``None``.
+
+Which projects keep the open list (only a new folder opened from BFS2's default
+folder) is tested in ``test_project_switch_file_list.py``.
 """
 
 from __future__ import annotations
@@ -64,7 +67,7 @@ def test_both_sidebar_switch_paths_go_through_the_one_switch_function():
 def test_file_list_is_captured_before_the_project_reset_clears_it():
     """The switch captures csv_filepath before reset_project_state() clears it."""
     source = _switch_source()
-    captures = _statement_lines(source, 'carried_file_list = get_state("csv_filepath")')
+    captures = _statement_lines(source, 'get_state("csv_filepath")')
     resets = _statement_lines(source, "reset_project_state()")
     assert len(resets) == 1 and len(captures) == 1, (captures, resets)
     assert captures[0] < resets[0], (

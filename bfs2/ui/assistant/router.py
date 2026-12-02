@@ -265,6 +265,12 @@ class LoopbackMcpEndpoint:
                 log_level="warning",
                 access_log=False,
                 lifespan="on",
+                # uvicorn's 5 s default closes sockets the CLI's fetch (Bun) still pools, so a tool call
+                # after a 5 s pause can land on a closing socket and fail with ECONNRESET before it runs.
+                # Bun retires an idle pooled socket after 5 minutes; an hour (also the router's default
+                # run timeout) leaves closing idle sockets to the client. Loopback and token-protected,
+                # so an idle socket costs nothing.
+                timeout_keep_alive=3600,
             )
             self.server = uvicorn.Server(config)
             self.thread = threading.Thread(

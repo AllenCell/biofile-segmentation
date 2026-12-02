@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import subprocess
 import sys
 import time
@@ -190,6 +191,45 @@ def test_the_endpoint_refuses_requests_without_the_bearer_token(router):
     url = router.endpoint.start()
     response = httpx.post(url, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=10)
     assert response.status_code == 401
+
+
+def test_the_endpoint_outlasts_the_clis_idle_connection_pool(router):
+    """The CLI's fetch (Bun) keeps an idle socket pooled for 5 minutes and reuses it. A server that
+    closes it first races the next tool call, which then fails with ECONNRESET without running."""
+    router.endpoint.start()
+    assert router.endpoint.server.config.timeout_keep_alive > 300
+
+
+@pytest.mark.slow
+def test_a_connection_idle_past_uvicorns_default_keep_alive_still_serves_the_next_call(router):
+    url = router.endpoint.start()
+    port = int(url.rsplit(":", 1)[1].split("/")[0])
+    request = f"GET /missing HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {router.endpoint.token}\r\n\r\n"
+
+    def status_line(conn: socket.socket) -> bytes:
+        reply = b""
+        while b"\r\n\r\n" not in reply:
+            chunk = conn.recv(65536)
+            if not chunk:
+                return b"closed by the server"
+            reply += chunk
+        head, _, body = reply.partition(b"\r\n\r\n")
+        length = next(
+            int(line.split(b":")[1]) for line in head.split(b"\r\n") if line.lower().startswith(b"content-length")
+        )
+        while len(body) < length:
+            chunk = conn.recv(65536)
+            if not chunk:
+                return b"closed by the server"
+            body += chunk
+        return head.split(b"\r\n")[0]
+
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as conn:
+        conn.sendall(request.encode())
+        assert status_line(conn) == b"HTTP/1.1 404 Not Found"
+        time.sleep(6)  # past uvicorn's 5 s default: a reuse that lands as the server closes gets ECONNRESET
+        conn.sendall(request.encode())
+        assert status_line(conn) == b"HTTP/1.1 404 Not Found"
 
 
 def test_get_router_keeps_one_router_per_project(tmp_path):
