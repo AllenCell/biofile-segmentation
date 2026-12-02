@@ -836,6 +836,7 @@ def _direct_store_compressed(
     gpu_concurrency: int = 4,
     nvcomp_device_ids: list[int] | None = None,
     batch_size: int = 0,
+    compression_backend: str = "nvcomp",
 ) -> None:
     """Streaming read → batch-compress → write pipeline.
 
@@ -867,7 +868,12 @@ def _direct_store_compressed(
     # Resolve device list and batch size
     device_ids = nvcomp_device_ids or [0]
     n_gpus = len(device_ids)
-    use_nvcomp = HAVE_NVCOMP and n_gpus > 0
+    # Normalized the same way create_zarr_array does: the raw CSV value may be
+    # "NVCOMP" or " nvcomp ", which would otherwise build an nvcomp-style array
+    # and then run the CPU pipeline. Normalized here, not at the call site, so
+    # the per-device worker and direct callers get it too.
+    backend = str(compression_backend or "blosc").strip().lower()
+    use_nvcomp = HAVE_NVCOMP and n_gpus > 0 and backend == "nvcomp"
     if batch_size <= 0:
         batch_size = 4
 
@@ -4730,6 +4736,7 @@ def _convert_position_to_zarr(
             gpu_concurrency=gpu_conc,
             nvcomp_device_ids=nvcomp_device_ids,
             batch_size=gpu_batch_size,
+            compression_backend=compression_backend,
         )
 
     # --- Pyramid generation (optional) ---

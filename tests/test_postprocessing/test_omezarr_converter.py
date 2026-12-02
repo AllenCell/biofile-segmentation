@@ -2440,3 +2440,65 @@ def test_convert_folder_time_combine_respects_overwrite_false(tmp_path):
 
     assert sentinel.exists(), "overwrite=False rebuilt the combined series"
     assert sentinel.read_text() == "keep me"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [
+        ("blosc", "cpu_zstd"),
+        ("nvcomp", "nvcomp"),
+        # create_zarr_array normalizes the raw CSV value, so this gate must too --
+        # otherwise these build an nvcomp-style array and run the CPU pipeline.
+        ("NVCOMP", "nvcomp"),
+        (" nvcomp ", "nvcomp"),
+        ("Blosc", "cpu_zstd"),
+        ("", "cpu_zstd"),
+    ],
+)
+def test_compression_backend_selects_the_encoder(tmp_path, caplog, backend, expected):
+    """post_compression_backend must actually select the backend.
+
+    `_direct_store_compressed` decided on HAVE_NVCOMP alone, so on a host with
+    nvcomp installed a project set to "blosc" -- the default, and the setting the
+    UI tells you to keep unless you control the reader environment -- still wrote
+    nvcomp output. The user's choice never reached the function.
+
+    Asserted on the pipeline's own reported backend rather than on the encoder
+    mock: with a mocked zarr array the write routes through zarr, so neither
+    encoder is called for either backend and an encoder assertion proves nothing.
+    """
+    import logging
+    from unittest.mock import MagicMock, patch
+
+    import numpy as np
+
+    from bfs2.postprocessing.omezarr_converter import _direct_store_compressed
+
+    zarr_array = MagicMock()
+    zarr_array.store.path = str(tmp_path)
+    zarr_array.path = ""
+    zarr_array.metadata.compressor = MagicMock(spec=[])
+    zarr_array.metadata.zarr_format = 2
+    zarr_array.chunks = (1, 1, 4, 8, 8)
+    volume = np.zeros((4, 8, 8), dtype=np.uint16)
+
+    with (
+        patch("bfs2.postprocessing.omezarr_converter.HAVE_NVCOMP", True),
+        patch("tifffile.imread", return_value=volume),
+        caplog.at_level(logging.INFO, logger="bfs2.postprocessing.omezarr_converter"),
+    ):
+        _direct_store_compressed(
+            organized={(0, 0): str(tmp_path / "t0c0.tif")},
+            zarr_array=zarr_array,
+            shape_5d=(1, 1, 4, 8, 8),
+            dtype=np.uint16,
+            threads=1,
+            nvcomp_device_ids=[0],
+            batch_size=2,
+            compression_backend=backend,
+        )
+
+    reported = [m for m in caplog.messages if "direct_store_compressed:" in m]
+    assert reported, "the pipeline did not report which backend it chose"
+    assert f"backend={expected}" in reported[0], f"backend={backend!r} chose: {reported[0]}"
