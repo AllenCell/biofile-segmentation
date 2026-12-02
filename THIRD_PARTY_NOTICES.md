@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.39.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-10-31  
+Generated: 2026-11-06  
 Third-party packages: **258**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=5a0733bc02e462627163f02744cfb84d6d3c7b926cecb5c0b6600a0df19a8855 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=258 sha256=aa38534ed7bfc48f7eec640d41668d2bc8eeab55618443a45c9903c363a7559f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -60,7 +60,7 @@ release, it will be provided on request.
 - asttokens 3.0.2 — declared as "Apache 2.0" — <https://asttokens.readthedocs.io/en/latest/index.html>
 - botocore 1.43.117 — <https://github.com/boto/botocore>
 - cmake 4.4.4 — declared as "Apache 2.0" — <https://cmake.org>
-- cuda-pathfinder 1.8.5 — <https://github.com/NVIDIA/cuda-python>
+- cuda-pathfinder 1.8.6 — <https://github.com/NVIDIA/cuda-python>
 - deprecation 2.1.0 — declared as "Apache 2" — <https://github.com/briancurtin/deprecation>
 - fire 0.7.1 — <https://github.com/google/python-fire>
 - frozenlist 1.8.0 — <https://matrix.to/#/#aio-libs:matrix.org>
@@ -73,17 +73,17 @@ release, it will be provided on request.
 - opencv-python-headless 5.0.0.93 — declared as "Apache 2.0" — <https://github.com/opencv/opencv-python>
 - opentelemetry-api 1.45.2 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
 - propcache 0.5.4 — <https://matrix.to/#/#aio-libs:matrix.org>
-- pyarrow 26.0.0 — <https://arrow.apache.org/>
+- pyarrow 26.0.1 — <https://arrow.apache.org/>
 - pydeck 0.9.3 — declared as "Apache License 2.0" — <https://github.com/visgl/deck.gl/tree/master/bindings/pydeck>
 - python-multipart 0.0.33 — <https://github.com/Kludex/python-multipart>
 - requests 2.34.2 — <https://github.com/psf/requests>
 - retrying 1.4.2 — <https://github.com/groodt/retrying>
 - segment-anything 1.0 — not declared by the package; read from <https://pypi.org/project/segment-anything/1.0/>
 - sortedcontainers 2.4.0 — declared as "Apache 2.0" — <http://www.grantjenks.com/docs/sortedcontainers/>
-- streamlit 1.66.1 — <https://streamlit.io>
+- streamlit 1.67.0 — <https://streamlit.io>
 - tornado 6.6 — <https://github.com/tornadoweb/tornado>
 - tzdata 2026.6 — <https://github.com/python/tzdata>
-- watchdog 6.0.0 — <https://github.com/gorakhargosh/watchdog/>
+- watchdog 7.1.0 — <https://github.com/gorakhargosh/watchdog/>
 - xarray 2026.9.0 — <https://xarray.dev/>
 - yarl 1.25.1 — <https://matrix.to/#/#aio-libs:matrix.org>
 
@@ -147,7 +147,7 @@ release, it will be provided on request.
 ### BSD-2-Clause  (7)
 
 - ImageIO 2.38.1 — <https://github.com/imageio/imageio>
-- imageio-ffmpeg 0.7.0 — <https://github.com/imageio/imageio-ffmpeg>
+- imageio-ffmpeg 0.8.1 — <https://github.com/imageio/imageio-ffmpeg>
 - locket 1.0.0 — <http://github.com/mwilliamson/locket.py>
 - ome-zarr 0.21.0 — <https://github.com/ome/ome-zarr-py>
 - Pygments 2.21.0 — <https://pygments.org>
@@ -171,7 +171,7 @@ release, it will be provided on request.
 - imagecodecs 2026.10.10 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
 - ipykernel 7.4.0 — <https://ipython.org>
-- ipython 9.18.0 — <https://ipython.org>
+- ipython 9.18.1 — <https://ipython.org>
 - joblib 1.6.0 — <https://joblib.readthedocs.io>
 - jupyter_core 5.9.1 — <https://jupyter.org>
 - lazy-loader 0.6 — <https://github.com/scientific-python/lazy-loader>
@@ -189,8 +189,8 @@ release, it will be provided on request.
 - napari-svg 0.2.1 — declared as "BSD-3" — <https://github.com/napari/napari-svg>
 - nd2 0.12.0 — declared as "BSD 3-Clause License" — <https://github.com/tlambert03/nd2>
 - networkx 3.7 — <https://networkx.org/>
-- npe2 0.10.0 — <https://github.com/napari/npe2>
-- pandas 3.1.0 — <https://pandas.pydata.org>
+- npe2 0.10.2 — <https://github.com/napari/npe2>
+- pandas 3.1.1 — <https://pandas.pydata.org>
 - Pint 0.26.2 — <https://github.com/hgrecco/pint>
 - pooch 1.9.0 — <https://www.fatiando.org/pooch>
 - protobuf 7.36.2 — declared as "3-Clause BSD License" — <https://developers.google.com/protocol-buffers/>
@@ -199,14 +199,14 @@ release, it will be provided on request.
 - pyconify 0.3.0 — <https://github.com/pyapp-kit/pyconify>
 - pycparser 3.12 — <https://github.com/eliben/pycparser>
 - python-dotenv 1.2.4 — <https://github.com/theskumar/python-dotenv>
-- pyzmq 27.2.0 — <https://pyzmq.readthedocs.org>
+- pyzmq 27.3.0 — <https://pyzmq.readthedocs.org>
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.9.22 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
 - sse-starlette 3.6.0 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
-- threadpoolctl 3.7.0 — <https://github.com/joblib/threadpoolctl>
+- threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
 - tifffile 2026.10.15 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
 - uvicorn 0.54.0 — <https://uvicorn.dev/>
@@ -221,7 +221,7 @@ release, it will be provided on request.
 
 ### BSD-3-Clause AND TCL  (1)
 
-- ujson 6.0.0 — <https://github.com/ultrajson/ultrajson>
+- ujson 6.1.0 — <https://github.com/ultrajson/ultrajson>
 
 ### CC-BY-4.0  (1)
 
@@ -261,7 +261,7 @@ release, it will be provided on request.
 - aioitertools 0.13.0 — <https://aioitertools.omnilib.dev/en/latest/changelog.html>
 - annotated-doc 0.0.5 — <https://github.com/fastapi/annotated-doc>
 - annotated-types 0.8.0 — <https://github.com/annotated-types/annotated-types>
-- anyio 4.15.1 — <https://anyio.readthedocs.io/en/latest/>
+- anyio 4.16.0 — <https://anyio.readthedocs.io/en/latest/>
 - array-api-compat 1.16.0 — <https://data-apis.org/array-api-compat/>
 - attrs 26.1.0 — <https://www.attrs.org/>
 - bioio-dv 1.2.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
@@ -290,10 +290,10 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.162.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.2.6 — <https://github.com/tox-dev/filelock>
+- filelock 4.2.9 — <https://github.com/tox-dev/filelock>
 - fonttools 4.68.0 — <http://github.com/fonttools/fonttools>
-- geff 1.3.1.1.3 — <https://github.com/live-image-tracking-tools/geff>
-- geff-spec 1.3.0 — <https://github.com/live-image-tracking-tools/geff>
+- geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
+- geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
 - h11 0.16.0 — <https://github.com/python-hyper/h11>
 - hsluv 5.0.5 — <https://www.hsluv.org>
 - hydra-core 1.3.8 — <https://github.com/hydra-ecosystem/hydra>
@@ -316,8 +316,8 @@ release, it will be provided on request.
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
 - ome-zarr-models 1.8.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.7 — <https://github.com/davidhalter/parso>
-- pip 26.2.2 — <https://pip.pypa.io/>
-- platformdirs 4.14.2 — <https://github.com/tox-dev/platformdirs>
+- pip 26.3 — <https://pip.pypa.io/>
+- platformdirs 4.14.5 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.1.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -342,8 +342,8 @@ release, it will be provided on request.
 - tomli_w 1.2.0 — declared as "MIT License" — <https://github.com/hukkin/tomli-w>
 - transformnd 0.9.2 — <https://github.com/clbarnes/transformnd>
 - truststore 0.10.5 — <https://github.com/sethmlarson/truststore>
-- typer 0.27.3 — <https://github.com/fastapi/typer>
-- typing-inspection 0.4.4 — <https://github.com/pydantic/typing-inspection>
+- typer 0.28.0 — <https://github.com/fastapi/typer>
+- typing-inspection 0.4.5 — <https://github.com/pydantic/typing-inspection>
 - urllib3 2.8.0 — <https://github.com/urllib3/urllib3>
 - validators 0.36.0 — <https://python-validators.github.io/validators>
 - wcwidth 0.9.4 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
@@ -1431,7 +1431,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### anyio 4.15.1 — licenses/LICENSE
+### anyio 4.16.0 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -3180,7 +3180,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### cuda-pathfinder 1.8.5 — licenses/LICENSE
+### cuda-pathfinder 1.8.6 — licenses/LICENSE
 
 ```text
 Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
@@ -4197,7 +4197,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.2.6 — licenses/LICENSE
+### filelock 4.2.9 — licenses/LICENSE
 
 ```text
 MIT License
@@ -5799,7 +5799,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### geff 1.3.1.1.3 — licenses/LICENSE
+### geff 1.4.0.1.3 — licenses/LICENSE
 
 ```text
 MIT License
@@ -5825,7 +5825,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### geff-spec 1.3.0 — licenses/LICENSE
+### geff-spec 1.3.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -6317,7 +6317,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### imageio-ffmpeg 0.7.0 — licenses/LICENSE
+### imageio-ffmpeg 0.8.1 — licenses/LICENSE
 
 ```text
 BSD 2-Clause License
@@ -6491,7 +6491,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ipython 9.18.0 — licenses/COPYING.rst
+### ipython 9.18.1 — licenses/COPYING.rst
 
 ```text
 =============================
@@ -6537,7 +6537,7 @@ to indicate the copyright and license terms:
     # Distributed under the terms of the Modified BSD License.
 ```
 
-### ipython 9.18.0 — licenses/LICENSE
+### ipython 9.18.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -10382,7 +10382,7 @@ NetworkX is distributed with the 3-clause BSD license.
    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### npe2 0.10.0 — licenses/LICENSE
+### npe2 0.10.2 — licenses/LICENSE
 
 ```text
 
@@ -17749,7 +17749,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSE
+### pandas 3.1.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -17785,7 +17785,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/BOTTLENECK_LICENCE
+### pandas 3.1.1 — licenses/LICENSES/BOTTLENECK_LICENCE
 
 ```text
 Copyright (c) 2010-2019 Keith Goodman
@@ -17815,7 +17815,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/DATEUTIL_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/DATEUTIL_LICENSE
 
 ```text
 Copyright 2017- Paul Ganssle <paul@ganssle.io>
@@ -17874,7 +17874,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 The above BSD License Applies to all code, even that also covered by Apache 2.0.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/HAVEN_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/HAVEN_LICENSE
 
 ```text
 # MIT License
@@ -17900,7 +17900,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/HAVEN_MIT
+### pandas 3.1.1 — licenses/LICENSES/HAVEN_MIT
 
 ```text
 Based on http://opensource.org/licenses/MIT
@@ -17937,7 +17937,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/KLIB_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/KLIB_LICENSE
 
 ```text
 The MIT License
@@ -17965,7 +17965,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/MUSL_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/MUSL_LICENSE
 
 ```text
 musl as a whole is licensed under the following standard MIT license:
@@ -18163,7 +18163,7 @@ permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/NUMPY_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/NUMPY_LICENSE
 
 ```text
 Copyright (c) 2005-2023, NumPy Developers.
@@ -18198,7 +18198,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/PACKAGING_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/PACKAGING_LICENSE
 
 ```text
 
@@ -18405,7 +18405,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/PSF_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/PSF_LICENSE
 
 ```text
 A. HISTORY OF THE SOFTWARE
@@ -18689,7 +18689,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/PYPERCLIP_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/PYPERCLIP_LICENSE
 
 ```text
 Copyright (c) 2014, Al Sweigart
@@ -18721,7 +18721,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/PYUPGRADE_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/PYUPGRADE_LICENSE
 
 ```text
 Copyright (c) 2017 Anthony Sottile
@@ -18745,7 +18745,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/SAS7BDAT_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/SAS7BDAT_LICENSE
 
 ```text
 Copyright (c) 2015-2019 Jared Hobbs
@@ -18769,7 +18769,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/STATSBASE_JL_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/STATSBASE_JL_LICENSE
 
 ```text
 StatsBase.jl is licensed under the MIT License:
@@ -18797,7 +18797,7 @@ StatsBase.jl is licensed under the MIT License:
 > WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/ULTRAJSON_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/ULTRAJSON_LICENSE
 
 ```text
 Developed by ESN, an Electronic Arts Inc. studio.
@@ -18916,7 +18916,7 @@ https://opensource.apple.com/source/tcl/tcl-14/tcl/license.terms
   terms specified in this license.
 ```
 
-### pandas 3.1.0 — licenses/LICENSES/XSIMD_LICENSE
+### pandas 3.1.1 — licenses/LICENSES/XSIMD_LICENSE
 
 ```text
 Copyright (c) 2016, Johan Mabille, Sylvain Corlay, Wolf Vollprecht and Martin Renou
@@ -18950,7 +18950,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pandas 3.1.0 — licenses/subprojects/fast_float-8.2.10/LICENSE-APACHE
+### pandas 3.1.1 — licenses/subprojects/fast_float-8.2.10/LICENSE-APACHE
 
 ```text
                                  Apache License
@@ -19145,7 +19145,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### pandas 3.1.0 — licenses/subprojects/fast_float-8.2.10/LICENSE-BOOST
+### pandas 3.1.1 — licenses/subprojects/fast_float-8.2.10/LICENSE-BOOST
 
 ```text
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -19173,7 +19173,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### pandas 3.1.0 — licenses/subprojects/fast_float-8.2.10/LICENSE-MIT
+### pandas 3.1.1 — licenses/subprojects/fast_float-8.2.10/LICENSE-MIT
 
 ```text
 MIT License
@@ -21070,7 +21070,7 @@ SOFTWARE AND DOCUMENTATION, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 ```
 
-### pip 26.2.2 — licenses/AUTHORS.txt
+### pip 26.3 — licenses/AUTHORS.txt
 
 ```text
 @Switch01
@@ -21282,6 +21282,7 @@ Daniele Procida
 Daniil Konovalenko
 Danny Hermes
 Danny McClanahan
+Darren Carreras
 Darren Kavanagh
 Dav Clark
 Dave Abrahams
@@ -21396,6 +21397,7 @@ Gertjan van Zwieten
 ghost
 Giancarlo Cicellyn Comneno
 Giftlin Rajaiah
+github-actions[bot]
 gizmoguy1
 gkdoc
 Godefroid Chapelle
@@ -21405,6 +21407,7 @@ gousaiyang
 gpiks
 Greg Roodt
 Greg Ward
+Gregory P. Smith
 Guido Diepen
 Guilherme Espada
 Guillaume Seguin
@@ -21447,6 +21450,7 @@ Ilya Baryshev
 Inada Naoki
 Ionel Cristian Mărieș
 Ionel Maries Cristian
+Islam Asabaev
 Itamar Turner-Trauring
 iTrooz
 Ivan Pozdeev
@@ -21542,6 +21546,7 @@ Keith Maxwell
 Kelsey Hightower
 Kenneth Belitzky
 Kenneth Reitz
+Keto D. Zhang
 Kevin Burke
 Kevin Carter
 Kevin Frommelt
@@ -21626,6 +21631,7 @@ Maurits van Rees
 Max W Chase
 Maxim Kurnikov
 Maxime Rouyrre
+MaxxxDong
 mayeut
 mbaluna
 Md Sujauddin Sekh
@@ -21871,6 +21877,7 @@ Sviatoslav Sydorenko (Святослав Сидоренко)
 Swat009
 Sylvain
 S​age Abdullah
+T.Yamada
 Takayuki SHIMIZUKAWA
 Taneli Hukkinen
 tbeswick
@@ -21963,7 +21970,7 @@ Zvezdan Petkovic
 Семён Марьясин
 ```
 
-### pip 26.2.2 — licenses/LICENSE.txt
+### pip 26.3 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2008-present The pip developers (see AUTHORS.txt file)
@@ -21988,7 +21995,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/cachecontrol/LICENSE.txt
+### pip 26.3 — licenses/src/pip/_vendor/cachecontrol/LICENSE.txt
 
 ```text
 Copyright 2012-2021  Eric Larson
@@ -22006,7 +22013,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/certifi/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/certifi/LICENSE
 
 ```text
 This package contains a modified version of ca-bundle.crt:
@@ -22031,7 +22038,7 @@ one at http://mozilla.org/MPL/2.0/.
 @(#) $RCSfile: certdata.txt,v $ $Revision: 1.80 $ $Date: 2011/11/03 15:11:58 $
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/distlib/LICENSE.txt
+### pip 26.3 — licenses/src/pip/_vendor/distlib/LICENSE.txt
 
 ```text
 A. HISTORY OF THE SOFTWARE
@@ -22320,7 +22327,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/distro/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/distro/LICENSE
 
 ```text
 Apache License
@@ -22526,7 +22533,7 @@ Apache License
    limitations under the License.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/idna/LICENSE.md
+### pip 26.3 — licenses/src/pip/_vendor/idna/LICENSE.md
 
 ```text
 BSD 3-Clause License
@@ -22562,7 +22569,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/msgpack/COPYING
+### pip 26.3 — licenses/src/pip/_vendor/msgpack/COPYING
 
 ```text
 Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
@@ -22580,7 +22587,7 @@ Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
    limitations under the License.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/packaging/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/packaging/LICENSE
 
 ```text
 This software is made available under the terms of *either* of the licenses
@@ -22588,7 +22595,7 @@ found in LICENSE.APACHE or LICENSE.BSD. Contributions to this software is made
 under the terms of *both* these licenses.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/packaging/LICENSE.APACHE
+### pip 26.3 — licenses/src/pip/_vendor/packaging/LICENSE.APACHE
 
 ```text
 
@@ -22770,7 +22777,7 @@ under the terms of *both* these licenses.
    END OF TERMS AND CONDITIONS
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/packaging/LICENSE.BSD
+### pip 26.3 — licenses/src/pip/_vendor/packaging/LICENSE.BSD
 
 ```text
 Copyright (c) Donald Stufft and individual contributors.
@@ -22798,7 +22805,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/pkg_resources/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/pkg_resources/LICENSE
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -22820,7 +22827,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/platformdirs/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/platformdirs/LICENSE
 
 ```text
 MIT License
@@ -22846,7 +22853,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/pygments/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/pygments/LICENSE
 
 ```text
 Copyright (c) 2006-2022 by the respective authors (see AUTHORS file).
@@ -22876,7 +22883,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/pyproject_hooks/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/pyproject_hooks/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -22902,7 +22909,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/requests/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/requests/LICENSE
 
 ```text
 
@@ -23082,7 +23089,7 @@ THE SOFTWARE.
       of your accepting any such warranty or additional liability.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/resolvelib/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/resolvelib/LICENSE
 
 ```text
 Copyright (c) 2018, Tzu-ping Chung <uranusjr@gmail.com>
@@ -23100,7 +23107,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/rich/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/rich/LICENSE
 
 ```text
 Copyright (c) 2020 Will McGugan
@@ -23124,7 +23131,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/tomli/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/tomli/LICENSE
 
 ```text
 MIT License
@@ -23150,7 +23157,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/tomli_w/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/tomli_w/LICENSE
 
 ```text
 MIT License
@@ -23176,7 +23183,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/truststore/LICENSE
+### pip 26.3 — licenses/src/pip/_vendor/truststore/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -23202,7 +23209,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pip 26.2.2 — licenses/src/pip/_vendor/urllib3/LICENSE.txt
+### pip 26.3 — licenses/src/pip/_vendor/urllib3/LICENSE.txt
 
 ```text
 MIT License
@@ -23228,7 +23235,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.14.2 — licenses/LICENSE
+### platformdirs 4.14.5 — licenses/LICENSE
 
 ```text
 MIT License
@@ -23741,7 +23748,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pyarrow 26.0.0 — licenses/LICENSE.txt
+### pyarrow 26.0.1 — licenses/LICENSE.txt
 
 ```text
 
@@ -26011,7 +26018,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pyarrow 26.0.0 — licenses/NOTICE.txt
+### pyarrow 26.0.1 — licenses/NOTICE.txt
 
 ```text
 Apache Arrow
@@ -29025,7 +29032,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pyzmq 27.2.0 — licenses/LICENSE.md
+### pyzmq 27.3.0 — licenses/LICENSE.md
 
 ```text
 BSD 3-Clause License
@@ -29060,7 +29067,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pyzmq 27.2.0 — licenses/licenses/LICENSE.libsodium.txt
+### pyzmq 27.3.0 — licenses/licenses/LICENSE.libsodium.txt
 
 ```text
 /*
@@ -29083,7 +29090,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 ```
 
-### pyzmq 27.2.0 — licenses/licenses/LICENSE.tornado.txt
+### pyzmq 27.3.0 — licenses/licenses/LICENSE.tornado.txt
 
 ```text
 
@@ -29290,7 +29297,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### pyzmq 27.2.0 — licenses/licenses/LICENSE.zeromq.txt
+### pyzmq 27.3.0 — licenses/licenses/LICENSE.zeromq.txt
 
 ```text
 Mozilla Public License Version 2.0
@@ -34011,7 +34018,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### threadpoolctl 3.7.0 — licenses/LICENSE
+### threadpoolctl 3.8.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2019, threadpoolctl contributors
@@ -38445,7 +38452,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### typer 0.27.3 — licenses/LICENSE
+### typer 0.28.0 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -38471,7 +38478,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### typing-inspection 0.4.4 — licenses/LICENSE
+### typing-inspection 0.4.5 — licenses/LICENSE
 
 ```text
 MIT License
@@ -39008,7 +39015,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### ujson 6.0.0 — licenses/LICENSE.txt
+### ujson 6.1.0 — licenses/LICENSE.txt
 
 ```text
 Developed by ESN, an Electronic Arts Inc. studio.
@@ -39251,10 +39258,80 @@ The examples code in the examples directory can be considered public
 domain, unless otherwise indicated in the corresponding source file.
 ```
 
-### watchdog 6.0.0 — COPYING
+### watchdog 7.1.0 — licenses/AUTHORS
 
 ```text
-Copyright 2018-2024 Mickaël Schoentgen & contributors
+Original Project Lead:
+----------------------
+Yesudeep Mangalapilly <yesudeep@google.com>
+
+Current Project Lead:
+---------------------
+Mickaël Schoentgen <contact@tiger-222.fr>
+
+Contributors in alphabetical order:
+-----------------------------------
+- Adrian Tejn Kern <tejnkern@gmail.com>
+- Andrew Schaaf <andrew@andrewschaaf.com>
+- Danilo de Jesus da Silva Bellini <danilo.bellini@gmail.com>
+- David LaPalomento <dlapalomento@gmail.com>
+- dvogel <dvogel@wlscapi.uwsc.wisc.edu>
+- Filip Noetzel <filip@j03.de>
+- Gary van der Merwe <garyvdm@garyvdm.localdomain>
+- gfxmonk <tim3d.junk@gmail.com>
+- Gora Khargosh <gora.khargosh@gmail.com>
+- Hannu Valtonen <hannu.valtonen@ohmu.fi>
+- Jesse Printz <jesse@jonypawks.net>
+- Kurt McKee <contactme@kurtmckee.org>
+- Léa Klein <lklein@nuxeo.com>
+- Luke McCarthy <luke@iogopro.co.uk>
+- Lukáš Lalinský <lalinsky@gmail.com>
+- Malthe Borch <mborch@gmail.com>
+- Martin Kreichgauer <kreichgauer@gmail.com>
+- Martin Kreichgauer <martin@kreichgauer.com>
+- Mickaël Schoentgen <contact@tiger-222.fr>
+- Mike Lundy <mike@fluffypenguin.org>
+- Nicholas Hairs <info+watchdog@nicholashairs.com>
+- Raymond Hettinger <python@rcn.com>
+- Roman Ovchinnikov <coolthecold@gmail.com>
+- Rotem Yaari <vmalloc@gmail.com>
+- Ryan Kelly <ryan@rfk.id.au>
+- Senko Rasic <senko.rasic@dobarkod.hr>
+- Senko Rašić <senko@senko.net>
+- Shane Hathaway <shane@hathawaymix.org>
+- Simon Pantzare <simon@pewpewlabs.com>
+- Simon Pantzare <simpa395@student.liu.se>
+- Steven Samuel Cole <steven.samuel.cole@gmail.com>
+- Stéphane Klein <stephane@harobed.org>
+- Thomas Guest <tag@wordaligned.org>
+- Thomas Heller <theller@ctypes.org>
+- Tim Cuthbertson <tim+github@gfxmonk.net>
+- Todd Whiteman <toddw@activestate.com>
+- Will McGugan <will@willmcgugan.com>
+- Yesudeep Mangalapilly <gora.khargosh@gmail.com> <yesudeep@google.com>
+
+We would like to thank these individuals for ideas:
+---------------------------------------------------
+- Tim Golden <mail@timgolden.me.uk>
+- Sebastien Martini <seb@dbzteam.org>
+
+Watchdog also includes open source libraries or adapted code
+from the following projects:
+
+- MacFSEvents - https://github.com/malthe/macfsevents
+- watch_directory.py - http://timgolden.me.uk/python/downloads/watch_directory.py
+- pyinotify - https://github.com/seb-m/pyinotify
+- fsmonitor - https://github.com/shaurz/fsmonitor
+- echo - http://wordaligned.org/articles/echo
+- Lukáš Lalinský's ordered set queue implementation - https://stackoverflow.com/questions/1581895/how-check-if-a-task-is-already-in-python-queue
+- pyfilesystem - https://github.com/PyFilesystem/pyfilesystem
+- get_FILE_NOTIFY_INFORMATION - http://blog.gmane.org/gmane.comp.python.ctypes/month=20070901
+```
+
+### watchdog 7.1.0 — licenses/COPYING
+
+```text
+Copyright 2018-2026 Mickaël Schoentgen & contributors
 Copyright 2014-2018 Thomas Amland & contributors
 Copyright 2012-2014 Google, Inc.
 Copyright 2011-2012 Yesudeep Mangalapilly
@@ -39272,7 +39349,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### watchdog 6.0.0 — LICENSE
+### watchdog 7.1.0 — licenses/LICENSE
 
 ```text
 

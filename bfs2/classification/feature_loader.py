@@ -250,6 +250,8 @@ class FeatureLoader:
         """
         self.data = data.copy()
         self.scaler: Any | None = None
+        # Scene of each row of the last get_training_data() result, for grouped CV.
+        self.last_training_groups: np.ndarray | None = None
         # Columns whose values impute_missing()/normalize() rewrote in place; an
         # identifier column that was still a feature then is no longer joinable,
         # even if feature selection later dropped it from feature_columns.
@@ -1066,6 +1068,14 @@ def _join_training_data(
     X = merged[owner.feature_columns].values
     y = merged["class_id"].values.astype(int)
     sample_ids = merged[[object_id_col, timepoint_col]].values
+    # Scene of each row, for scene-grouped cross-validation (ClassifierTrainer.fit(groups=...)).
+    # A scene name is only unique within a dataset, so pooled datasets key on both.
+    if use_scene_id and use_dataset_id:
+        owner.last_training_groups = (
+            merged[dataset_id_col].astype(str) + "/" + merged[scene_id_col].astype(str)
+        ).to_numpy()
+    else:
+        owner.last_training_groups = merged[scene_id_col].to_numpy() if use_scene_id else None
 
     logger.info(f"Created training data: {len(X)} samples, {len(np.unique(y))} classes")
 
@@ -1210,6 +1220,7 @@ class StreamingFeatureLoader:
 
         self.table = table if isinstance(table, FeatureTable) else FeatureTable.open(table)
         self.scaler: Any | None = None
+        self.last_training_groups: np.ndarray | None = None
         self._transformed_columns: set[str] = set()
         self._coerced: list[str] = []
         self.id_columns = detect_id_columns(self.table.columns) if id_columns is None else id_columns

@@ -832,6 +832,8 @@ class ClassificationParameters:
     cls_pool_project_roots: str = ""
     cls_pool_search_dir: str = ""
     cls_use_balanced_weights: bool = False
+    cls_min_samples_leaf: int = 1
+    cls_compare_leaf_sizes: bool = False
     cls_min_confidence: float = 0.5
 
     # Annotation settings
