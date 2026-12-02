@@ -33,16 +33,18 @@
 <p>A complete workflow for <strong>reconstructed, deskewed</strong> LLS time series: calibrated volumes, 3D nuclear instance masks, a feature table, and trajectories with reviewed lineage links. The recipe starts after reconstruction; it does not deskew raw camera planes.</p>
 <p>The training result includes a reconstruction/calibration record and overlays in three orthogonal views. These matter because a geometrically incorrect volume can still produce plausible-looking XY masks.</p>
 <h2 id="run-the-published-example">Run the published example</h2>
-<p>The example dataset is <code>s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi</code>: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<p>The example dataset is <code>s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi</code>: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>lls-seg-track<span class="w"> </span>my-lls-seg-track
-<span class="c1"># first one scene, to test the settings:</span>
+<span class="c1"># first timepoints 1-30 of the one scene, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
-<span class="c1"># then the full example, all 300 timepoints:</span>
+<span class="c1"># then the full example, all 300 timepoints of the same scene:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True<span class="w"> </span>--force<span class="o">=</span>True
 </code></pre></div>
-<p>In the GUI, open <code>my-lls-seg-track</code> as the project; in the Claude window, ask to use recipe <code>lls-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); <code>features/features.parquet</code> with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings differ from the generic starter and travel with the recipe: ROI detection reads the nuclei channel (<code>seg_roi_source_channel_index=1</code>), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (<code>feat_cp_enabled=False</code>, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable <code>feat_cp_enabled</code> only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as <code>frame_interval_min=5</code>.</p>
+<p><code>--force=True</code> on the full run is required: the features and track checkpoints are keyed on the file and scene, not the timepoint range, so without it those two stages report <code>SKIPPED (checkpointed)</code> and keep the 30-frame results. The test run wrote 66 GB of preprocessed images (both channels, 30 timepoints); the full list has ten times as many timepoints.</p>
+<p>In the GUI, open <code>my-lls-seg-track</code> as the project; in the Claude window, ask to use recipe <code>lls-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); <code>features/features.parquet</code> with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings travel with the recipe (the starter preset carries them too): ROI detection reads the nuclei channel (<code>seg_roi_source_channel_index=1</code>), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (<code>feat_cp_enabled=False</code>, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable <code>feat_cp_enabled</code> only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as <code>frame_interval_min=5</code>.</p>
+<p>That run tracked with the recipe's own settings (<code>track_method=overlap</code>, <code>track_search_radius=auto</code>, <code>track_min_length=1</code>), not the lattice tracking profile. <code>track_profile=auto</code> applies the profile only when BFS reads the instrument from the file header, and it does not read the header of an <code>s3://</code> input. The header of this CZI names <code>Lattice Lightsheet</code> as its microscope, so a run on a downloaded copy gets the lattice profile (see <a href="#starter-configuration">Starter configuration</a>) and will not reproduce these counts; set <code>track_profile=none</code> before tracking a local copy to reproduce them.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>lls-seg-track
@@ -52,7 +54,7 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <p>Four moving nuclei over five frames, with calibrated anisotropic Z sampling. The check requires four continuous tracks and correct intensity/volume measurements. These synthetic images are already Cartesian; they do not test microscope deskewing or reconstruction.</p>
 <p>All examples use <strong>generated synthetic data</strong>. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the <a href="catalog.html#run-the-follow-along-examples">example instructions and expected results</a> before adapting the general acquisition recipe below.</p>
 <h2 id="sample-expectations">Sample expectations</h2>
-<p>Use a reconstructed 3D time series readable by BFS, preferably OME-TIFF with explicit axes and sampling. Convert proprietary reconstruction containers using your reconstruction software before importing; verify the conversion preserves scenes, channels, and acquisition times.</p>
+<p>Use a reconstructed 3D time series readable by BFS: a deskewed Zeiss CZI, which BFS reads directly (the published example is one), or OME-TIFF with explicit axes and sampling. Convert other reconstruction containers using your reconstruction software before importing; verify the conversion preserves scenes, channels, and acquisition times.</p>
 <table>
 <thead>
 <tr>
@@ -89,8 +91,9 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <p>In <strong>Load Data</strong>, select <code>/data/experiment_001_reconstructed.ome.tif</code> (or your supported file), assign the actual channel indices, inspect the scene list, and verify XY and Z sampling in micrometers. Magnification alone does not determine pixel size. Start with one scene and a bounded ROI; use a separate output project for the full run. Save the selected file list to <code>/path/to/project/paths_csv/file_list.csv</code> and the effective parameters to <code>/path/to/project/configs/processing_parameters.csv</code>.</p>
 <p>The commands below use that <strong>saved project CSV</strong>, which includes your acquisition, source-folder, and model choices. Do not run directly from the repository preset. Preserve the file list's scene/timepoint selections and inspect the exported rows before starting a batch.</p>
 <p>The starting preset saves raw channels and disables black-reference correction, attenuation correction, denoising, and intensity normalization. Enable a correction only after checking its inputs and effect, then select its resulting source explicitly in Segment and Features. <code>3d_flows</code> is the canonical 3D segmentation method; minimum size is in voxels and needs calibration on your images.</p>
-<p>The preset uses <code>seg_nuclei_method=3d_flows</code>, <code>seg_nuclei_min_size=100</code>, hybrid tracking, an automatic search radius, and one gap frame. These are starting settings to evaluate, not microscope calibration. There is no tuple-valued <code>seg_diameter</code> or numeric <code>track_anisotropy</code> multiplier in this recipe.</p>
+<p>The preset uses <code>seg_nuclei_method=3d_flows</code>, <code>seg_nuclei_min_size=100</code>, overlap tracking (<code>track_method=overlap</code>; <code>hybrid</code> and <code>hungarian</code> are older names for the same matcher), an automatic search radius, and one gap frame. These are starting settings to evaluate, not microscope calibration. There is no tuple-valued <code>seg_diameter</code> or numeric <code>track_anisotropy</code> multiplier in this recipe.</p>
 <p>Keep <code>anisotropy_ratio</code> blank until metadata is verified or explicitly enter Z/XY from the <strong>reconstructed</strong> grid. BFS can derive it from positive voxel sizes. Start with <code>track_min_length=1</code> so failed links remain visible.</p>
+<p><strong>Lattice tracking profile.</strong> The preset leaves <code>track_profile=auto</code>. When BFS reads a local Zeiss Lattice Lightsheet file (CZI <code>Microscope = Lattice Lightsheet</code> or <code>AcquisitionMode = LatticeLightsheet</code>, also carried into stitched OME-TIFFs) or the project sets <code>dataset_modality=lattice_lightsheet</code>, setting up tracking applies the <strong>lattice</strong> profile, the Figure 5 lattice settings, to every tracking setting still at its default: a 9.5 µm search radius in physical units, 1.8x jump, 10 µm Z step, minimum overlap 0.05, size weight 0.5, distance weight 0.03, gap closing over 6 frames, <code>track_min_length=3</code>, maximum gap fraction 0.2, fragment rejoin, merge split, continuation merge, division recovery and parquet output. The preset's <code>track_min_length=1</code>, automatic radius and CSV output are registry defaults, so the profile replaces them; <code>track_gap_frames=1</code> is kept. <code>bfs batch</code> prints the settings it applied. Untick <strong>Use the lattice tracking profile</strong> on the Track page (<code>track_profile=none</code>) to keep the preset's tracking values. BFS does not read the header of an <code>s3://</code> input, so a project reading its data from S3 is not detected and keeps them.</p>
 <h2 id="gui-walkthrough">GUI walkthrough</h2>
 <ol>
 <li><strong>Load Data:</strong> import the preset into a new project, load the reconstructed stack, and verify channel, time, and scene axes. A single timepoint with an unexpectedly huge Z count may indicate incorrect dimension interpretation.</li>
@@ -98,7 +101,7 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <li><strong>Preprocess:</strong> extract raw channels first. Do not apply deconvolution or denoising again simply because it is available. If testing additional denoising, keep an unmodified branch of the data and review boundary changes.</li>
 <li><strong>Segment:</strong> select the extracted/reviewed image source and the nuclear channel, use <strong>3D Flows</strong>, and run one representative volume before the sequence. Inspect touching nuclei and dim cells near both Z boundaries. Then run the selected sequence with those settings.</li>
 <li><strong>Features:</strong> select the same masks and measured fluorescence channels; enable intensity and size/shape measurements. Check positions and calibrated volume against identifiable objects. Save the output path.</li>
-<li><strong>Track:</strong> choose the same scene and mask source. Start with hybrid linking, auto radius, anisotropy enabled, and one gap frame. Compare proposed links to observed motion over the actual frame interval. Inspect divisions and any abrupt changes near gaps.</li>
+<li><strong>Track:</strong> choose the same scene and mask source. Start with overlap linking, auto radius, anisotropy enabled, and one gap frame, or with the lattice tracking profile when BFS applies it to your lattice data (see Starter configuration). Compare proposed links to observed motion over the actual frame interval. Inspect divisions and any abrupt changes near gaps.</li>
 <li><strong>Visualize:</strong> inspect trajectories in 3D and review the first/last volume and a crowded interval. Cells entering or leaving the image should not be relinked to unrelated neighbors.</li>
 <li><strong>Pipeline:</strong> save the effective configuration and file list, then execute <code>preprocess,segment,features,track</code> on the full scene only after the subset passes.</li>
 </ol>
@@ -173,63 +176,45 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7fa54116976ba9c49ef7282f001acfbe4c92e051">7fa5411</a></td>
-            <td class="when">2026-12-02</td>
-            <td>fix(ui): the assistant's status shows the file list's scenes and timepoints (#930)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4ebdba254ab1865630c8fc4e8c4f424da08089e2">4ebdba2</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): every training recipe checked against its real data, with assistant guidance to run it (#933)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/024c30b4c6443a241e535fc5e986d340ba75782c">024c30b</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78">45ecea8</a></td>
+            <td class="when">2026-10-29</td>
             <td>feat(recipes): validate the recipe library against public example datasets (#862)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d">e8afbbb</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/edefc65b500b9269c453594c5ffd0b50ed5428cf">edefc65</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0a8d125b248b26007c9dc072f0ffbdb7fbb5eaa5">0a8d125</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/600eb35dfe247830cdd2baba9a8e3c6334c62590">600eb35</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
             <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8a6ec995ed9fa2d5af39c217375703ed8bfef256">8a6ec99</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/b3ec7f284323e6fb14d019600e5a954edb966e92">b3ec7f2</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0eab3b36eb14bc83cd7530ea28fcd60376ce6ee5">0eab3b3</a></td>
-            <td class="when">2026-05-15</td>
-            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/89261bfc023b1f34010e8cc89c119f82d6d82e28">89261bf</a></td>
-            <td class="when">2026-05-15</td>
-            <td>chore(main): release 2.11.0 (#227)</td>
           </tr>
 
         </tbody>
@@ -242,11 +227,11 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/lls-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html&commit=7fa54116976ba9c49ef7282f001acfbe4c92e051" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/lls-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html&commit=4ebdba254ab1865630c8fc4e8c4f424da08089e2" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/7fa54116976ba9c49ef7282f001acfbe4c92e051"><code>7fa5411</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/4ebdba254ab1865630c8fc4e8c4f424da08089e2"><code>4ebdba2</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

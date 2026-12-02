@@ -30,19 +30,21 @@
     <p><a href="https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html">Training board</a> · <a href="catalog.html">All recipes</a></p>
 <h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
 <p>A working analysis of spatial mixing between <strong>two already classified cell populations</strong>. BFS's <strong>Cell Sorting Kinetics</strong> plugin builds a centroid-neighbor graph for each timepoint and writes sorting index, class counts, cluster summaries, and Moran's I, with optional plots.</p>
-<p>This is spatial organization analysis. It does not gate fluorescence with a JSON expression, physically sort cells, or create phenotype masks. Class assignment comes from reviewed annotations or a validated classifier.</p>
+<p>This is spatial organization analysis. It does not gate fluorescence with a JSON expression, physically sort cells, or create phenotype masks. Class assignment comes from reviewed annotations, a validated classifier or, as in this recipe, each nucleus's own marker intensities (<code>plugin_cell_sorting_kinetics_class_source=intensity</code>, PR #929).</p>
 <p>The training output is <code>plugin_output/cell_sorting_kinetics/tables/sorting_kinetics.csv</code> and optional figures under <code>plots/</code>, together with evidence that the classifications, centroids, and neighbor scale are appropriate.</p>
 <h2 id="run-the-published-example">Run the published example</h2>
-<p>The example dataset is <code>s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2</code>: one well of a 96-well glass plate at 40x water immersion, 24 hourly timepoints, 4 channels (EGFP = nuclei, miRFP670nano3, mCherry, TL), 52 × 256 × 256 voxels at 0.65 × 0.65 × 2.0 µm. The recipe binds all 24 frames of scene 0 and covers preprocess, segment and features; the classify stage and the plugin itself still need a trained classifier and its predictions CSV (see Sample expectations). It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<p>The example dataset is <code>s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2</code>: one well of a 96-well glass plate at 40x water immersion, one scene with 24 hourly timepoints, 4 channels (EGFP, miRFP670nano3, mCherry, TL), 52 × 256 × 256 voxels at 0.65 × 0.65 × 2.0 µm. The two cell populations carry their nuclear label in different channels: EGFP (channel 0) in one, miRFP670nano3 (channel 1) in the other, and both are present in every frame. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.</p>
+<p>This recipe is a <strong>draft</strong>. It carries the settings of the author's cell-sorting project on this well. Its test list was re-run on 2026-11-18 (BFS2 2.41, with PRs #925, #928, #929 and #932), but the author has not validated it yet. Both nuclear channels are corrected independently: fixed black offset of 100, z-attenuation, then Cellpose 3 denoising. Preprocessing then sums them into a merged channel (C4), which Cellpose segments in one pass (<code>cpdino</code>, 3D flows, no downsampling). The masks carry channel 0's name. Features measure every processed channel inside them, so each nucleus has both its EGFP and its miRFP670nano3 intensity, which is what the plugin's intensity rule uses to assign the two populations. The crop box, the whole 52 × 256 × 256 volume, comes from the file list.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>seg-cell-sorting-plugin<span class="w"> </span>my-seg-cell-sorting-plugin
-<span class="c1"># first one scene, to test the settings:</span>
+<span class="c1"># first frames 1-8, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-seg-cell-sorting-plugin/configs/processing_parameters.csv<span class="w"> </span>my-seg-cell-sorting-plugin/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-seg-cell-sorting-plugin<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
-<span class="c1"># then the full example, the same scene and 24 frames: this file holds one scene:</span>
+<span class="c1"># then all 24 frames of the well's one scene:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-seg-cell-sorting-plugin/configs/processing_parameters.csv<span class="w"> </span>my-seg-cell-sorting-plugin/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-seg-cell-sorting-plugin<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
-<p>In the GUI, open <code>my-seg-cell-sorting-plugin</code> as the project; in the Claude window, ask to use recipe <code>seg-cell-sorting-plugin</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 4 minutes): 24 nuclear masks with 32–92 nuclei per frame as the colony grows (mean 58); <code>features/features.parquet</code> with 1,389 rows including the <code>gpu_centroid_*_um</code> triplet the plugin reads. Segmentation runs at full resolution (<code>seg_downsample=1</code>): with 0.65 µm pixels the default 2× downsample gave boxy masks and missed nuclei.</p>
+<p>Denoising runs in the Cellpose 3 environment. If BFS does not find it, set <code>cp3_python</code> (or <code>cp3_env_path</code>) in <code>configs/processing_parameters.csv</code> to your <code>bfs2-cp3</code> install. The denoise intensity recast is measured on frame 8 (<code>selfcal_reference_tp=8</code>) and held for every other frame, so any subset you run must include frame 8.</p>
+<p>In the GUI, open <code>my-seg-cell-sorting-plugin</code> as the project; in the Claude window, ask to use recipe <code>seg-cell-sorting-plugin</code>. On the test list (frames 1–8) the re-run gave 8 masks, none empty, with 86–106 merged nuclei per frame (767 in all). The plugin called 328 EGFP and 439 miRFP670nano3, none uncertain, and wrote 5 plots. These are recorded results, not yet the author's validation. The two populations come from each merged nucleus's own intensities, not from a classifier: with <code>plugin_cell_sorting_kinetics_class_source=intensity</code> (PR #929) the plugin compares the normalized EGFP (C0) and miRFP670nano3 (C1) means the features stage measured on the denoised chain, calls the ratio's clear side EGFP or miRFP670nano3 (margin 0.5) and drops the rest as uncertain. It writes those calls to <code>plugin_output/cell_sorting_kinetics/tables/intensity_predictions.csv</code>. Leave <code>plugin_cell_sorting_kinetics_features_file</code> blank: the plugin then reads the features stage's own table, which is named after the chain it measured (<code>features/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_features.parquet</code>; PR #932). It reads that table's per-channel centroid columns directly.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>seg-cell-sorting-plugin
@@ -71,7 +73,7 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 </tr>
 </tbody>
 </table>
-<p>Preferred centroid columns are <code>gpu_centroid_z_um</code>, <code>gpu_centroid_y_um</code>, <code>gpu_centroid_x_um</code>. Otherwise the plugin accepts a complete <code>gpu_centroid_*</code> or <code>centroid_*</code> triplet in voxel coordinates. It never mixes physical and voxel columns. Use calibrated physical coordinates for anisotropic data.</p>
+<p>Centroid columns: the plugin first looks for an unsuffixed <code>gpu_centroid_z_um</code>, <code>gpu_centroid_y_um</code>, <code>gpu_centroid_x_um</code> triplet. Failing that it reads BFS's own per-channel columns (<code>gpu_centroid_z_um_C0_nuclei</code>, ...), from the nuclei compartment and the channel the masks were segmented from (read from the parameter snapshot beside the table; the merged channel in dual-nuclei mode), else the lowest measured channel. These centroids are intensity-weighted, so they differ between channels by a fraction of a micron. Otherwise the plugin accepts a complete <code>gpu_centroid_*</code> or <code>centroid_*</code> triplet in voxel coordinates. It never mixes physical and voxel columns. Use calibrated physical coordinates for anisotropic data.</p>
 <p>Each table must have unique object/time keys. Export the same scene and mask compartment from both tables if the project contains several. Do not rename track IDs to object IDs or concatenate unrelated scenes. A time series is required for kinetics; one timepoint gives a spatial snapshot.</p>
 <h2 id="starter-configuration">Starter configuration</h2>
 <p>Download the <a href="configs/seg-cell-sorting-plugin.csv">starter CSV</a> and import it into a <strong>new training project</strong> using the sidebar parameter import. It is a set of processing overrides; BFS supplies the remaining registered defaults. Import it <strong>before</strong> loading your acquisition, because channel and calibration cells intentionally start blank.</p>
@@ -115,18 +117,19 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 </table>
 <p><code>neighbor_distance</code> is in micrometers when the complete physical centroid triplet is selected, otherwise voxel-coordinate units. The result table records <code>coordinate_units</code> and <code>neighbor_distance</code>. A numeric radius copied across microscopes is not automatically equivalent.</p>
 <h2 id="gui-walkthrough">GUI walkthrough</h2>
+<p>These steps follow the classifier route. With this recipe's intensity class source (PR #929), skip steps 3 and 4: leave the plugin's features file blank, and it reads the project's own features table and assigns the classes itself.</p>
 <ol>
 <li><strong>Load Data / Preprocess / Segment:</strong> prepare one reviewed scene. Segment the compartment used to define one observation per cell. Check dense regions because merged masks change both class counts and spatial relationships.</li>
 <li><strong>Features:</strong> extract positions plus relevant marker intensity and shape features from the same masks. Select physical calibration and verify the centroid column names in the exported table.</li>
 <li><strong>Classify:</strong> define the two experimental populations, annotate representative cells, train/evaluate a classifier, and predict the scene. Inspect each class in raw marker images. If using a manual predictions table, preserve the required object/time keys and document the assignment rule.</li>
-<li><strong>Prepare plugin tables:</strong> select/export the same single scene and compartment from both outputs. Check that every classified object has exactly one matching feature row. Additional unclassified feature rows are permitted; unmatched predictions and duplicate keys are rejected.</li>
+<li><strong>Prepare plugin tables:</strong> select/export the same single scene and compartment from both outputs, keeping the parameter snapshot the features stage writes beside its table. Check that every classified object has exactly one matching feature row. Additional unclassified feature rows are permitted; unmatched predictions and duplicate keys are rejected.</li>
 <li><strong>Plugins:</strong> select <strong>Cell Sorting Kinetics</strong>, choose the two files, and enter the exact class names. Set the confidence threshold and radius based on classification validation and actual centroid distances. Choose <strong>CSV + Graphs</strong> for the training run.</li>
 <li><strong>Run plugin:</strong> inspect class counts and <code>n_edges</code> at each timepoint before interpreting any sorting score. A frame with no neighbors contains no evidence of mixing at the chosen radius, even if a numerical metric is present.</li>
 <li><strong>Visualize/review:</strong> compare two timepoints or regions with visibly different organization. Check that the graph scale represents the biological neighborhood of interest; record sensitivity to a smaller and larger radius using separate output projects.</li>
 <li><strong>Save and repeat:</strong> save plugin parameters and file paths. Retain the original classification table, filtered class counts, radius, coordinate units, and permutation setting with the result. Use separate projects/results for independent scenes to avoid overwriting the fixed output filename.</li>
 </ol>
 <h2 id="cli-alternative">CLI alternative</h2>
-<p>Run preprocessing, segmentation, and features with the saved configuration, then complete classifier training/prediction and save the two plugin input paths as described above. Run the configured plugin headlessly:</p>
+<p>Run preprocessing, segmentation, and features with the saved configuration. On the classifier route, then complete classifier training/prediction and save the two plugin input paths as described above; this recipe's intensity class source needs neither. Run the configured plugin headlessly:</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span>--stages<span class="w"> </span>plugins<span class="w"> </span>--gpu<span class="o">=</span>False
@@ -171,6 +174,10 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <td>Supply one complete calibrated centroid triplet</td>
 </tr>
 <tr>
+<td><code>Features file missing centroid column triplet</code></td>
+<td>Use a features table measured on one compartment, with its <code>gpu_centroid_*_um_C&lt;n&gt;_&lt;compartment&gt;</code> columns</td>
+</tr>
+<tr>
 <td>One class disappears</td>
 <td>Check exact spelling, classifier performance, and confidence threshold</td>
 </tr>
@@ -201,63 +208,45 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7fa54116976ba9c49ef7282f001acfbe4c92e051">7fa5411</a></td>
-            <td class="when">2026-12-02</td>
-            <td>fix(ui): the assistant's status shows the file list's scenes and timepoints (#930)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4ebdba254ab1865630c8fc4e8c4f424da08089e2">4ebdba2</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): every training recipe checked against its real data, with assistant guidance to run it (#933)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/024c30b4c6443a241e535fc5e986d340ba75782c">024c30b</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78">45ecea8</a></td>
+            <td class="when">2026-10-29</td>
             <td>feat(recipes): validate the recipe library against public example datasets (#862)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d">e8afbbb</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/edefc65b500b9269c453594c5ffd0b50ed5428cf">edefc65</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0a8d125b248b26007c9dc072f0ffbdb7fbb5eaa5">0a8d125</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/600eb35dfe247830cdd2baba9a8e3c6334c62590">600eb35</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
             <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8a6ec995ed9fa2d5af39c217375703ed8bfef256">8a6ec99</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/b3ec7f284323e6fb14d019600e5a954edb966e92">b3ec7f2</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0eab3b36eb14bc83cd7530ea28fcd60376ce6ee5">0eab3b3</a></td>
-            <td class="when">2026-05-15</td>
-            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/89261bfc023b1f34010e8cc89c119f82d6d82e28">89261bf</a></td>
-            <td class="when">2026-05-15</td>
-            <td>chore(main): release 2.11.0 (#227)</td>
           </tr>
 
         </tbody>
@@ -270,11 +259,11 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/seg-cell-sorting-plugin%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html&commit=7fa54116976ba9c49ef7282f001acfbe4c92e051" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/seg-cell-sorting-plugin%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html&commit=4ebdba254ab1865630c8fc4e8c4f424da08089e2" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/7fa54116976ba9c49ef7282f001acfbe4c92e051"><code>7fa5411</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/4ebdba254ab1865630c8fc4e8c4f424da08089e2"><code>4ebdba2</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 
