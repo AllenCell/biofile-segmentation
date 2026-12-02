@@ -146,6 +146,41 @@ def is_local_path(value: str) -> bool:
     return text.startswith(("/", "\\", "~"))
 
 
+def model_setting_problem(value: str) -> str | None:
+    """Why a :data:`MODEL_PARAMS` value would not load on another machine, or None.
+
+    Empty and Cellpose's built-in names load anywhere, and segmentation downloads a weights URL
+    (``https://``, ``http://`` or ``s3://``, optionally ``#sha256=``-pinned). Any other value names
+    a file on this machine, extensionless or not; a URL carrying a user name or password, or a
+    presigned one, would ship credentials (and a presigned one expires).
+    """
+    from urllib.parse import urlsplit
+
+    from bfs2.segmentation.model_urls import is_model_url, is_presigned, parse_model_url
+    from bfs2.training.trainer import builtin_cellpose_model_names
+
+    text = str(value).strip()
+    if not text:
+        return None
+    if is_model_url(text):
+        try:
+            parse_model_url(text)
+        except ValueError as exc:
+            return str(exc)
+        if "@" in urlsplit(text).netloc:
+            return "its URL carries a user name or password: ship a URL a reader can fetch without them"
+        if is_presigned(text):
+            return "it is a presigned URL, which expires and carries credentials: ship the object's plain URL"
+        return None
+    builtins = builtin_cellpose_model_names()
+    if text in builtins:
+        return None
+    return (
+        f"{text!r} is not a Cellpose built-in ({', '.join(builtins)}), so it names a weights file on this "
+        "machine: upload it and set its https:// or s3:// URL"
+    )
+
+
 def guidance_problem(entry: str) -> str | None:
     """Why ``entry`` cannot ship as a recipe's guidance, else None: it is too long or names a path on this machine."""
     if len(entry) > MAX_GUIDANCE_CHARS:
@@ -957,7 +992,8 @@ class MemoryStore:
         list that run read (``file_list.csv``) and a descriptor with the run's evidence (``recipe.json``).
 
         Refused unless every input and setting a reader needs can be fetched from another machine:
-        a local path in the file list, or in a setting not named in ``drop``, stops the export.
+        a local path in the file list, or in a setting not named in ``drop``, stops the export, and so
+        does a model setting other than a built-in name or a weights URL (:func:`model_setting_problem`).
 
         The descriptor's ``guidance`` keeps the previous revision's and adds the notes of the project
         folder ``notes_from`` (see :func:`_export_guidance`); the author reviews them before committing.
@@ -1009,6 +1045,17 @@ class MemoryStore:
             raise RecipeRefused(
                 f"Setting(s) {', '.join(local)} name files on this machine. Upload them and set their s3:// or "
                 "https:// URL, or pass them in drop if the example does not need them."
+            )
+        shipped_models = {**example, **method}
+        unloadable = [
+            f"{name}: {problem}"
+            for name in MODEL_PARAMS
+            if (problem := model_setting_problem(shipped_models.get(name, "")))
+        ]
+        if unloadable:
+            raise RecipeRefused(
+                f"{'; '.join(unloadable)}. A shipped model setting must be a built-in name or a weights URL a "
+                "reader can download (add #sha256=<hex> to pin the file)."
             )
         previous = self._shipped(as_id) or {}
         guidance = _export_guidance(previous.get("guidance") or [], notes_from, self.library / as_id / "recipe.json")
@@ -1358,6 +1405,7 @@ __all__ = [
     "library_root",
     "measure_qc",
     "memory_root",
+    "model_setting_problem",
     "params_digest",
     "qc_failures",
     "recipe_differences",

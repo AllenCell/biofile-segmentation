@@ -31,8 +31,8 @@ cp3_python,,denoise,CP3 Python executable path (if env_type=direct)
 seg_structure_enable,False,segment,Enable structure segmentation (Nellie)
 seg_use_denoised,False,segment,Use denoised output as input
 seg_use_raw,True,segment,Use raw output directory as input
-seg_model_nuc,,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
-seg_model_cyto,,segment,"Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default"
+seg_model_nuc,,segment,"Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), an https:// or s3:// URL of a weights file (downloaded once into the Cellpose model cache; append #sha256=<hex> to pin it), or empty for the built-in 'cpsam' default"
+seg_model_cyto,,segment,"Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), an https:// or s3:// URL of a weights file (downloaded once into the Cellpose model cache; append #sha256=<hex> to pin it), or empty for the built-in 'cpsam' default"
 cellpose_model_dir,models/segmentation_models,segment,Root folder for bundled Cellpose models (relative to repo root)
 cellpose_variant,,segment,Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)
 classification_model_dir,models/classification,classify,Root folder for bundled classification .pkl models (relative to repo root)

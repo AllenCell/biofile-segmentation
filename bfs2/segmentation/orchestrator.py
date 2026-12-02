@@ -62,6 +62,7 @@ from .channel_utils import (
     select_segmentation_input_path,
     sibling_channel_index,
 )
+from .model_urls import ModelURLError, fetch_model_url, is_model_url, model_url_problem
 from .percentile_stretch import compute_background_noise_floor, preprocess_flow_volume, preprocess_stitched_volume
 from .postprocessing import filter_single_slice_objects, fix_plane_disconnected_fragments
 from .roi_detection import detect_multi_roi_smart, detect_roi_smart, roi_time_budget
@@ -331,7 +332,9 @@ class ModelDependencyError(RuntimeError):
 
     Raised instead of letting Cellpose silently substitute a different model
     (e.g. ``cpsam_v2`` for ``cpdino`` when ``dinov3`` is absent), which would
-    mislabel the run and corrupt model comparisons.
+    mislabel the run and corrupt model comparisons. Also raised when weights
+    named by URL cannot be fetched or verified: retrying per file would only
+    download them again.
     """
 
 
@@ -411,6 +414,8 @@ def _extract_model_name(model_path_or_type: str) -> str:
 def _resolve_model_path(model_path_or_type: str) -> tuple[str, bool]:
     """Return ``(resolved_path_or_type, is_custom)``.
 
+    - ``https://`` / ``http://`` / ``s3://`` URL → the verified local copy
+      (downloaded once, see :mod:`bfs2.segmentation.model_urls`), ``is_custom=True``.
     - File path → absolute path, ``is_custom=True``.
     - Directory path (legacy CSVs from pre-fix UI) → resolve to the single
       weights file whose stem matches the folder name, or the sole file if
@@ -427,6 +432,11 @@ def _resolve_model_path(model_path_or_type: str) -> tuple[str, bool]:
     # like a custom model; treat it as a built-in sentinel instead.
     if not model_path_or_type:
         return model_path_or_type, False
+    if is_model_url(model_path_or_type):
+        try:
+            return str(fetch_model_url(model_path_or_type)), True
+        except ModelURLError as exc:
+            raise ModelDependencyError(str(exc)) from None
     p = Path(model_path_or_type)
     if p.is_file():
         return str(p.resolve()), True
@@ -6424,6 +6434,9 @@ def segment_batch_from_csv(
         shared_cyto_pool = cyto_pool
         logger.info(f"Shared model pool ready: {csv_slots_per_device} slot(s)/device, devices={csv_gpu_devices}")
     except Exception as pool_err:
+        # A ModelDependencyError here (a wrong or missing model, a cache that cannot be written) is
+        # not raised yet: an input whose masks all exist needs no model. The first input that does
+        # load one raises it again, and the per-input handler below stops the run on it.
         logger.warning(f"Model pool pre-load failed, will load per-batch: {pool_err}")
 
     if output_callback:
@@ -6638,7 +6651,7 @@ def segment_batch_from_csv(
                         output_callback("  FAIL:: No timepoints processed")
                     return (idx, filepath, False, "No timepoints were processed (0 output files)", 0)
 
-        except StopProcessing:
+        except (StopProcessing, ModelDependencyError):
             raise
         except Exception as e:
             if output_callback:
@@ -6657,7 +6670,12 @@ def segment_batch_from_csv(
 
             # Collect results as they complete
             for future in as_completed(futures):
-                idx, filepath, success, message, num_processed = future.result()
+                try:
+                    idx, filepath, success, message, num_processed = future.result()
+                except ModelDependencyError:
+                    # Queued inputs would fail the same way; leaving the block waits for running ones.
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise
 
                 if success:
                     logger_obj.add_record(
@@ -6700,12 +6718,18 @@ _BUILTIN_SEG_MODELS = frozenset({"cpsam", "nuclei", "cyto", "cyto2", "cyto3"})
 
 def _validate_seg_model(role: str, model: str, problems: list[str]) -> None:
     """Append a problem string if ``model`` is neither a built-in id nor an
-    existing path. Empty collapses to ``cpsam`` (built-in) per the
+    existing path, nor a weights URL that is cached or answers (checked without
+    downloading it). Empty collapses to ``cpsam`` (built-in) per the
     ``preload_segmentation_models`` convention, so it is always valid.
     """
     resolved = (model or "").strip() or "cpsam"
     # A bare built-in id (no separator, no suffix) is accepted as-is.
     if resolved.lower() in _BUILTIN_SEG_MODELS:
+        return
+    if is_model_url(resolved):
+        problem = model_url_problem(resolved)
+        if problem:
+            problems.append(f"{role} model: {problem}")
         return
     p = Path(resolved)
     has_separator = os.sep in resolved or (os.altsep is not None and os.altsep in resolved)
@@ -6738,8 +6762,8 @@ def validate_segmentation_config(params: dict[str, Any], input_dir: str | Path |
 
     Validates:
 
-    - ``seg_run_nuclei`` + ``seg_model_nuc`` resolvable (existing path or
-      built-in id; empty -> ``cpsam``).
+    - ``seg_run_nuclei`` + ``seg_model_nuc`` resolvable (existing path,
+      built-in id, or a weights URL that is cached or answers; empty -> ``cpsam``).
     - ``seg_run_cyto`` + ``seg_model_cyto`` likewise.
     - ``input_dir`` exists and contains at least one TIFF.
     - ROI source channel index is a plausible (non-negative) integer when

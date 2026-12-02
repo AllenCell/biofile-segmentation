@@ -229,6 +229,10 @@ bfs pipeline \
 
 In Docker/Beaker, if `BFS2_MODELS_DIR` is set and a model directory starts with `models/`, the model-discovery helpers rebase relative `models/...` paths onto that mounted model root. For fully reproducible CLI scripts, absolute model-weight paths remain the least ambiguous option.
 
+### Weights from a URL
+
+`seg_model_nuc` and `seg_model_cyto` also take an `https://`, `http://` or `s3://` URL of a weights file (a presigned https URL works too). This is how a shipped recipe names custom weights: `--seg-model-nuc "https://example-bucket.s3.amazonaws.com/models/H2B_3D_best#sha256=<64 hex digits>"`. On first use BFS2 downloads the file once into the Cellpose model cache (`$CELLPOSE_LOCAL_MODELS_PATH`, else `~/.cellpose/models`), under `bfs2_url_models/<12 hex of the URL>/<file name>`. It writes to a temporary name and renames the file only when the download is complete. Later runs reuse that copy without the network. The optional `#sha256=` fragment pins the file: if a download, or a cached copy whose size or modification time changed, does not match it, BFS2 refuses it and uses nothing. Without the fragment, the log records the sha256 of the file that was loaded. An `s3://` URL uses your AWS credentials when you have them and reads anonymously otherwise. The segmentation checks (and `bfs_check_setup`) refuse a malformed URL, or one that is neither cached nor reachable, before any work starts. `bfs train --base-model` does not download: pass it the cached file.
+
 ---
 
 ## Fine-tuning custom models with bfs train

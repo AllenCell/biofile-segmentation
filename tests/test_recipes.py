@@ -349,6 +349,69 @@ def test_an_export_that_would_not_run_elsewhere_is_refused(store):
     assert not (store.library / "y").exists()
 
 
+MODEL_URL = f"https://example-bucket.s3.amazonaws.com/models/H2B_3D_compare_cpdino#sha256={'6' * 64}"
+# A Google Cloud Storage V4 signed URL's query and an Azure SAS token: both grant access through the URL.
+GCS_V4_SIGNING = (
+    "X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=reader%40example.iam.gserviceaccount.com%2F20261118"
+    "%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261118T000000Z&X-Goog-Expires=900"
+    "&X-Goog-SignedHeaders=host&X-Goog-Signature=0a1b2c"
+)
+AZURE_SAS = "sv=2022-11-02&se=2026-12-01T00%3A00%3A00Z&sr=b&sp=r&sig=c2lnbmF0dXJl%3D"
+
+
+def test_an_export_ships_a_model_url_and_prepare_hands_it_to_the_reader(store, tmp_path):
+    """The recipes' custom Cellpose weights reach a reader as a URL segmentation downloads."""
+    models = f"seg_model_nuc,{MODEL_URL},segment,d\nseg_model_cyto,cpdino,segment,d\n"
+    folder = store.export(_validated_url_recipe(store, extra=models), "lumenoid-example")
+    assert load_params_csv(folder / "params.csv")["seg_model_nuc"] == MODEL_URL
+    made = store.prepare_project("lumenoid-example", tmp_path / "reader")
+    params = load_params_csv(Path(made["params_csv"]))
+    assert params["seg_model_nuc"] == MODEL_URL and params["seg_model_cyto"] == "cpdino"
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        ("models/segmentation_models/nuclei/H2B.pth", "names a weights file on this machine"),
+        ("https://example-bucket.s3.amazonaws.com/models/H2B?X-Amz-Signature=abc", "presigned"),
+        ("https://example.org/models/H2B#sha256=abc", "64 hex"),
+        ("gs://example-bucket/models/H2B", "scheme"),
+        ("H2B_finetuned", "not a Cellpose built-in"),
+        ("https://reader:pw@example.org/models/H2B", "user name or password"),
+        ("https:///models/H2B", "names no host"),
+        (f"https://storage.googleapis.com/example-bucket/models/H2B?{GCS_V4_SIGNING}", "presigned"),
+        (f"https://example.blob.core.windows.net/models/H2B?{AZURE_SAS}", "presigned"),
+    ],
+)
+def test_an_export_refuses_a_model_setting_a_reader_cannot_load(store, value, match):
+    recipe_id = _validated_url_recipe(store, extra=f"seg_model_nuc,{value},segment,d\n")
+    with pytest.raises(recipes.RecipeRefused, match=match):
+        store.export(recipe_id, "x")
+    assert not (store.library / "x").exists()
+
+
+@pytest.mark.parametrize(
+    ("value", "loads"),
+    [
+        ("", True),
+        ("cpsam", True),
+        ("cpdino-vitb", True),
+        (MODEL_URL, True),
+        ("s3://example-bucket/models/cpsam_20250930_083829", True),
+        ("/models/H2B.pth", False),
+        ("C:\\models\\H2B.pth", False),
+        ("H2B.pth", False),
+        ("nuclei/H2B", False),
+        ("H2B_finetuned", False),  # an extensionless weights file, not a built-in
+        ("nuclei", False),  # a Cellpose 3 name; Cellpose 4 would substitute its default
+        ("https://reader:pw@example.org/models/H2B", False),
+        ("https://example.org/models/H2B?version=2", True),
+    ],
+)
+def test_a_model_setting_loads_elsewhere_only_as_a_built_in_name_or_a_weights_url(value, loads):
+    assert (recipes.model_setting_problem(value) is None) is loads
+
+
 def test_a_shipped_recipe_is_found_applied_and_read_only(store, tmp_path):
     folder = store.export(_validated_url_recipe(store), "lumenoid-example")
     other = MemoryStore(tmp_path / "another_workstation", library=store.library)
@@ -642,6 +705,10 @@ def test_every_shipped_recipe_can_be_prepared_and_read_elsewhere(tmp_path, monke
         )
         uris = recipe["dataset"]["uris"]
         assert uris and not any(recipes.is_local_path(u) for u in uris), rid
+        settings = store.recipe_params(rid)
+        for name in recipes.MODEL_PARAMS:
+            problem = recipes.model_setting_problem(settings.get(name, ""))
+            assert problem is None, f"{rid}: {name} {problem}"
         assert isinstance(recipe["guidance"], list), f"{rid}: guidance is a list of sentences"
         for entry in recipe["guidance"]:
             assert isinstance(entry, str) and entry.strip(), f"{rid}: empty guidance entry {entry!r}"
