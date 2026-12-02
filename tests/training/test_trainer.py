@@ -367,10 +367,30 @@ def test_resolve_base_model_rejects_unknown_name():
         resolve_base_model("cpsam_v2", ["cpsam"])
 
 
+def _fake_label() -> np.ndarray:
+    label = np.zeros((8, 8), dtype=np.uint16)
+    label[1:4, 1:4] = 3
+    label[4:7, 4:7] = 9
+    return label
+
+
 def _install_fake_cellpose(monkeypatch, model_names, created, train_calls=None):
-    """Inject a minimal fake ``cellpose`` (io/models/train) into sys.modules."""
+    """Inject a minimal fake ``cellpose`` (io/models/train) into sys.modules.
+
+    Training flows are computed on the CPU whatever device finetune asks for (the fake torch
+    has no tensors); the requested devices are recorded in ``created["flow_devices"]``.
+    """
     import sys
     import types
+
+    import bfs2.training.flows as flows
+    import bfs2.training.trainer as tr
+
+    def _flows_on_cpu(labels, device=None):
+        created.setdefault("flow_devices", []).append(device)
+        return flows.labels_to_training_flows(labels)
+
+    monkeypatch.setattr(tr, "labels_to_training_flows", _flows_on_cpu)
 
     cellpose = types.ModuleType("cellpose")
     cellpose_io = types.ModuleType("cellpose.io")
@@ -390,7 +410,7 @@ def _install_fake_cellpose(monkeypatch, model_names, created, train_calls=None):
         return ("/fake/model", [0.5, 0.4], [0.6, 0.5])
 
     cellpose_models.CellposeModel = _FakeModel
-    cellpose_io.load_train_test_data = lambda *a, **k: (["img"], ["lbl"])
+    cellpose_io.load_train_test_data = lambda *a, **k: (["img"], [_fake_label()])
     cellpose_train.train_seg = _fake_train_seg
     cellpose.io, cellpose.models, cellpose.train = cellpose_io, cellpose_models, cellpose_train
     for name, mod in {
@@ -477,11 +497,53 @@ def test_finetune_binds_gpu_with_torch_only(tmp_path, monkeypatch):
     outcome = tr.finetune(request, staging, tmp_path / "out")
 
     assert created["device"] == Dev("cuda:1")
+    assert created["flow_devices"] == [Dev("cuda:1")]
     assert created["pretrained_model"] == "cpsam_v2"
     assert created["gpu"] is True
     assert warm_calls == [(1, True)]
     assert train_calls.get("called") is True
     assert outcome.model_path == Path("/fake/model")
+
+
+@pytest.mark.unit
+def test_finetune_trains_on_precomputed_flows_and_evaluates_on_masks(tmp_path, monkeypatch):
+    """train_seg gets [labels, fg, dy, dx] stacks for both splits; the AP eval still gets the masks.
+
+    The stacks send Cellpose down its "flows precomputed" branch, so its own neighbour-leaking flow
+    targets (MouseLand/cellpose#1486) are never built.
+    """
+    import bfs2.training.trainer as tr
+
+    created: dict = {}
+    train_calls: dict = {}
+    _install_fake_cellpose(monkeypatch, ["cpsam"], created, train_calls)
+    _install_fake_torch(monkeypatch, cuda_available=False)
+    monkeypatch.setattr(tr, "warmup_cublas_before_cupy", lambda d, use_gpu=True: None)
+    monkeypatch.setattr(tr, "_plot_loss_curve", lambda *a, **k: None)
+    ap_labels: list = []
+    monkeypatch.setattr(tr, "_average_precision", lambda model, path, data, labels, *a: ap_labels.extend(labels) or {})
+
+    staging = tr.StagingInfo(
+        train_dir=tmp_path / "train",
+        test_dir=tmp_path / "test",
+        n_source_volumes=2,
+        n_train_volumes=1,
+        n_test_volumes=1,
+        n_train_slices=1,
+        n_test_slices=1,
+    )
+    request = TrainingRequest(
+        dataset_dirs=[tmp_path], output_dir=tmp_path / "out", base_model="cpsam", use_gpu=False, eval_mode="slice"
+    )
+
+    tr.finetune(request, staging, tmp_path / "out")
+
+    kwargs = train_calls["kwargs"]
+    for split in ("train_labels", "test_labels"):
+        (stack,) = kwargs[split]
+        assert stack.shape == (4, 8, 8)
+        np.testing.assert_array_equal(stack[1], _fake_label() > 0)
+    np.testing.assert_array_equal(ap_labels[0], _fake_label())
 
 
 @pytest.mark.unit

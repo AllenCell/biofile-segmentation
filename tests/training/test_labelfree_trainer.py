@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 import tifffile
@@ -25,6 +27,9 @@ from bfs2.training.labelfree_trainer import (
     zscore,
 )
 from bfs2.types import LabelFreeTrainingRequest
+
+# "/tmp/proj" has no drive on Windows, so BaseRequest rejects it as relative; abspath adds one.
+_OUT_DIR = os.path.abspath("/tmp/proj")
 
 
 def _write_volume(path, shape=(6, 8, 8), value=1):
@@ -420,7 +425,7 @@ def test_should_early_stop_ignores_skipped_eval_nans():
 
 def _loss_request(loss: str, **kw):
     return LabelFreeTrainingRequest(
-        dataset_dirs=["/tmp/lf"], base_ckpt="/tmp/acm_v2.ckpt", output_dir="/tmp/proj", loss=loss, **kw
+        dataset_dirs=["/tmp/lf"], base_ckpt="/tmp/acm_v2.ckpt", output_dir=_OUT_DIR, loss=loss, **kw
     )
 
 
@@ -834,7 +839,7 @@ def _sched_request(schedule: str, **kw):
     return LabelFreeTrainingRequest(
         dataset_dirs=["/tmp/lf"],
         base_ckpt="/tmp/acm_v2.ckpt",
-        output_dir="/tmp/proj",
+        output_dir=_OUT_DIR,
         lr_schedule=schedule,
         **kw,
     )
