@@ -13,8 +13,8 @@
 
 ## Key Features
 
-- **Advanced Segmentation**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, translation-equivariant tiling on by default (`seg_tile_grid=anchored`), and Nellie or MegaSeg for organelle structure segmentation
-- **Claude Assistant in the GUI**: describe your data in plain language and Claude, run through your local Claude Code, inspects the files, sets up each page with reasons and evidence, tests settings on a subset and runs the pipeline. Every change can be undone ([setup](docs/claude-assistant.md))
+- **Advanced Segmentation from Organelle to Tissue Scales**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, translation-equivariant tiling on by default (`seg_tile_grid=anchored`), and Nellie (discrete instance mask) or MegaSeg (semantic binary mask) for 2D/3D structure segmentation, feature extractions, classification, and capable of tracking discrete organelles over timelapses
+- **Claude Assistant in the GUI**: describe your data in plain language and Claude, run through your local Claude Code, inspects the files, sets up each page with reasons and evidence, tests settings on a subset and runs the pipeline. Every session is logged to memory so Claude learns from previous sessions and all changes can be undone ([setup](docs/claude-assistant.md))
 - **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models with PyTorch and TensorRT backends
 - **Intelligent Denoising**: Cellpose 3 denoising in an isolated environment, with denoise normalisation matched across projects so plates denoised separately stay comparable
 - **GPU-Accelerated Processing**: Dual-GPU support with per-stage device selection, CUDA-optimized tracking and feature extraction
