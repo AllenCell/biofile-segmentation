@@ -536,3 +536,40 @@ def format_dir_path(raw_dir: str, pattern: str, t: int, c: int | None) -> str:
                 f"(only {len(matches)} files found, indices 0-{len(matches) - 1})"
             )
         return matches[t]
+
+
+def locate_mask_file(masks_dir: str, pattern: str, t: int) -> str:
+    """Return the mask file for timepoint ``t``: the one file every feature path measures.
+
+    The GPU reader (``MaskReader``) and the CellProfiler and embedding phases
+    (``batch_processor._find_mask_for_timepoint``) all resolve through here. They used to
+    resolve separately, and a glob matching two files at one timepoint went to the LAST
+    one on the GPU side (``format_dir_path`` builds a dict) and the FIRST one on the
+    CellProfiler side. A segmentation folder holds one ``<scene>_C<n>_T<t>_cp_masks.tif``
+    per segmented compartment, so ``*_cp_masks*.tif`` put nuclei measurements and cell
+    measurements under the same compartment's columns. Such a glob is refused.
+
+    Raises
+    ------
+    FileNotFoundError
+        If no mask holds timepoint ``t``.
+    ValueError
+        If the glob matches more than one file at timepoint ``t``.
+    """
+    if "{t" not in pattern:
+        matches = sorted(glob.glob(os.path.join(masks_dir, pattern), recursive=True))
+        at_t = [m for m in matches if _extract_timepoint_from_filename(os.path.basename(m)) == t]
+        if len(at_t) > 1:
+            raise ValueError(
+                f"Mask pattern {pattern!r} matches {len(at_t)} files for t={t} in {masks_dir}: "
+                f"{[os.path.basename(m) for m in at_t]}. A compartment must name exactly one mask "
+                f"per timepoint. A segmentation folder holds one mask per segmented channel, so put "
+                f"that channel in the pattern (for example '*_C1_*_cp_masks*.tif' for the masks "
+                f"segmented on C1) in feat_mask_sets, or select the mask sets on the Features page."
+            )
+        if at_t:
+            return at_t[0]
+    path = format_dir_path(masks_dir, pattern, t, None)
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"Mask not found for t={t}: {path}")
+    return path

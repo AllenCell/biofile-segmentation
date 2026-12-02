@@ -70,7 +70,7 @@ from ..utils.path_utils import safe_path_exists, win_safe_path
 from ..utils.stop_flag import StopProcessing, is_stop_requested
 from .feature_tables import FeaturePartStore, stream_final_tables
 from .image_readers import MaskReader, RawReader
-from .image_utils import _extract_timepoint_from_filename
+from .image_utils import _extract_timepoint_from_filename, locate_mask_file
 from .measurement_pipeline import process_timepoint
 from .slab_reductions import DEFAULT_SLAB_VOXELS, plan_zslabs
 
@@ -1618,19 +1618,17 @@ def _detect_scenes(masks_dir: Path, raw_dir: Path) -> list[str]:
 
 
 def _find_mask_for_timepoint(masks_dir: Path, pattern: str, timepoint: int) -> Path | None:
-    """Find the mask file for a given timepoint in a directory."""
-    # Try compartment's own pattern first, then fall back to generic patterns
-    mask_files = sorted(
-        list(masks_dir.glob(pattern))
-        or list(masks_dir.glob("*_cp_masks*.tif"))
-        or list(masks_dir.glob("*_masks*.tif"))
-        or list(masks_dir.glob("*.tif"))
-    )
-    for mf in mask_files:
-        tp = _extract_timepoint_from_filename(mf.name)
-        if tp == timepoint:
-            return mf
-    return None
+    """Return the compartment's mask at ``timepoint`` (the file the GPU phase measured), or None.
+
+    Resolved by the GPU reader's own ``locate_mask_file``, with no fallback patterns: when
+    the compartment's pattern matched nothing, falling back to ``*_cp_masks*.tif`` measured
+    another compartment's mask under this one's columns. A pattern that matches several
+    files at ``timepoint`` raises ValueError.
+    """
+    try:
+        return Path(locate_mask_file(str(masks_dir), pattern, timepoint))
+    except FileNotFoundError:
+        return None
 
 
 def _find_raw_for_timepoint(
@@ -1767,6 +1765,11 @@ def _process_timepoint_cp_unified(
         for comp in compartment_specs:
             mask_file = _find_mask_for_timepoint(comp["masks_dir"], comp["pattern"], timepoint)
             if mask_file is None:
+                sys.stderr.write(
+                    f"[warn] CP: no '{comp['label']}' mask for scene {scene_id} t={timepoint} matches "
+                    f"{comp['pattern']!r} in {comp['masks_dir']}; its CP columns stay empty at this "
+                    f"timepoint (no other compartment's mask is measured in its place)\n"
+                )
                 continue
             masks[comp["label"]] = _load_direct(str(mask_file))
             # Neighbor mask

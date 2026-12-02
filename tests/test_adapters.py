@@ -491,7 +491,8 @@ class TestFeatureAdapterRuntimeFields:
         from bfs2.adapters import params_to_feature_request
 
         r = params_to_feature_request({}, Path("m"), Path("r"), tmp_path, ["C0"])
-        assert r.compartments == ["nuclei"]
+        # Nuclei only; without a nuclei channel the pattern cannot name one.
+        assert r.compartments == [{"dir": "m", "pattern": "*_cp_masks*.tif", "label": "nuclei"}]
         assert r.input_source == ""
         assert r.selected_scene_keys is None
 
