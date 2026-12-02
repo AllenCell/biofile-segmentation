@@ -19,10 +19,46 @@ from typing import Any
 
 import streamlit as st
 
-from .background_jobs import JobAlreadyRunning, JobState, get_job, start_job, wait_for_job
+from .background_jobs import JobAlreadyRunning, JobState, get_job, jobs_for_project, start_job, wait_for_job
 from .script_control import SCRIPT_CONTROL_EXCEPTIONS, is_rerun
+from .state import set_state
 
 logger = logging.getLogger(__name__)
+
+#: job stage -> (sidebar page key, label). A reload lands on Home, so the
+#: sidebar has to say which page a running job's panel lives on.
+JOB_PAGES: dict[str, tuple[str, str]] = {
+    "preprocessing": ("preprocessing", "Preprocessing"),
+    "segmentation": ("segmentation", "Segmentation"),
+    "features": ("features", "Feature extraction"),
+    "tracking": ("tracking", "Tracking"),
+    "auto_tuning": ("tracking", "Tracking auto-tune"),
+    "plugins": ("plugins", "Plugins"),
+    "classifier_training": ("classification", "Classifier training"),
+    "classifier_prediction": ("classification", "Classifier prediction"),
+    "zarr_conversion": ("postprocessing", "OME-Zarr conversion"),
+    "network_copy": ("postprocessing", "Network copy"),
+    "manifest_generation": ("postprocessing", "Manifest generation"),
+    "postprocessing": ("postprocessing", "Run All postprocessing"),
+    "pipeline_classify": ("pipeline", "Pipeline classify stage"),
+    "pipeline_plugins": ("pipeline", "Pipeline plugins stage"),
+    "pipeline_postprocess": ("pipeline", "Pipeline postprocess stage"),
+}
+
+#: sidebar page key -> the navigation button's label
+PAGE_NAMES: dict[str, str] = {
+    "home": "Home",
+    "load_data": "Load Data",
+    "preprocessing": "Preprocess",
+    "segmentation": "Segment",
+    "features": "Features",
+    "classification": "Classify",
+    "tracking": "Track",
+    "plugins": "Plugins",
+    "postprocessing": "Postprocess",
+    "visualization": "Visualize",
+    "pipeline": "Pipeline",
+}
 
 
 def active_job(stage: str, project_root: Path | str) -> JobState | None:
@@ -156,13 +192,15 @@ def render_job_panel(stage: str, project_root: Path | str, *, label: str, stoppa
             if stoppable
             else "it runs to completion and cannot be stopped part-way."
         )
-        st.info(
-            f"{label.capitalize()} is running in the background ({job.completed}/{job.total} done, "
-            f"{job.elapsed() / 60:.0f} min elapsed). It survives page reloads; {hint}"
-        )
 
         @st.fragment(run_every=2)
         def _live_progress() -> None:
+            # The counts live inside the fragment so they refresh with the bar;
+            # drawn outside it they froze at whatever the page load saw.
+            st.info(
+                f"{label.capitalize()} is running in the background ({job.completed}/{job.total} done, "
+                f"{job.elapsed() / 60:.0f} min elapsed). It survives page reloads; {hint}"
+            )
             st.progress(job.progress(), text=job.current or f"Starting {label}...")
             for m in job.messages()[-8:]:
                 st.caption(m.text)
@@ -176,3 +214,79 @@ def render_job_panel(stage: str, project_root: Path | str, *, label: str, stoppa
     finished = datetime.fromtimestamp(job.finished_at or job.started_at).strftime("%H:%M:%S")
     with st.expander(f"Last {label} run: {job.status} at {finished}", expanded=first_view):
         finish_render(job)
+
+
+def sidebar_job_notices(project_root: Path | str) -> list[tuple[str, str, str]]:
+    """``(page_key, message, kind)`` for every job the user cannot see from where they are.
+
+    A reload lands on Home, and a job's panel only renders on its own page, so
+    without this a running (or finished-but-unshown) job is invisible until the
+    user happens to open the right page. ``kind`` is ``running`` or the finished
+    job's status. A pipeline run waiting to resume is listed too.
+    """
+    notices: list[tuple[str, str, str]] = []
+    for job in jobs_for_project(project_root):
+        page, label = JOB_PAGES.get(job.stage, ("home", job.stage))
+        if job.is_active:
+            notices.append(
+                (
+                    page,
+                    f"{label} is running in the background ({job.completed}/{job.total} done, "
+                    f"{job.elapsed() / 60:.0f} min elapsed).",
+                    "running",
+                )
+            )
+        elif not job.acknowledged:
+            notices.append((page, f"{label} finished ({job.status}); its result has not been shown yet.", job.status))
+    pending = _pending_pipeline_run(project_root)
+    if pending is not None:
+        notices.append(
+            (
+                "pipeline",
+                f"A pipeline run was detached during {pending.in_flight}; it resumes from the Pipeline page.",
+                "running",
+            )
+        )
+    return notices
+
+
+def _pending_pipeline_run(project_root: Path | str) -> Any:
+    # Lazy: pages.pipeline imports this module.
+    from .pages.pipeline import pending_run
+
+    return pending_run(project_root)
+
+
+def render_sidebar_jobs(project_root: Path | str, *, current_page: str) -> None:
+    """Sidebar block naming the project's background jobs, each with a button to its page.
+
+    The notices run as a fragment so the counts keep moving while the user sits
+    on Home; the buttons stay outside it, because an app rerun requested from
+    inside a fragment left every ``run_every`` fragment on the next page dead.
+    A finished job is only listed away from its page: on the page itself the
+    panel is already showing the result.
+    """
+
+    def _visible() -> list[tuple[str, str, str]]:
+        return [n for n in sidebar_job_notices(project_root) if n[2] == "running" or n[0] != current_page]
+
+    notices = _visible()
+    if not notices:
+        return
+
+    @st.fragment(run_every=2)
+    def _jobs_block() -> None:
+        st.subheader("Background jobs")
+        for _page, message, kind in _visible():
+            if kind == "running":
+                st.info(message)
+            elif kind == "completed":
+                st.success(message)
+            else:
+                st.warning(message)
+
+    _jobs_block()
+    for page in dict.fromkeys(page for page, _m, _k in notices if page != current_page):
+        if st.button(f"Open {PAGE_NAMES.get(page, page)}", key=f"open_job_page_{page}"):
+            set_state("current_page", page)
+            st.rerun()

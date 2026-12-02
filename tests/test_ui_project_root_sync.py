@@ -203,3 +203,46 @@ class TestInitParamsMockSessionState:
         assert Path(session_state["params_csv_path"]) == csv_path
         assert session_state["params_project_root"] == str(project_root)
         assert session_state["_params_widget_reload_required"] is True
+
+
+@pytest.mark.unit
+def test_init_params_heals_a_legacy_zarr_format_label(tmp_path):
+    """A copied CSV carrying ``post_zarr_format,v3`` reached the widget unmatched and ran as v2."""
+    from bfs2.ui.streamlit_app.params import ensure_default_params, update_params_in_csv
+
+    proj = tmp_path / "proj"
+    (proj / "configs").mkdir(parents=True)
+    csv_path = proj / "configs" / "processing_parameters.csv"
+    ensure_default_params(csv_path)
+    update_params_in_csv(csv_path, {"post_zarr_format": "v3"}, stage_hint="postprocessing")
+
+    session_state: dict = {"project_root": str(proj)}
+    with patch("bfs2.ui.streamlit_app.params.st") as mock_st:
+        mock_st.session_state = session_state
+        from bfs2.ui.streamlit_app.params import init_params
+
+        params = init_params()
+
+    assert params["post_zarr_format"] == "3"
+    df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
+    assert df.loc[df["Parameter"] == "post_zarr_format", "Value"].iloc[0] == "3"
+
+
+@pytest.mark.unit
+def test_init_params_still_loads_when_migration_fails(tmp_path, monkeypatch):
+    from bfs2.ui.streamlit_app import params as params_mod
+    from bfs2.ui.streamlit_app.params import ensure_default_params
+
+    proj = tmp_path / "proj"
+    (proj / "configs").mkdir(parents=True)
+    ensure_default_params(proj / "configs" / "processing_parameters.csv")
+
+    def _boom(_path):
+        raise OSError("csv locked by another writer")
+
+    monkeypatch.setattr(params_mod, "migrate_params_csv", _boom)
+    session_state: dict = {"project_root": str(proj)}
+    with patch("bfs2.ui.streamlit_app.params.st") as mock_st:
+        mock_st.session_state = session_state
+        params = params_mod.init_params()
+    assert "post_zarr_format" in params and len(params) > 100, "the unmigrated CSV must still load"
