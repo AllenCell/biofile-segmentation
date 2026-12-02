@@ -1171,13 +1171,34 @@ coderabbit review --committed --base origin/main   # plain text is the default
 coderabbit review --agent                          # structured output (best for Claude)
 ```
 
-**Flags (CLI v0.7.x):** there is no `--plain` — plain text is the default and passing
+**Flags (CLI v0.8.x):** there is no `--plain` — plain text is the default and passing
 it errors out. Review scope is explicit: `--committed` (committed changes only),
 `--uncommitted` (staged + tracked edits), `--include-untracked`. Always pass
 `--base origin/main`, not `main` — a stale local `main` silently changes what gets
 reviewed (the CLI warns "local main differs, using origin/main"). `--agent` must
 follow the `review` subcommand. `coderabbit update` self-updates; check the current
 release with `curl -s https://cli.coderabbit.ai/releases/latest/VERSION`.
+- **`coderabbit usage` reports the quota WITHOUT spending a review** — the local
+  equivalent of `@coderabbitai rate limit`, and the right way to check before a batch
+  of pushes. It prints remaining included reviews, the window, and the billing period.
+- New in 0.8.x: `--deep` (full PR review policy), `--base-commit <sha>`, `--dir <path>`
+  (scope to a subtree), `--remote <owner/repo>` + `--source-branch` (review on the
+  server with no local checkout), `--use-credits` (spend usage credits past the
+  included limit), and a `findings` subcommand that re-prints the previous review
+  without re-running it.
+- **A `WebSocket closed` / "Connection failed" error was transient in the one session
+  it was observed — retry once, and give the retry minutes, but do not assume every
+  such error clears.** Hit three times in that session (twice on 0.7.6, once on 0.8.1
+  with `--agent`) with the full allowance available and the seat assigned; the next
+  plain `review --committed --base origin/main` returned `Review completed / No
+  findings`. It is neither a review result nor a quota refusal. Two traps: the
+  successful run took **over two minutes just to connect**, so a 120 s timeout reads as
+  a hang and kills a review that would have passed — run it in the background instead;
+  and **`coderabbit usage` / `auth status` succeed even while review fails** (plain
+  HTTPS versus the review WebSocket), so a healthy `usage` does not prove a review will
+  run. If retries keep failing it may be a real outage or a local network problem, not
+  this pattern — stop retrying and say in the PR that the local pass did not run rather
+  than implying it came back clean. (One session, 2026-09-25; n=4 attempts.)
 
 **Run the CodeRabbit CLI as the first review pass, before you push.** The GitHub
 CodeRabbit bot now **rate-limits code PRs** (free tier: a handful of reviews then a
@@ -1228,7 +1249,7 @@ Before calling `gh pr merge`, verify:
   ```
   `ratelimited=false` **plus** a bot reply carrying `<review_comment_addressed>` on each thread is the real all-clear. `gh pr checks` reading "pass / Review completed" proves nothing either way. (PR #592, 2026-08-04.)
 - **Incremental auto-review is paused after 1 commit — request the review by hand.** The throttling is *per-developer PR reviews per hour*, and every push to an open PR spent one, so a branch with a dozen fix commits burned a dozen reviews and starved every other PR. `.coderabbit.yaml` now sets `reviews.auto_review.auto_pause_after_reviewed_commits: 1`: CodeRabbit reviews a PR when it opens, then stops reviewing subsequent pushes. **Follow-up pushes getting no review is the expected behavior, not a rate-limit symptom** — don't "fix" it by re-pushing. Ask for one review of the accumulated work when the branch is ready (`@coderabbitai review`, or `@coderabbitai resume` to re-enable incremental reviews), after the local CLI pass is clean and CI is green. `ignore_title_keywords` also skips release-please (`chore(main): release`), Dependabot (`deps(deps)`, `deps-dev(deps-dev)`) and WIP titles.
-- **CLI reviews do not consume the PR review quota, but the CLI has its own.** CodeRabbit meters each surface separately (PR / IDE / CLI / chat), so `coderabbit review` never eats a *GitHub* review — that is why the local pass belongs before every push. It is **not** unlimited, though: the CLI carries its own included-review budget (observed: **5**, ~15-minute reset) and refuses with `✗ Review limit reached / You've used all 5 included reviews currently available` once spent. Budget it across a session — a batch of PRs can exhaust it and leave a later push with no local pass. When it does, say so in the PR rather than presenting it as reviewed; the GitHub review is still the merge gate.
+- **CLI reviews do not consume the PR review quota, but the CLI has its own.** CodeRabbit meters each surface separately (PR / IDE / CLI / chat), so `coderabbit review` never eats a *GitHub* review — that is why the local pass belongs before every push. It is **not** unlimited, though: the CLI carries its own included-review budget (0.8.1 reports **5 of 5** on a **rolling 1-hour** window, per `coderabbit usage`) and refuses with `✗ Review limit reached / You've used all 5 included reviews currently available` once spent. Budget it across a session — a batch of PRs can exhaust it and leave a later push with no local pass. When it does, say so in the PR rather than presenting it as reviewed; the GitHub review is still the merge gate.
 - **On Pro, the limit is adaptive, not a fixed number.** Under the Fair Usage Limits Policy, a developer whose recent PR review volume hits the 95th percentile among CodeRabbit users gets quota refilled *gradually* rather than at the plan's normal rate — which is why the wait reads "31 minutes" / "37 minutes" instead of a clean hourly reset. Waiting out the window works; so does enabling usage-based reviews in Billing ($0.25/file past the plan limit), which is an org-admin billing decision, not a config change.
 - **When throttled, check the quota with `@coderabbitai rate limit` — never probe with `@coderabbitai review`.** `@coderabbitai rate limit` (or `@coderabbitai reviews remaining?`) reports remaining capacity **without** starting a review, so it costs nothing and cannot extend the throttle. `@coderabbitai review` is the opposite: sent while still limited it is *rejected* and the bot rewrites the summary comment with a longer countdown. Ask for the quota, and only send `review` once capacity is reported available.
   *Documented behaviour* (docs.coderabbit.ai/management/plans): limits are per developer on a **rolling hourly window**, not a top-of-hour reset — capacity returns as earlier reviews age out. Pro is 5 PR reviews/hour; the Fair Usage Limits Policy spaces reviews out further for developers at the 95th percentile of recent volume. A rate-limited PR gets a **passing** "Review rate limited" check by design, so it never blocks merging on a protected branch — which is exactly why a green CodeRabbit check proves nothing (see above).
