@@ -161,7 +161,7 @@ Click any module to see line-by-line coverage:
 -  **Yellow lines**: Partially covered (branches)
 
 **Example:**
-```python
+```text
 45  def calculate_crop(volume, percentage):  # GREEN
 46      if percentage < 10:                # YELLOW (one branch not tested)
 47          raise ValueError()              # RED (not covered)
@@ -352,15 +352,16 @@ def test_process_invalid():
 # Low coverage: 45%
 def load_image(path, validate=True):
     """Load image from file."""
-    # Lines 10-15:  Covered (basic loading)
-    img = imread(path)
+    try:
+        # Lines 10-15:  Covered (basic loading)
+        img = imread(path)
 
-    # Lines 17-25:  Not covered (validation)
-    if validate:
-        if img.ndim != 3:
-            raise ValueError("Expected 3D image")
-        if img.dtype != np.uint16:
-            raise ValueError("Expected uint16")
+        # Lines 17-25:  Not covered (validation)
+        if validate:
+            if img.ndim != 3:
+                raise ValueError("Expected 3D image")
+            if img.dtype != np.uint16:
+                raise ValueError("Expected uint16")
 
     # Lines 27-30:  Not covered (error handling)
     except FileNotFoundError:

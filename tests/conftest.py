@@ -232,18 +232,6 @@ def temp_tiff_series(temp_output_dir, synthetic_time_series):
     return paths
 
 
-@pytest.fixture(scope="session")
-def test_data_dir():
-    """Get path to test data directory.
-
-    Returns
-    -------
-    Path
-        Path to tests/data/ directory
-    """
-    return Path(__file__).parent / "data"
-
-
 # ============================================================================
 # Parameter Fixtures
 # ============================================================================

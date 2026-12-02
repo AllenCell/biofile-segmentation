@@ -129,7 +129,7 @@ test_segment.py
 
 ### Test Functions
 
-```python
+```text
 def test_<function_name>_<scenario>():
     """Test <what is being tested>."""
     pass
@@ -150,9 +150,9 @@ def test_apply_crop_to_volume_preserves_dtype():
     """Test cropping does not change the volume dtype."""
 
 # Bad
-def test_function1():  # Too generic
-def test_parse():      # Unclear what's being tested
-def test_bug_fix():    # No context
+def test_function1(): ...  # Too generic
+def test_parse(): ...      # Unclear what's being tested
+def test_bug_fix(): ...    # No context
 ```
 
 ### Test Classes (Optional)
