@@ -44,7 +44,12 @@
   "segment"
  ],
  "notes": "Starting point for a parameter grid search on a spinning-disk spheroid plate (nuclei on the 640 channel). 3D flow smoothing of 1 voxel is on: at 0 about 7% of nuclei came out as concentric shells. Run on scene 0 of plate 3500008161 (338 nuclei).",
- "guidance": [],
+ "guidance": [
+  "Run it: `bfs recipes prepare tune-grid-search FOLDER` writes the project and prints these commands. Test one scene: `bfs batch FOLDER/configs/processing_parameters.csv FOLDER/paths_csv/file_list.csv --output-dir FOLDER --stages preprocess,segment --gpu=True`. The full list (25 rows): the same command with FOLDER/paths_csv/file_list_full.csv. GUI: Load Data, CSV File of Paths, pick the list, Run on Pipeline.",
+  "After prepare the settings already match the recipe (nothing to apply), nuclei are channel index 1 (640) and bfs_check_setup is ready with no fixes. Preprocessing only stages the raw images as TIFFs: no step is enabled, by design, so that is not a failure.",
+  "Expected on the test list (scene 0, timepoint 1 of plate 3500008161): 338 nuclei, 1 of 1 masks, none empty, in about 8 minutes on a GPU (5.5 of them segmenting). Reproduced exactly on BFS2 2.41 / PyTorch 2.15, so the 'environment changed' warning does not change it. The full list has no per-row counts: compare rows with each other, not with 338.",
+  "Keep 3D flow smoothing at 1 voxel (0 gave about 7% concentric-shell nuclei). A matching count does not prove mask quality: look for shells and merged or split nuclei in the viewer. The grid search itself is bfs_tune_grid, which writes to tuning/ and not to the project outputs."
+ ],
  "validation": {
   "n_runs_ok": 1,
   "n_runs_failed": 0,
@@ -77,8 +82,8 @@
   "uris": [
    "s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2"
   ],
-  "public": false,
-  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+  "public": true,
+  "access": "Publicly readable: BFS reads the s3:// files anonymously when no AWS credentials are set."
  },
  "doc": "docs/workflows/training/tune-grid-search.md"
 }

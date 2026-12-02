@@ -26,19 +26,23 @@ The training result includes a reconstruction/calibration record and overlays in
 
 ## Run the published example
 
-The example dataset is `s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi`: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+The example dataset is `s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi`: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
 
 ```bash
 bfs recipes prepare lls-seg-track my-lls-seg-track
-# first one scene, to test the settings:
+# first timepoints 1-30 of the one scene, to test the settings:
 bfs batch my-lls-seg-track/configs/processing_parameters.csv my-lls-seg-track/paths_csv/file_list.csv \
   --output-dir my-lls-seg-track --stages preprocess,segment,features,track --gpu=True
-# then the full example, all 300 timepoints:
+# then the full example, all 300 timepoints of the same scene:
 bfs batch my-lls-seg-track/configs/processing_parameters.csv my-lls-seg-track/paths_csv/file_list_full.csv \
-  --output-dir my-lls-seg-track --stages preprocess,segment,features,track --gpu=True
+  --output-dir my-lls-seg-track --stages preprocess,segment,features,track --gpu=True --force=True
 ```
 
-In the GUI, open `my-lls-seg-track` as the project; in the Claude window, ask to use recipe `lls-seg-track`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); `features/features.parquet` with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings differ from the generic starter and travel with the recipe: ROI detection reads the nuclei channel (`seg_roi_source_channel_index=1`), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (`feat_cp_enabled=False`, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable `feat_cp_enabled` only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as `frame_interval_min=5`.
+`--force=True` on the full run is required: the features and track checkpoints are keyed on the file and scene, not the timepoint range, so without it those two stages report `SKIPPED (checkpointed)` and keep the 30-frame results. The test run wrote 66 GB of preprocessed images (both channels, 30 timepoints); the full list has ten times as many timepoints.
+
+In the GUI, open `my-lls-seg-track` as the project; in the Claude window, ask to use recipe `lls-seg-track`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); `features/features.parquet` with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings travel with the recipe (the starter preset carries them too): ROI detection reads the nuclei channel (`seg_roi_source_channel_index=1`), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (`feat_cp_enabled=False`, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable `feat_cp_enabled` only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as `frame_interval_min=5`.
+
+That run tracked with the recipe's own settings (`track_method=overlap`, `track_search_radius=auto`, `track_min_length=1`), not the lattice tracking profile. `track_profile=auto` applies the profile only when BFS reads the instrument from the file header, and it does not read the header of an `s3://` input. The header of this CZI names `Lattice Lightsheet` as its microscope, so a run on a downloaded copy gets the lattice profile (see [Starter configuration](#starter-configuration)) and will not reproduce these counts; set `track_profile=none` before tracking a local copy to reproduce them.
 
 ## Follow-along example
 
@@ -57,7 +61,7 @@ All examples use **generated synthetic data**. The dry run executes preprocessin
 
 ## Sample expectations
 
-Use a reconstructed 3D time series readable by BFS, preferably OME-TIFF with explicit axes and sampling. Convert proprietary reconstruction containers using your reconstruction software before importing; verify the conversion preserves scenes, channels, and acquisition times.
+Use a reconstructed 3D time series readable by BFS: a deskewed Zeiss CZI, which BFS reads directly (the published example is one), or OME-TIFF with explicit axes and sampling. Convert other reconstruction containers using your reconstruction software before importing; verify the conversion preserves scenes, channels, and acquisition times.
 
 | Required information | How to verify |
 |---|---|
@@ -79,9 +83,11 @@ The commands below use that **saved project CSV**, which includes your acquisiti
 
 The starting preset saves raw channels and disables black-reference correction, attenuation correction, denoising, and intensity normalization. Enable a correction only after checking its inputs and effect, then select its resulting source explicitly in Segment and Features. `3d_flows` is the canonical 3D segmentation method; minimum size is in voxels and needs calibration on your images.
 
-The preset uses `seg_nuclei_method=3d_flows`, `seg_nuclei_min_size=100`, hybrid tracking, an automatic search radius, and one gap frame. These are starting settings to evaluate, not microscope calibration. There is no tuple-valued `seg_diameter` or numeric `track_anisotropy` multiplier in this recipe.
+The preset uses `seg_nuclei_method=3d_flows`, `seg_nuclei_min_size=100`, overlap tracking (`track_method=overlap`; `hybrid` and `hungarian` are older names for the same matcher), an automatic search radius, and one gap frame. These are starting settings to evaluate, not microscope calibration. There is no tuple-valued `seg_diameter` or numeric `track_anisotropy` multiplier in this recipe.
 
 Keep `anisotropy_ratio` blank until metadata is verified or explicitly enter Z/XY from the **reconstructed** grid. BFS can derive it from positive voxel sizes. Start with `track_min_length=1` so failed links remain visible.
+
+**Lattice tracking profile.** The preset leaves `track_profile=auto`. When BFS reads a local Zeiss Lattice Lightsheet file (CZI `Microscope = Lattice Lightsheet` or `AcquisitionMode = LatticeLightsheet`, also carried into stitched OME-TIFFs) or the project sets `dataset_modality=lattice_lightsheet`, setting up tracking applies the **lattice** profile, the Figure 5 lattice settings, to every tracking setting still at its default: a 9.5 µm search radius in physical units, 1.8x jump, 10 µm Z step, minimum overlap 0.05, size weight 0.5, distance weight 0.03, gap closing over 6 frames, `track_min_length=3`, maximum gap fraction 0.2, fragment rejoin, merge split, continuation merge, division recovery and parquet output. The preset's `track_min_length=1`, automatic radius and CSV output are registry defaults, so the profile replaces them; `track_gap_frames=1` is kept. `bfs batch` prints the settings it applied. Untick **Use the lattice tracking profile** on the Track page (`track_profile=none`) to keep the preset's tracking values. BFS does not read the header of an `s3://` input, so a project reading its data from S3 is not detected and keeps them.
 
 ## GUI walkthrough
 
@@ -90,7 +96,7 @@ Keep `anisotropy_ratio` blank until metadata is verified or explicitly enter Z/X
 3. **Preprocess:** extract raw channels first. Do not apply deconvolution or denoising again simply because it is available. If testing additional denoising, keep an unmodified branch of the data and review boundary changes.
 4. **Segment:** select the extracted/reviewed image source and the nuclear channel, use **3D Flows**, and run one representative volume before the sequence. Inspect touching nuclei and dim cells near both Z boundaries. Then run the selected sequence with those settings.
 5. **Features:** select the same masks and measured fluorescence channels; enable intensity and size/shape measurements. Check positions and calibrated volume against identifiable objects. Save the output path.
-6. **Track:** choose the same scene and mask source. Start with hybrid linking, auto radius, anisotropy enabled, and one gap frame. Compare proposed links to observed motion over the actual frame interval. Inspect divisions and any abrupt changes near gaps.
+6. **Track:** choose the same scene and mask source. Start with overlap linking, auto radius, anisotropy enabled, and one gap frame, or with the lattice tracking profile when BFS applies it to your lattice data (see Starter configuration). Compare proposed links to observed motion over the actual frame interval. Inspect divisions and any abrupt changes near gaps.
 7. **Visualize:** inspect trajectories in 3D and review the first/last volume and a crowded interval. Cells entering or leaving the image should not be relinked to unrelated neighbors.
 8. **Pipeline:** save the effective configuration and file list, then execute `preprocess,segment,features,track` on the full scene only after the subset passes.
 

@@ -33,16 +33,19 @@
 <p>A trained feature-based classifier, held-out evaluation, and per-object phase predictions that can be inspected alongside nuclear masks and trajectories. This recipe includes annotation and training; no universal pretrained <code>mitotic_v3</code> classifier is bundled.</p>
 <p>Predictions describe objects at individual timepoints. Phase order and event duration require a separately reviewed trajectory. Classification confidence is a model score, not proof that a prediction is correct.</p>
 <h2 id="run-the-figure-7-example-data">Run the Figure 7 example data</h2>
-<p>The shipped recipe is a <strong>draft</strong> bound to the Figure 7 training set: plate 3500008816 (Nikon, 40x water; channels 488, 640 = H2B nuclei, EM B525/50, TL), the 199 single-timepoint wells that carry its 1,945 annotated nuclei, about 0.8 TB. <code>paths_csv/file_list.csv</code> holds one well, F3 scene 291, where all five mitotic phases are annotated; <code>paths_csv/file_list_full.csv</code> holds all 199 wells with the per-well crop boxes and black reference of the Figure 7 run.</p>
+<p>The shipped recipe is a <strong>draft</strong> bound to the Figure 7 training set: plate 3500008816, imaged on a Nikon Ti2 with a 40x water-immersion objective (NA 1.25). It is 199 annotated positions in 37 wells, each a single-scene ND2 with one timepoint, about 0.8 TB in all. Every position has four channels, 488 (C0, the cell channel), 640 (C1, H2B nuclei), EM B525/50 (C2) and TL (C3, transmitted light), voxels of 0.161888 µm in XY and 0.5 µm in Z, and 305 planes of 1400 × 1400 (83 positions) or 1192 × 1192 (116 positions). Between them they carry the 1,945 Figure 7 labels. <code>paths_csv/file_list.csv</code> holds one position, 291 of well F3 (<code>291_3500008816_20260624_F3_291.nd2</code>), where all five mitotic phases are annotated; <code>paths_csv/file_list_full.csv</code> holds all 199 positions with the per-position crop boxes and the black reference (<code>br_20260622.nd2</code>) of the Figure 7 run. They are publicly readable: BFS reads them anonymously when no AWS credentials are set.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>mitotic-classification<span class="w"> </span>my-mitotic-classification
-<span class="c1"># first one well, to test the settings:</span>
+<span class="c1"># first one position, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-mitotic-classification/configs/processing_parameters.csv<span class="w"> </span>my-mitotic-classification/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-mitotic-classification<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
-<span class="c1"># then the full example, all 199 annotated wells:</span>
+<span class="c1"># then the full example, all 199 annotated positions:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-mitotic-classification/configs/processing_parameters.csv<span class="w"> </span>my-mitotic-classification/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-mitotic-classification<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
-<p>Training needs the Figure 7 phase labels, which are not published yet. They name objects by the object ids of the Figure 7 masks, and those masks came from nuclei and cell models (<code>H2B_3D_compare_cpdino</code>, <code>cpsam_20250930_083829</code>) that are not published either; masks from other models number their objects differently, so the labels do not carry over to them. Until the labels and masks are released, annotate your own segmentation as the GUI walkthrough below describes.</p>
+<p>Denoising runs in the separate Cellpose 3 environment: BFS looks in its install folder for a venv named <code>bfs2-cp3</code> (<code>cp3_env_name</code>) or <code>.venv-cp3</code>. If it is elsewhere, set <code>cp3_python</code> or <code>cp3_env_path</code> in the project's settings; the Claude window's setup check reports it as an error until then.</p>
+<p>The settings are those of the Figure 7 runs. Preprocessing (black-reference image, z attenuation, denoising) comes from the label-free project's <code>preprocessing_processing_parameters_20260808_213726.csv</code>, segmentation from the July project's <code>segmentation_processing_parameters_20260729_085206.csv</code>, and features from <code>features_denoised_nuclei_cell_20261028_131525.csv</code>. Four settings that BFS added after those runs are set so that it runs as it did then: <code>seg_tile_grid=cellpose</code>, <code>seg_roi_extend_dim_edges=False</code>, <code>zatt_debris_clamp_fit_end=False</code>, and a blank <code>zatt_debris_area_max_um2</code>, which keeps the 60-pixel debris mask of <code>zatt_debris_area_max</code>.</p>
+<p>The Figure 7 masks came from two custom Cellpose models: <code>H2B_3D_compare_cpdino</code> for nuclei and <code>cpsam_20250930_083829</code> for cells. Their public URLs are not set yet, so the recipe does not name them. Until it does, BFS segments with its built-in <code>cpsam</code> model, and the masks differ from the published ones. So do the object ids that the Figure 7 labels refer to.</p>
+<p><code>bfs batch</code> measures the denoised stage only, with the nuclei and cell masks. The Figure 7 tables of the raw, black-reference and z-attenuation stages come from the Features page. Figure 7's classifiers are random forests that the figure scripts train with cross-validation over scenes, from those tables and 1,945 phase labels. The labels are not published yet, and no classifier ships with this recipe. Annotate your own segmentation as the GUI walkthrough below describes.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>mitotic-classification
@@ -52,7 +55,7 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <p>Four moving nuclei over five frames plus two synthetic marker classes. The check actually trains the classifier, predicts all twenty objects and checks the tracks. These teaching labels are type_A/type_B, not genuine mitotic annotations; follow the real-data annotation and held-out validation steps below to build a mitosis classifier.</p>
 <p>All examples use <strong>generated synthetic data</strong>. The dry run executes preprocessing and reference-mask measurements plus the recipe-specific checks above. Neural segmentation, label-free inference and neural model fitting are listed as not run. Use the <a href="catalog.html#run-the-follow-along-examples">example instructions and expected results</a> before adapting the general acquisition recipe below.</p>
 <h2 id="sample-expectations">Sample expectations</h2>
-<p>Start with reviewed nuclear segmentation and features from a 3D fluorescence time series. Use <a href="40x-spinning-disk-seg-track.html">spinning-disk</a> or <a href="lls-seg-track.html">LLS</a> preparation first. Include multiple cells in each intended phase, difficult negatives, and representative image depths.</p>
+<p>Start with reviewed nuclear segmentation and features from 3D fluorescence images: single timepoints, as in the Figure 7 example, or a time series. Use <a href="40x-spinning-disk-seg-track.html">spinning-disk</a> or <a href="lls-seg-track.html">LLS</a> preparation first. Include multiple cells in each intended phase, difficult negatives, and representative image depths.</p>
 <table>
 <thead>
 <tr>
@@ -181,9 +184,15 @@ bfs<span class="w"> </span>classify<span class="w"> </span>/path/to/heldout/feat
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
-            <td class="when">2026-11-18</td>
-            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7497c13bcaffc3afa3d946c1a694dafe22d77594">7497c13</a></td>
+            <td class="when">2026-11-17</td>
+            <td>fix(recipes): bind every training recipe to what its real data and the manuscript runs say</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8b3cc60b6b593fa15b7f74fa0f832282c27b80e1">8b3cc60</a></td>
+            <td class="when">2026-11-17</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe</td>
           </tr>
 
           <tr>
@@ -220,11 +229,11 @@ bfs<span class="w"> </span>classify<span class="w"> </span>/path/to/heldout/feat
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/mitotic-classification%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html&commit=16af30b61410e63941736f8e41938c132ac46486" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/mitotic-classification%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/mitotic-classification.html&commit=7497c13bcaffc3afa3d946c1a694dafe22d77594" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486"><code>16af30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/7497c13bcaffc3afa3d946c1a694dafe22d77594"><code>7497c13</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

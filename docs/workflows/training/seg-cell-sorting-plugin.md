@@ -20,25 +20,29 @@ outcome: Measure spatial mixing of two validated cell classes with the existing 
 
 A working analysis of spatial mixing between **two already classified cell populations**. BFS's **Cell Sorting Kinetics** plugin builds a centroid-neighbor graph for each timepoint and writes sorting index, class counts, cluster summaries, and Moran's I, with optional plots.
 
-This is spatial organization analysis. It does not gate fluorescence with a JSON expression, physically sort cells, or create phenotype masks. Class assignment comes from reviewed annotations or a validated classifier.
+This is spatial organization analysis. It does not gate fluorescence with a JSON expression, physically sort cells, or create phenotype masks. Class assignment comes from reviewed annotations, a validated classifier or, as in this recipe, each nucleus's own marker intensities (`plugin_cell_sorting_kinetics_class_source=intensity`, PR #929).
 
 The training output is `plugin_output/cell_sorting_kinetics/tables/sorting_kinetics.csv` and optional figures under `plots/`, together with evidence that the classifications, centroids, and neighbor scale are appropriate.
 
 ## Run the published example
 
-The example dataset is `s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2`: one well of a 96-well glass plate at 40x water immersion, 24 hourly timepoints, 4 channels (EGFP = nuclei, miRFP670nano3, mCherry, TL), 52 × 256 × 256 voxels at 0.65 × 0.65 × 2.0 µm. The recipe binds all 24 frames of scene 0 and covers preprocess, segment and features; the classify stage and the plugin itself still need a trained classifier and its predictions CSV (see Sample expectations). It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+The example dataset is `s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2`: one well of a 96-well glass plate at 40x water immersion, one scene with 24 hourly timepoints, 4 channels (EGFP, miRFP670nano3, mCherry, TL), 52 × 256 × 256 voxels at 0.65 × 0.65 × 2.0 µm. The two cell populations carry their nuclear label in different channels: EGFP (channel 0) in one, miRFP670nano3 (channel 1) in the other, and both are present in every frame. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
+
+This recipe is a **draft**. It carries the settings of the author's cell-sorting project on this well. Its test list was re-run on 2026-11-18 (BFS2 2.41, with PRs #925, #928, #929 and #932), but the author has not validated it yet. Both nuclear channels are corrected independently: fixed black offset of 100, z-attenuation, then Cellpose 3 denoising. Preprocessing then sums them into a merged channel (C4), which Cellpose segments in one pass (`cpdino`, 3D flows, no downsampling). The masks carry channel 0's name. Features measure every processed channel inside them, so each nucleus has both its EGFP and its miRFP670nano3 intensity, which is what the plugin's intensity rule uses to assign the two populations. The crop box, the whole 52 × 256 × 256 volume, comes from the file list.
 
 ```bash
 bfs recipes prepare seg-cell-sorting-plugin my-seg-cell-sorting-plugin
-# first one scene, to test the settings:
+# first frames 1-8, to test the settings:
 bfs batch my-seg-cell-sorting-plugin/configs/processing_parameters.csv my-seg-cell-sorting-plugin/paths_csv/file_list.csv \
   --output-dir my-seg-cell-sorting-plugin --stages preprocess,segment,features --gpu=True
-# then the full example, the same scene and 24 frames: this file holds one scene:
+# then all 24 frames of the well's one scene:
 bfs batch my-seg-cell-sorting-plugin/configs/processing_parameters.csv my-seg-cell-sorting-plugin/paths_csv/file_list_full.csv \
   --output-dir my-seg-cell-sorting-plugin --stages preprocess,segment,features --gpu=True
 ```
 
-In the GUI, open `my-seg-cell-sorting-plugin` as the project; in the Claude window, ask to use recipe `seg-cell-sorting-plugin`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 4 minutes): 24 nuclear masks with 32–92 nuclei per frame as the colony grows (mean 58); `features/features.parquet` with 1,389 rows including the `gpu_centroid_*_um` triplet the plugin reads. Segmentation runs at full resolution (`seg_downsample=1`): with 0.65 µm pixels the default 2× downsample gave boxy masks and missed nuclei.
+Denoising runs in the Cellpose 3 environment. If BFS does not find it, set `cp3_python` (or `cp3_env_path`) in `configs/processing_parameters.csv` to your `bfs2-cp3` install. The denoise intensity recast is measured on frame 8 (`selfcal_reference_tp=8`) and held for every other frame, so any subset you run must include frame 8.
+
+In the GUI, open `my-seg-cell-sorting-plugin` as the project; in the Claude window, ask to use recipe `seg-cell-sorting-plugin`. On the test list (frames 1–8) the re-run gave 8 masks, none empty, with 86–106 merged nuclei per frame (767 in all). The plugin called 328 EGFP and 439 miRFP670nano3, none uncertain, and wrote 5 plots. These are recorded results, not yet the author's validation. The two populations come from each merged nucleus's own intensities, not from a classifier: with `plugin_cell_sorting_kinetics_class_source=intensity` (PR #929) the plugin compares the normalized EGFP (C0) and miRFP670nano3 (C1) means the features stage measured on the denoised chain, calls the ratio's clear side EGFP or miRFP670nano3 (margin 0.5) and drops the rest as uncertain. It writes those calls to `plugin_output/cell_sorting_kinetics/tables/intensity_predictions.csv`. Leave `plugin_cell_sorting_kinetics_features_file` blank: the plugin then reads the features stage's own table, which is named after the chain it measured (`features/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_features.parquet`; PR #932). It reads that table's per-channel centroid columns directly.
 
 ## Follow-along example
 
@@ -64,7 +68,7 @@ Use one scene/field of view and one mask compartment per run. Prepare reviewed s
 | Predictions CSV | `object_id`, `timepoint`, `predicted_class`; include `confidence` for confidence filtering |
 | Feature CSV/Parquet | `object_id`, `timepoint`, and a complete centroid Z/Y/X triplet |
 
-Preferred centroid columns are `gpu_centroid_z_um`, `gpu_centroid_y_um`, `gpu_centroid_x_um`. Otherwise the plugin accepts a complete `gpu_centroid_*` or `centroid_*` triplet in voxel coordinates. It never mixes physical and voxel columns. Use calibrated physical coordinates for anisotropic data.
+Centroid columns: the plugin first looks for an unsuffixed `gpu_centroid_z_um`, `gpu_centroid_y_um`, `gpu_centroid_x_um` triplet. Failing that it reads BFS's own per-channel columns (`gpu_centroid_z_um_C0_nuclei`, ...), from the nuclei compartment and the channel the masks were segmented from (read from the parameter snapshot beside the table; the merged channel in dual-nuclei mode), else the lowest measured channel. These centroids are intensity-weighted, so they differ between channels by a fraction of a micron. Otherwise the plugin accepts a complete `gpu_centroid_*` or `centroid_*` triplet in voxel coordinates. It never mixes physical and voxel columns. Use calibrated physical coordinates for anisotropic data.
 
 Each table must have unique object/time keys. Export the same scene and mask compartment from both tables if the project contains several. Do not rename track IDs to object IDs or concatenate unrelated scenes. A time series is required for kinetics; one timepoint gives a spatial snapshot.
 
@@ -93,10 +97,12 @@ Select **Cell Sorting Kinetics** in Plugins. Its settings are stored as `plugin_
 
 ## GUI walkthrough
 
+These steps follow the classifier route. With this recipe's intensity class source (PR #929), skip steps 3 and 4: leave the plugin's features file blank, and it reads the project's own features table and assigns the classes itself.
+
 1. **Load Data / Preprocess / Segment:** prepare one reviewed scene. Segment the compartment used to define one observation per cell. Check dense regions because merged masks change both class counts and spatial relationships.
 2. **Features:** extract positions plus relevant marker intensity and shape features from the same masks. Select physical calibration and verify the centroid column names in the exported table.
 3. **Classify:** define the two experimental populations, annotate representative cells, train/evaluate a classifier, and predict the scene. Inspect each class in raw marker images. If using a manual predictions table, preserve the required object/time keys and document the assignment rule.
-4. **Prepare plugin tables:** select/export the same single scene and compartment from both outputs. Check that every classified object has exactly one matching feature row. Additional unclassified feature rows are permitted; unmatched predictions and duplicate keys are rejected.
+4. **Prepare plugin tables:** select/export the same single scene and compartment from both outputs, keeping the parameter snapshot the features stage writes beside its table. Check that every classified object has exactly one matching feature row. Additional unclassified feature rows are permitted; unmatched predictions and duplicate keys are rejected.
 5. **Plugins:** select **Cell Sorting Kinetics**, choose the two files, and enter the exact class names. Set the confidence threshold and radius based on classification validation and actual centroid distances. Choose **CSV + Graphs** for the training run.
 6. **Run plugin:** inspect class counts and `n_edges` at each timepoint before interpreting any sorting score. A frame with no neighbors contains no evidence of mixing at the chosen radius, even if a numerical metric is present.
 7. **Visualize/review:** compare two timepoints or regions with visibly different organization. Check that the graph scale represents the biological neighborhood of interest; record sensitivity to a smaller and larger radius using separate output projects.
@@ -104,7 +110,7 @@ Select **Cell Sorting Kinetics** in Plugins. Its settings are stored as `plugin_
 
 ## CLI alternative
 
-Run preprocessing, segmentation, and features with the saved configuration, then complete classifier training/prediction and save the two plugin input paths as described above. Run the configured plugin headlessly:
+Run preprocessing, segmentation, and features with the saved configuration. On the classifier route, then complete classifier training/prediction and save the two plugin input paths as described above; this recipe's intensity class source needs neither. Run the configured plugin headlessly:
 
 ```bash
 bfs batch /path/to/project/configs/processing_parameters.csv \
@@ -136,6 +142,7 @@ The sorting index compares observed cross-class neighbors with shuffled class as
 | Duplicate-key or multiple-scene error | Export one scene and one compartment per table |
 | Unmatched prediction error | Use features from the exact masks that were classified |
 | Inconsistent coordinate error | Supply one complete calibrated centroid triplet |
+| `Features file missing centroid column triplet` | Use a features table measured on one compartment, with its `gpu_centroid_*_um_C<n>_<compartment>` columns |
 | One class disappears | Check exact spelling, classifier performance, and confidence threshold |
 | No neighbors | Check coordinates and radius before interpreting a zero score |
 | Graph connects almost every cell | Reduce radius to a justified neighborhood scale |

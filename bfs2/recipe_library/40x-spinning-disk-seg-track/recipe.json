@@ -45,8 +45,15 @@
   "features",
   "track"
  ],
- "notes": "40x spinning-disk spheroid timelapse (nuclei on the 640 channel, 0.1625 x 1.0 um voxels), segmentation at 2x downsample with 3D flow smoothing of 1 voxel (at 0 about 7% of nuclei came out as concentric shells). Run on frames 1-30 of scene 0: 318-359 nuclei per frame, 641 tracks, 202 spanning all 30 frames, 132 with a parent. The brightest condensed nuclei are missed.",
- "guidance": [],
+ "notes": "40x spinning-disk spheroid timelapse (nuclei on the 640 channel, 0.1625 x 1.0 um voxels), segmentation at 2x downsample with 3D flow smoothing of 1 voxel (at 0 about 7% of nuclei came out as concentric shells). Run on frames 1-30 of scene 0, read from S3: 316-360 nuclei per frame, 643 tracks, 201 spanning all 30 frames, 127 with a parent. The brightest condensed nuclei are missed.",
+ "guidance": [
+  "Run it: `bfs recipes prepare 40x-spinning-disk-seg-track FOLDER` writes the project and prints these commands. Test one scene: `bfs batch FOLDER/configs/processing_parameters.csv FOLDER/paths_csv/file_list.csv --output-dir FOLDER --stages preprocess,segment,features,track --gpu=True`. The full list (4 rows: scenes 0-3, frames 1-120): the same command with FOLDER/paths_csv/file_list_full.csv. GUI: Load Data, CSV File of Paths, pick the list, Run on Pipeline.",
+  "Expected on the test list (scene 0, frames 1-30 of plate 3500008201): 30 masks, none empty, 316-360 nuclei per frame (recipe mean 341.3; BFS2 2.41 reruns 341.6 and 341.8) and 641-643 tracks, 201 spanning all 30 frames, 127-128 with a parent (bfs_summarize_outputs reports these as tracks, spanning_all_frames and with_parent). About 1 h 45 min on a GPU, most of it segmentation. The full list has no recorded counts.",
+  "No tracking profile applies to this data (that is right: it is not lattice). Preprocessing only stages the raw images as TIFFs, by design. Segmentation runs at 2x downsample with 3D flow smoothing of 1 voxel (0 gave about 7% concentric-shell nuclei). The brightest condensed nuclei are missed, so a matching count does not prove mask quality: look at them in the viewer.",
+  "Named examples (laser-power, laser-power-12p6-20p3, laser-power-nikon0, laser-power-0-5, laser-power-off, biliverdin-titration): prepare writes each as its own project in examples/NAME/ with its own settings and the example's whole file list (every row it names, not one scene), and prints its bfs batch command; run it as printed. GUI: open examples/NAME as the project (its settings and list are already set), then Run on Pipeline.",
+  "Expected on each example's first row, frames 1-5 (BFS2 2.41): laser-power 317-336 nuclei per frame and 360 tracks, laser-power-12p6-20p3 42-50 and 75 (needs PR #923, which reads its 3 positions as 3 scenes), laser-power-nikon0 122-128 and 132, biliverdin-titration 603-620 and 765. laser-power-0-5 finds no nuclei by design (its 640 nm signal is at camera noise) and laser-power-off runs preprocess only. No whole-list counts were recorded.",
+  "To check an example before its whole list (each file is 1 to 4.5 TB), set selected to False on every row but the first of examples/NAME/paths_csv/file_list.csv and tp_end to 5 on the first, then compare with the counts above."
+ ],
  "validation": {
   "n_runs_ok": 1,
   "n_runs_failed": 0,
@@ -79,31 +86,31 @@
   "uris": [
    "s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2"
   ],
-  "public": false,
-  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards.",
+  "public": true,
+  "access": "Publicly readable: BFS reads the s3:// files anonymously when no AWS credentials are set.",
   "examples": [
    {
     "name": "laser-power",
     "file_list": "file_list_laser_power.csv",
-    "description": "Laser-power series with this recipe's own settings: 488/640 nm power (%) in each file name, 6.3/10.2, 6.2/10.1, 3.1/5.1 and 3/5, every scene and frame. Examples of phototoxicity at too-high laser power."
+    "description": "Laser-power series with this recipe's own settings: 488/640 nm power (%) in each file name, 6.3/10.2, 6.2/10.1, 3.1/5.1 and 3/5, every scene and frame. Examples of phototoxicity at too-high laser power. The files themselves record 6.3/10.2 for the 6.2/10.1 plate and 3.1/5.1 for both 3/5 plates; the 3500008052 plate runs every 6 min for 68 frames, then frame 69 follows a 14-50 min gap (by scene) and frames 70-72 follow gaps of about 99 min each. Checked on the first file (6.3/10.2), scene 0, frames 1-5: 317-336 nuclei per frame, 360 tracks."
    },
    {
     "name": "laser-power-12p6-20p3",
     "file_list": "file_list_laser_power_12p6_20p3.csv",
     "settings": "example_params_laser_power_12p6_20p3.csv",
-    "description": "The highest laser powers, 12.6/20.3: 2 scenes x 103 frames every 3 min at 0.196 x 0.5 um, so its calibration overrides the recipe's."
+    "description": "The highest laser powers, 12.6/20.3, at 0.196 x 0.5 um, so its calibration overrides the recipe's. The file holds 3 stage positions x 103 timepoints (the last stack is one plane short), configured every 3 min but acquired every 221 s (median). BFS2 releases without PR #923 read it as 2 scenes whose frames mix the three positions; with that fix it reads 3 scenes of 102 complete timepoints. Checked on scene 0, frames 1-5: 42-50 nuclei per frame, 75 tracks."
    },
    {
     "name": "laser-power-nikon0",
     "file_list": "file_list_laser_power_nikon0.csv",
     "settings": "example_params_laser_power_nikon0.csv",
-    "description": "Acquired on Nikon0, 2 scenes x 240 frames every 3 min at 0.5 um Z steps, with the channels in another order (dummy, TL, 488, 640): the overrides put the nuclei on channel 3."
+    "description": "Acquired on Nikon0, 2 scenes x 240 frames every 3 min at 0.5 um Z steps, with the channels in another order (dummy, TL, 488, 640): the overrides put the nuclei on channel 3. The file records the 488/640 nm lasers at 50/100% with 11 ms exposures (the Nikon1 files: 40 ms). Checked on scene 0, frames 1-5: 122-128 nuclei per frame, 132 tracks."
    },
    {
     "name": "laser-power-0-5",
     "file_list": "file_list_laser_power_0_5.csv",
     "settings": "example_params_laser_power_0_5.csv",
-    "description": "488 nm off and 640 nm at 5%: 2 scenes x 240 frames; the segmentation ROI is found on the nuclear channel."
+    "description": "488 nm off and 640 nm at 5%: 2 scenes x 240 frames; the segmentation ROI is found on the nuclear channel. Checked on scene 0, frames 1-5: no nuclei. At 5% the 640 nm signal is at camera noise (frame 1 maximum projection: median 115 and 99th percentile 132 counts, the same as the unlit 488 nm channel), so zero nuclei is the expected result, not a failed run."
    },
    {
     "name": "laser-power-off",
@@ -118,7 +125,7 @@
     "name": "biliverdin-titration",
     "file_list": "file_list_biliverdin_titration.csv",
     "settings": "example_params_biliverdin_titration.csv",
-    "description": "Biliverdin titration of 2D colonies (3D stacks) used to choose the biliverdin concentration for live-cell timelapses: 32 scenes x 37 frames every 30 min, 488 and 640 only, 0.5 um Z steps."
+    "description": "Biliverdin titration of 2D colonies (3D stacks) used to choose the biliverdin concentration for live-cell timelapses: 32 scenes x 37 frames every 30 min, 488 and 640 only, 0.5 um Z steps. Only the 640 nm laser was on (50%), so the segmentation ROI is found on the nuclear channel, as in laser-power-0-5. Checked on scene 0, frames 1-5: 603-620 nuclei per frame, 765 tracks."
    }
   ]
  },

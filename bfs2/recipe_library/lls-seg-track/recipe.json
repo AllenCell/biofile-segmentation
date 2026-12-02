@@ -43,8 +43,13 @@
   "features",
   "track"
  ],
- "notes": "Deskewed lattice light-sheet H2B series, isotropic 0.145 um, 5 min frames. ROI detection must read the nuclei channel (channel 0 is empty in these files). CellProfiler features are OFF: the feature stage cannot hold a 996x1000x2105 frame on a 48 GB GPU or in host RAM, so only the GPU basic features are written. Run on frames 1-30 of scene 0: 150-190 nuclei per frame, 393 tracks, 105 spanning all 30 frames, 157 of two frames or fewer.",
- "guidance": [],
+ "notes": "Deskewed lattice light-sheet H2B series, isotropic 0.145 um, 5 min frames. ROI detection must read the nuclei channel (channel 0 is empty in these files). CellProfiler features are OFF: the feature stage cannot hold a 996x1000x2105 frame on a 48 GB GPU or in host RAM, so only the GPU basic features are written. Run on frames 1-30 of scene 0, read from S3: 147-187 nuclei per frame (mean 165.4). Tracking uses the lattice tracking profile, which BFS detects from the CZI header (track_profile=auto; S3 and OME-Zarr inputs need PR #926): 222 tracks, 116 spanning all 30 frames, 19 of two frames or fewer, 39 with a parent, 144-168 tracked nuclei per frame after fragment rejoin (14 shards merged, 23 split nuclei rejoined, 10 specks absorbed) and merge-split (6 merged labels split). Before the profile applied, the same frames gave 393 tracks, 105 spanning all 30 frames and 157 of two frames or fewer. On Linux, reading this CZI from S3 needs PR #931: without it, parallel extraction crashes the process (malloc: unaligned tcache chunk) inside the OpenSSL that pylibCZIrw bundles.",
+ "guidance": [
+  "Run it: `bfs recipes prepare lls-seg-track FOLDER` writes the project and prints these commands. Test one scene: `bfs batch FOLDER/configs/processing_parameters.csv FOLDER/paths_csv/file_list.csv --output-dir FOLDER --stages preprocess,segment,features,track --gpu=True`. The full list (1 row: frames 1-300 of the same scene): the same command with FOLDER/paths_csv/file_list_full.csv. GUI: Load Data, CSV File of Paths, pick the list, Run on Pipeline.",
+  "Expected on the test list (scene 0, frames 1-30): 30 masks, none empty, 147-187 nuclei per frame (recipe mean 165.4; a BFS2 2.41 rerun 165.37) and 222-223 tracks, 115-116 spanning all 30 frames, 39-41 with a parent (bfs_summarize_outputs reports these as tracks, spanning_all_frames and with_parent). About 1 hour on a GPU (preprocess 13 min, segment 23, features 4, track 20). The full list has no recorded counts.",
+  "Those track counts need the lattice tracking profile. BFS detects it from the CZI header (track_profile=auto) and the run log says \"Tracking profile 'lattice' applied\"; for an S3 input that needs PR #926. Without it the same frames give about 393 tracks, 157 of them two frames or fewer. track_profile stays auto in the project after a bfs batch run: that is expected.",
+  "Nuclei are channel index 1 (channel 0 is empty) and ROI detection must read that channel. Keep CellProfiler features off: a 996x1000x2105 frame fits neither a 48 GB GPU nor host RAM, so only the GPU basic features are written. Preprocessing only stages the raw images, by design. It ships no named examples. On Linux, reading this CZI from S3 needs PR #931: without it the process dies with 'malloc(): unaligned tcache chunk' and no traceback."
+ ],
  "validation": {
   "n_runs_ok": 1,
   "n_runs_failed": 0,
@@ -77,8 +82,8 @@
   "uris": [
    "s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi"
   ],
-  "public": false,
-  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+  "public": true,
+  "access": "Publicly readable: BFS reads the s3:// files anonymously when no AWS credentials are set."
  },
  "doc": "docs/workflows/training/lls-seg-track.md"
 }

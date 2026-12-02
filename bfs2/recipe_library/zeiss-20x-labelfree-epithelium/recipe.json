@@ -8,7 +8,7 @@
   "features",
   "plugins"
  ],
- "notes": "Draft bound to the live time-lapses of the hiPS cell EMT study (Hookway et al., Nature Methods 2026): 2D colonies of the H2B-mEGFP line (AICS-0061) imaged at 20x/0.8 on a Zeiss spinning disk, bright-field on channel 0, 30 planes at 0.271 x 2.88 um, 121 frames every 30 min. The label-free model must be supplied: BFS ships none for these images. The release's all-cells masks and H2B nuclear segmentations are references for the predicted tissue and nuclear counts. Thickness is meaningful before migration onset (18.5-25 h, about frame 37); later frames clip at the stack edges.",
+ "notes": "Draft bound to the live time-lapses of the hiPS cell EMT study (Hookway et al., Nature Methods 2026): 2D colonies of the H2B-mEGFP line (AICS-0061) imaged at 20x/0.8 on a Zeiss spinning disk, bright-field on channel 0, 30 planes at 0.271 x 2.88 um, 121 frames every 30 min. The label-free model must be supplied: BFS ships none for these images. The release's all-cells masks (121 frames) and H2B nuclear segmentations (120 frames, 119 on plate 3500007522) are references for the predicted tissue and nuclear counts. The thickness plugin's labels folder, cell-mask pattern (*_C4_*_cp_masks.tif) and calibration are set per project after segmentation, one colony folder per plugins run. In the release's per-plane all-cells-mask areas (frames 1-98) the 22 PLF colonies stay inside the 30-plane stack, while 23 of the 26 full-list colonies reach its top plane over more than 10% of their largest plane area, 3500006256_12 from frame 9; those columns are Z-clipped. Migration onset is 18.5-25 h (manifest footprint-area onset), about frame 37 at the earliest.",
  "guidance": [],
  "dataset": {
   "uris": [

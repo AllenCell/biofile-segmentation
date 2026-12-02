@@ -34,7 +34,7 @@ Object labels identify instances within a frame. Track IDs link observations acr
 
 ## Run the published example
 
-The example dataset is `s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2`: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).
+The example dataset is `s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2`: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
 
 ```bash
 bfs recipes prepare 40x-spinning-disk-seg-track my-40x-spinning-disk-seg-track
@@ -46,20 +46,24 @@ bfs batch my-40x-spinning-disk-seg-track/configs/processing_parameters.csv my-40
   --output-dir my-40x-spinning-disk-seg-track --stages preprocess,segment,features,track --gpu=True
 ```
 
-In the GUI, open `my-40x-spinning-disk-seg-track` as the project; in the Claude window, ask to use recipe `40x-spinning-disk-seg-track`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about two hours including extraction): 30 nuclear masks under `segmented/Raw_3d_flows/` with 318–359 nuclei per frame (mean 341); `features/features.parquet` with 10,238 rows; `tracked/Raw_3d_flows_tracked/<scene>/tracking_data.json` with 641 tracks, 202 of them spanning all 30 frames and 132 with a recorded parent. Segmentation runs at 2× downsample with 1-voxel 3D flow smoothing (`seg_nuclei_flow3d_smooth_xy/z=1.0`); without it about 7% of the nuclei come out as concentric shells with unlabelled gaps between them. The brightest condensed nuclei are not segmented, and 138 tracks last two frames or fewer, so review divisions and short tracks as the checklist asks.
+In the GUI, open `my-40x-spinning-disk-seg-track` as the project; in the Claude window, ask to use recipe `40x-spinning-disk-seg-track`. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 1 h 45 min: 9 min to extract the 30 frames, then 1 h 33 min for segmentation, features and tracking): 30 nuclear masks under `segmented/Raw_3d_flows/` with 316–359 nuclei per frame (mean 341); `features/features.parquet` with 10,238 rows; `tracked/Raw_3d_flows_tracked/<scene>/tracking_data.json` with 641 tracks, 202 of them spanning all 30 frames and 132 with a recorded parent. Segmentation runs at 2× downsample with 1-voxel 3D flow smoothing (`seg_nuclei_flow3d_smooth_xy/z=1.0`); without it about 7% of the nuclei come out as concentric shells with unlabelled gaps between them. The brightest condensed nuclei are not segmented, and 138 tracks last two frames or fewer, so review divisions and short tracks as the checklist asks.
 
 ### Laser-power and biliverdin examples
 
-`bfs recipes prepare` also writes each of the examples below as its own project under `my-40x-spinning-disk-seg-track/examples/<name>/` and prints its `bfs batch` command. The laser-power series shows phototoxicity at too-high laser power; each file name carries the 488/640 nm laser powers in percent. The examples whose calibration or channel order differs from the recipe's example carry overrides, so run each from its own project. None of them has been run to a validated result yet: compare their nuclear counts and track lengths with the recipe's own example before drawing conclusions from them.
+`bfs recipes prepare` also writes each of the examples below as its own project under `my-40x-spinning-disk-seg-track/examples/<name>/` and prints its `bfs batch` command. The laser-power series shows phototoxicity at too-high laser power; each file name carries the 488/640 nm laser powers in percent. The examples whose calibration, channel order or lasers differ from the recipe's example carry overrides, so run each from its own project. None of them has been run to a validated result yet: compare their nuclear counts and track lengths with the recipe's own example before drawing conclusions from them.
+
+Each example was checked on its first row, frames 1–5, on BFS2 2.41: `laser-power` gave 317–336 nuclei per frame and 360 tracks, `laser-power-12p6-20p3` 42–50 and 75, `laser-power-nikon0` 122–128 and 132, and `biliverdin-titration` 603–620 and 765. `laser-power-0-5` finds no nuclei, which is expected: its 640 nm signal is at camera noise.
 
 | Example | Files | What differs |
 |---|---|---|
 | `laser-power` | 6 files, 24 scenes: 6.3/10.2 (two plates), 6.2/10.1, 3.1/5.1 and 3/5 (two plates) | Nothing: the recipe's own settings |
-| `laser-power-12p6-20p3` | 1 file, 2 scenes × 103 frames every 3 min: the highest powers | 0.196 × 0.5 µm voxels |
-| `laser-power-nikon0` | 1 file, 2 scenes × 240 frames every 3 min, Nikon0 | Channels in the order dummy, TL, 488, 640 (nuclei on channel 3), 0.5 µm Z steps |
+| `laser-power-12p6-20p3` | 1 file, 3 stage positions × 102 complete frames (a 103rd stack stopped one plane short and is dropped), configured every 3 min but acquired every 221 s (median): the highest powers | 0.196 × 0.5 µm voxels. Needs PR #923: without it BFS reads the file as 2 scenes that mix the three positions |
+| `laser-power-nikon0` | 1 file, 2 scenes × 240 frames every 3 min, Nikon0, with the 488/640 nm lasers recorded at 50/100% and 11 ms exposures (40 ms on Nikon1) | Channels in the order dummy, TL, 488, 640 (nuclei on channel 3), 0.5 µm Z steps |
 | `laser-power-0-5` | 1 file, 2 scenes × 240 frames: 488 nm off, 640 nm at 5% | Segmentation ROI found on the nuclear channel |
 | `laser-power-off` | 1 file, 4 scenes × 240 frames: both lasers off | Bright-field only; preprocessing only, as the unexposed control |
-| `biliverdin-titration` | 1 file, 32 scenes × 37 frames every 30 min: 2D colonies (3D stacks) used to choose the biliverdin concentration for live-cell timelapses | 488 and 640 only, 0.5 µm Z steps |
+| `biliverdin-titration` | 1 file, 32 scenes × 37 frames every 30 min: 2D colonies (3D stacks) used to choose the biliverdin concentration for live-cell timelapses | 488 and 640 only, 0.5 µm Z steps; only the 640 nm laser was on (50%), so the segmentation ROI is found on the nuclear channel |
+
+The `laser-power` powers are those in the file names; the files themselves record 6.3/10.2 for the 6.2/10.1 plate and 3.1/5.1 for both 3/5 plates. The second 6.3/10.2 plate (`3500008052_20251205_6.3_10.2.nd2`) runs every 6 min for its first 68 frames; frame 69 follows a 14–50 min gap (by scene) and frames 70–72 follow gaps of about 99 min each.
 
 `bfs recipes check 40x-spinning-disk-seg-track --example <name>` reads each file's metadata first. The files are 1 to 4.5 TB each, so start with one scene by setting `selected` to `False` on the other rows of the example's `paths_csv/file_list.csv`.
 

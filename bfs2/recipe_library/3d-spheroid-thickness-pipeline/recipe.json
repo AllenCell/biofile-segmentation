@@ -46,8 +46,13 @@
   "plugins",
   "postprocess"
  ],
- "notes": "Spheroid thickness: cells segmented on the 488 membrane channel, nuclei on 640, then the spheroid_thickness plugin and OME-Zarr packaging. Run on scene 0 of plate 3500008161 (329 cells, 1 spheroid). 3D flow smoothing of 1 voxel keeps the nuclei free of shells.",
- "guidance": [],
+ "notes": "Spheroid thickness: cells segmented on the 488 membrane channel, nuclei on 640, then the spheroid_thickness plugin and OME-Zarr packaging. Run on scene 0 of plate 3500008161 (325 cells, 340 nuclei, 1 spheroid). 3D flow smoothing of 1 voxel keeps the nuclei free of shells.",
+ "guidance": [
+  "Run it: `bfs recipes prepare 3d-spheroid-thickness-pipeline FOLDER` writes the project and prints these commands. Test one scene: `bfs batch FOLDER/configs/processing_parameters.csv FOLDER/paths_csv/file_list.csv --output-dir FOLDER --stages preprocess,segment,features,plugins,postprocess --gpu=True`. The full list (25 rows): the same command with FOLDER/paths_csv/file_list_full.csv. GUI: Load Data, CSV File of Paths, pick the list, Run on Pipeline.",
+  "Preprocessing only stages the raw images as TIFFs in preprocessed/Raw: no step is enabled, by design. Do not turn denoise on without a reason.",
+  "Expected on the test scene (scene 0, timepoint 1 of plate 3500008161): 2 masks (cells, nuclei), none empty, mean near 332 objects per mask (recipe 332.5; BFS2 2.41 gives 325 cells and 338 nuclei, 331.5). About 15 minutes on two GPUs. A mean far from this, or an empty mask, means a setting or channel assignment is wrong.",
+  "The recipe expects 4 channels (488 membrane for cells, 640 nuclei, Dummy, TL), 0.5 x 0.1625 x 0.1625 um voxels and ND2 files. Other channel orders or calibrations need new channel indices and a trial QC check."
+ ],
  "validation": {
   "n_runs_ok": 1,
   "n_runs_failed": 0,
@@ -80,8 +85,8 @@
   "uris": [
    "s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2"
   ],
-  "public": false,
-  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+  "public": true,
+  "access": "Publicly readable: BFS reads the s3:// files anonymously when no AWS credentials are set."
  },
  "doc": "docs/workflows/training/3d-spheroid-thickness-pipeline.md"
 }

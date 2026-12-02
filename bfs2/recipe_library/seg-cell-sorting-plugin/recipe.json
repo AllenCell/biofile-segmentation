@@ -1,13 +1,8 @@
 {
  "recipe_id": "seg-cell-sorting-plugin",
  "name": "Cell sorting kinetics plugin",
- "status": "validated",
- "revision": 1,
- "exported_at": "2026-10-29T07:04:57",
- "exported_from": "cell_sorting_kinetics_plugin",
- "approved_by": "derekt",
- "approved_at": "2026-10-29T07:04:42",
- "source_run": "20261029-013910-189f421c-5eca",
+ "status": "draft",
+ "revision": 2,
  "fingerprint": {
   "file_type": "nd2",
   "n_channels": 4,
@@ -30,56 +25,25 @@
   "interval_s": 3600.0,
   "objective": null
  },
- "env": {
-  "bfs_version": "2.38.0",
-  "bfs_commit": "e1a9e2b3a",
-  "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
-  "cellpose": "4.2.1.1",
-  "torch": "2.14.1+cu132",
-  "tensorrt": "11.1.0.106",
-  "model_files": {}
- },
  "stages": [
   "preprocess",
   "segment",
-  "features"
+  "features",
+  "plugins"
  ],
- "notes": "Cell sorting series (96-well, 40x water, EGFP nuclei on channel 0, 24 hourly frames, 256x256x52 crop): no downsampling because pixels are 0.65 um. Covers preprocess, segment and features only; the classify stage and the cell_sorting_kinetics plugin still need a trained classifier and its predictions CSV.",
- "guidance": [],
- "validation": {
-  "n_runs_ok": 1,
-  "n_runs_failed": 0,
-  "n_runs_qc_fail": 0,
-  "last_ok": "2026-10-29",
-  "last_ok_env": {
-   "bfs_version": "2.38.0",
-   "bfs_commit": "e1a9e2b3a",
-   "gpu": "NVIDIA RTX PRO 5000 Blackwell + NVIDIA RTX PRO 5000 Blackwell",
-   "cellpose": "4.2.1.1",
-   "torch": "2.14.1+cu132",
-   "tensorrt": "11.1.0.106",
-   "model_files": {}
-  }
- },
- "evidence_runs": [
-  "20261029-013910-189f421c-5eca"
+ "notes": "Draft re-authored from the author's Test_CellSorting project (BFS2 2.29.4, 2026-08-05); no manuscript display item uses this dataset. Dual nuclei mode: EGFP (C0) and miRFP670nano3 (C1) are each fixed-offset (100), z-attenuation and Cellpose 3 selfcal denoise corrected, summed into C4 and segmented in one pass with cpdino (3d_flows, no downsampling at 0.65 um pixels); the masks carry C0's name, and features measure every channel so the two populations can be told apart. Settings are the project's final configs/processing_parameters.csv. Its preprocessing settings are those of the project's last run, the B5 preprocessing of 2026-08-05 10:19 (configs/processing_parameters_20260805_101915.csv and its provenance record), and the crop box Z 0-52, Y 0-256, X 0-256 comes from that run's file list. The project never segmented B5: its only masks are of well B4_0001, where 2.29.4 loaded Cellpose's default cpsam_v2 instead of cpdino and read C1 instead of the merged channel. It never ran features or classification. Keys added after 2.29.4 are set to its behaviour: seg_tile_grid=cellpose, seg_roi_extend_dim_edges=False, zatt_debris_area_max_um2=25.35 (the recorded 60 px at 0.65 um), zatt_time_hi_pct=99.5, zatt_debris_clamp_fit_end=False, crop_z_scatter_fallback=False, crop_z_obj_min_count_frac=0, and selfcal_reference_tp=8, the frame the 2.29.4 log shows setting the EGFP recast. The feature mask pattern and tracking mask channel the project took from B4_0001's C1 masks are left at their defaults. file_list.csv tests frames 1-8 (both populations, and the selfcal reference frame); file_list_full.csv is all 24 frames of the well's one scene. Populations (author's choice, 2026-11-17): the Cell Sorting Kinetics plugin assigns each merged nucleus to EGFP or miRFP670nano3 by its normalized C0 vs C1 intensity (plugin_cell_sorting_kinetics_class_source=intensity, margin 0.5), so no classifier ships. Features therefore measure the denoised chain (feat_input_source), where the channels carry no camera offset; on Raw_Crop the C1 means are a camera offset (1612-1688) and do not separate the populations. Needs a BFS2 release with the plugin's intensity classes (PR #929), the dual-nuclei setup check (PR #928), dual-nuclei feature mask names (PR #925) and the plugin reading the project's own features table when its Features file is blank (PR #932); it then reads features/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_features.parquet. Checked on frames 1-8: 86-106 merged nuclei per frame (767 in all); the intensity rule calls 328 EGFP and 439 miRFP670nano3, none uncertain, and the sorting index stays at 0-0.015 over these frames.",
+ "guidance": [
+  "Run it: `bfs recipes prepare seg-cell-sorting-plugin FOLDER` writes the project and prints these commands. Test one scene: `bfs batch FOLDER/configs/processing_parameters.csv FOLDER/paths_csv/file_list.csv --output-dir FOLDER --stages preprocess,segment,features,plugins --gpu=True`. The full list (1 row: well B5, frames 1-24): the same command with FOLDER/paths_csv/file_list_full.csv. GUI: Load Data, CSV File of Paths, pick the list, Run on Pipeline.",
+  "Expected on the test list (well B5, frames 1-8): 8 masks, none empty, 86-106 merged nuclei per frame (767 in all, mean 95.9); the plugin reports 328 EGFP and 439 miRFP670nano3 (bfs_summarize_outputs: predicted_class of tables/intensity_predictions.csv) and the sorting index stays at 0-0.015. About 3 minutes on a GPU. The full list's counts were not measured.",
+  "Dual-nuclei mode: C4 is the merge of the denoised C0 and C1 and is the only channel segmented; features and the plugin's intensity classes use the per-channel C0/C1 means on the denoised chain. Leave the plugin's Features file blank: it then reads the project's own features table.",
+  "selfcal_reference_tp=8 must be a frame in your file list. With other data the counts and the EGFP / miRFP670nano3 split will differ; check the populations and the sorting-index plot among the plugin's 5 figures (plugin_output/cell_sorting_kinetics/plots)."
  ],
- "expected": {
-  "qc": {
-   "segment": {
-    "num_objects": 57.875,
-    "zero_object_masks": 0.0,
-    "masks_measured": 24.0,
-    "masks_total": 24.0
-   }
-  }
- },
  "dataset": {
   "uris": [
    "s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2"
   ],
-  "public": false,
-  "access": "Readable with AWS credentials until the paper is published, anonymously afterwards."
+  "public": true,
+  "access": "Publicly readable: BFS reads the s3:// files anonymously when no AWS credentials are set."
  },
  "doc": "docs/workflows/training/seg-cell-sorting-plugin.md"
 }

@@ -34,7 +34,9 @@ Nuclear masks count nuclear instances. They do **not** define the epithelial bou
 
 ## Run the EMT example data
 
-The shipped recipe is a **draft** bound to the live time-lapses of the hiPS cell EMT study ([Hookway et al., *Nature Methods* 2026](https://www.nature.com/articles/s41592-026-03096-9)), public on S3 as OME-Zarr ([release on Quilt](https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/)): 2D colonies of the H2B-mEGFP line imaged with a ZEISS 20x/0.8 objective on a spinning disk, bright-field on channel 0, 30 planes at 0.271 × 0.271 × 2.88 µm, 121 frames every 30 min. `paths_csv/file_list.csv` holds frame 1 of one colony (`3500006256_12`, the study's showcase 2D colony); `paths_csv/file_list_full.csv` holds all 121 frames of the 26 unperturbed colonies that ship an H2B nuclear segmentation, about 1.2 TB; the `2d-plf-colony` example holds the 22 colonies of the study's 2D PLF colony condition.
+The shipped recipe is a **draft** bound to the live time-lapses of the hiPS cell EMT study ([Hookway et al., *Nature Methods* 2026](https://www.nature.com/articles/s41592-026-03096-9)), public on S3 as OME-Zarr ([release on Quilt](https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/)): 2D colonies of the H2B-mEGFP line imaged with a ZEISS 20x/0.8 objective on a spinning disk, bright-field on channel 0, 30 planes at 0.271 × 0.271 × 2.88 µm, 121 frames every 30 min. `paths_csv/file_list.csv` holds frame 1 of one colony (`3500006256_12`, the study's showcase 2D colony); `paths_csv/file_list_full.csv` holds all 121 frames of the 26 unperturbed H2B-mEGFP colonies of the release's 2D colony EMT condition (Matrigel-coated glass) that ship an H2B nuclear segmentation, about 1.2 TB; the `2d-plf-colony` example holds the 22 unperturbed H2B-mEGFP colonies of its 2D PLF colony EMT condition (PLF-coated glass), about 0.98 TB.
+
+Set `label_free_model_dir` (and `lf_model_variant`, if the folder holds several) in the project's `configs/processing_parameters.csv` to a label-free model validated on these images before the first run: BFS ships none for them, and preprocessing stops without one. The prepared project already carries the data's channels, calibration and the label-free output channels (predicted nuclei C3, cells C4).
 
 Before either `bfs batch`, set `label_free_model_dir` in `my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv` to a label-free model validated on these images: BFS ships none for them. The `plugins` stage needs three more settings, which the model directory does not supply. The recipe leaves the labels path unset and both voxel sizes at 0.0, and the Epithelium Thickness plugin refuses to run until they are set:
 
@@ -47,13 +49,34 @@ To measure the cell masks this run segments, review them, set the labels path to
 bfs recipes prepare zeiss-20x-labelfree-epithelium my-zeiss-20x-labelfree-epithelium
 # first one frame of one colony, to test the settings:
 bfs batch my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv my-zeiss-20x-labelfree-epithelium/paths_csv/file_list.csv \
-  --output-dir my-zeiss-20x-labelfree-epithelium --stages preprocess,segment,features,plugins --gpu=True
-# then the full example, 26 colonies x 121 frames:
+  --output-dir my-zeiss-20x-labelfree-epithelium --stages preprocess,segment,features --gpu=True
+# then its thickness, after setting the plugin rows below:
+bfs batch my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv my-zeiss-20x-labelfree-epithelium/paths_csv/file_list.csv \
+  --output-dir my-zeiss-20x-labelfree-epithelium --stages plugins --gpu=False
+# then the full list, 26 colonies x 121 frames, and the thickness of one colony per plugins run:
 bfs batch my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv my-zeiss-20x-labelfree-epithelium/paths_csv/file_list_full.csv \
-  --output-dir my-zeiss-20x-labelfree-epithelium --stages preprocess,segment,features,plugins --gpu=True
+  --output-dir my-zeiss-20x-labelfree-epithelium --stages preprocess,segment,features --gpu=True
+bfs batch my-zeiss-20x-labelfree-epithelium/configs/processing_parameters.csv my-zeiss-20x-labelfree-epithelium/paths_csv/file_list_full.csv \
+  --output-dir my-zeiss-20x-labelfree-epithelium --stages plugins --gpu=False --force=True
+# the 2d-plf-colony example is its own project (its plugin rows and plugins runs work the same way):
+bfs batch my-zeiss-20x-labelfree-epithelium/examples/2d-plf-colony/configs/processing_parameters.csv my-zeiss-20x-labelfree-epithelium/examples/2d-plf-colony/paths_csv/file_list.csv \
+  --output-dir my-zeiss-20x-labelfree-epithelium/examples/2d-plf-colony --stages preprocess,segment,features --gpu=True
 ```
 
-The release itself ships an all-cells mask and an H2B nuclear segmentation for each colony (`<id>_all_cells_mask.ome.zarr`, `<id>_H2B_nuclear_segmentation.ome.zarr`), and the H2B-mEGFP channel is there too, so predicted tissue and nuclear counts can be checked against them. Thickness is meaningful before migration onset (18.5–25 h after induction, about frame 37); later the colonies spread and the masks clip at the stack edges. With 2.88 µm planes a sheet is only 4–5 voxels thick, so read thickness differences of less than one plane with care.
+The thickness plugin reads masks the run has just written, so the recipe cannot carry its input, and it measures one folder per run. Before each plugins run, set (or add) these four rows in that project's `configs/processing_parameters.csv` (or the same fields on the Plugins page):
+
+| Row | Value |
+|---|---|
+| `plugin_epithelium_thickness_labels_path` | `segmented/LabelFree_3d_flows/<colony scene folder>`: segmentation writes one scene folder per colony there |
+| `plugin_epithelium_thickness_labels_glob` | `*_C4_*_cp_masks.tif`, the cell masks. The nuclear masks (`C3`) sit in the same folder, and the default `*_cp_masks.tif` would measure them too. The pattern cannot reach into subfolders |
+| `plugin_epithelium_thickness_voxel_xy_um` | `0.2708333333333333`, the data's XY sampling, as long as the masks keep the raw stack's 30 × 1248 × 1848 grid |
+| `plugin_epithelium_thickness_voxel_z_um` | `2.88` |
+
+`plugin_output/epithelium_thickness/tables/epithelium_thickness.csv` holds one row per mask file, and each plugins run rewrites it, so copy it out before you point the plugin at the next colony.
+
+The release itself ships an all-cells mask and an H2B nuclear segmentation for each colony (`<id>_all_cells_mask.ome.zarr`, `<id>_H2B_nuclear_segmentation.ome.zarr`), and the H2B-mEGFP channel is there too, so predicted tissue and nuclear counts can be checked against them. The all-cells masks hold all 121 frames. The H2B segmentations hold 120 (119 for the six colonies of plate `3500007522`) and do not record which frame is missing, so align the frames before comparing counts.
+
+Thickness needs the tissue inside the 30-plane stack: a column that reaches the top or bottom plane is Z-clipped and comes out NaN. The release's per-plane all-cells-mask areas (`manifests/Image_analysis_extracted_features.csv`, frames 1–98) show that the two conditions differ. The 22 PLF colonies of the example stay inside the stack: at most 5.4% of a frame's largest plane area lies on the top plane. 23 of the 26 colonies of the full list reach the top plane over more than 10% of that area in some frame, first between frames 6 and 55. `3500006256_12` does so from frame 9, and by frame 37 the share is 63%. On the full list, read thickness from the early frames and report `clipped_columns`. The manifest's footprint-area migration onset is 18.5–25 h for these colonies (19 h for `3500006256_12`), about frame 37 at the earliest at 30 min per frame. With 2.88 µm planes, read thickness differences of less than one plane with care.
 
 ## Follow-along example
 
@@ -94,7 +117,7 @@ The starting preset saves raw channels and disables black-reference correction, 
 | `label_free_model_dir`, `lf_model_variant` | Select the actual compatible model directory/variant in Preprocess |
 | `bf_channel_index` | Assign the actual transmitted-light channel |
 | `seg_nuclei_input_source`, `seg_cell_input_source` | Both are `Label-Free` |
-| `lf_nuclei_channel_index`, `lf_cell_channel_index` | Let preprocessing assign virtual output channels; inspect and save them |
+| `lf_nuclei_channel_index`, `lf_cell_channel_index` | Enabling label-free on the Preprocess page sets them to `channel_count` and `channel_count + 1`; inspect and save them, because a headless `bfs batch` segments from the saved values and stops when they are blank |
 | `plugin_selected` | `Epithelium Thickness` |
 | Plugin labels path and XY/Z sampling | Select the reviewed **cell/tissue** mask source and enter its positive calibration |
 

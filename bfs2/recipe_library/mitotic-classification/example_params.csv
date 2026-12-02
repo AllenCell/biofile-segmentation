@@ -1,6 +1,5 @@
 Parameter,Value,Stage,Description
 analytics_auto_register,True,analytics,Auto-register feature runs to the catalog after run_features() completes
-analytics_catalog_dir,,analytics,Override location for the global feature catalog (default: ~/.bfs2/catalog)
 analytics_default_union_mode,by_name,analytics,DuckDB union mode for cross-run aggregation: all | by_name | intersect
 anisotropy_ratio,3.0885465993241605,metadata,Z/XY anisotropy ratio
 bead_path,,io,Path to bead calibration stack for the channel-alignment affine (blank = no alignment)
@@ -23,17 +22,11 @@ crop_y_max,,load_data,Crop Y maximum
 crop_y_min,,load_data,Crop Y minimum
 crop_z_max,,load_data,Crop Z maximum
 crop_z_min,,load_data,Crop Z minimum
-csv_filepath,,io,Path to the input CSV-of-paths selected on the Pipeline tab (mirrors file_list_csv)
 cyto_channel_index,0,io,Cytoplasm channel index (set in Load Data)
-debug_auto_reload,False,debug,Auto-reload previous settings on startup
-debug_filelist_csv_path,,debug,Path to filelist CSV to auto-load
-debug_mode,true,general,Enable verbose debug logging
-debug_params_csv_path,,debug,Path to processing_parameters.csv to auto-load
 dist_features,,visualization,Feature-distribution figure: features to plot (empty = auto)
 dist_plot_type,histogram,visualization,Distribution plot type
 export_format,PNG,visualization,Export format
 export_name,,visualization,Export file name
-export_path,,visualization,Export directory
 export_scale,1x,visualization,Export scale factor
 export_scalebar,True,visualization,Add scale bar
 export_timestamp,False,visualization,Add timestamp
@@ -71,13 +64,11 @@ pixel_size_xy,,metadata,XY pixel size in micrometers (alias for voxel_xy_um)
 post_chunk_mode,auto,postprocess,"Chunking mode: auto (targets ~16 MB per chunk, fastest to read), fixed (xy_chunk/z_chunk), or nvme (one chunk per volume - fastest to write, ~7x slower to read)"
 post_clevel,1,postprocess,Compression level (0-5)
 post_compression_backend,nvcomp,postprocess,Compression backend
-post_copy_workers,8,postprocess,Threads for network copy
 post_export_masks,True,postprocess,Export segmentation masks to Zarr
 post_export_preprocessed,True,postprocess,Export preprocessed images to Zarr
 post_export_raw,True,postprocess,Export raw images to Zarr
 post_full_xy_chunk,False,postprocess,Use full XY extent as chunk size
 post_full_z_chunk,False,postprocess,Use full Z extent as chunk size
-post_gpu_batch_size,8,postprocess,"Volumes per GPU batch encode (nvCOMP). Higher=faster but more VRAM. 4=safe, 8=balanced, 12=aggressive."
 post_include_classification_artifacts,True,postprocess,Include classification artifacts
 post_include_config_artifacts,true,postprocess,Include config artifacts in packaging
 post_include_feature_artifacts,True,postprocess,Include feature artifacts
@@ -94,14 +85,10 @@ post_manifest_format,yaml,postprocess,"Manifest format: json, yaml, csv"
 post_manifest_grouping,per_scene,postprocess,"Manifest grouping mode: per_scene, per_type (anything else groups per_scene)"
 post_manifest_metadata,True,postprocess,Include file metadata in manifest
 post_manifest_name,,postprocess,Short manifest name
-post_manifest_output,,postprocess,Manifest output directory
 post_manifest_params,True,postprocess,Include processing parameters in manifest
 post_manifest_provenance,True,postprocess,Include provenance info in manifest
-post_network_base,,postprocess,Network base path for copy
-post_nvcomp_devices,0,postprocess,GPU devices for nvCOMP compression
 post_output_dir_name,ZarrOut,postprocess,Output subdirectory for zarr files
 post_overwrite,False,postprocess,Overwrite existing files
-post_prefetch_readers,2,postprocess,Prefetch reader count
 post_pyramid_enabled,False,postprocess,Generate multi-resolution pyramid levels
 post_pyramid_levels,0,postprocess,Number of pyramid levels (0 = auto)
 post_selected_artifact_items,,postprocess,Pipe-delimited selected artifact items for packaging
@@ -110,8 +97,6 @@ post_selected_tiff_targets,,postprocess,Pipe-delimited selected folder targets f
 post_selected_zarr_dirs,,postprocess,Pipe-delimited selected zarr dirs for copy
 post_shard_z_blocks,0,postprocess,Z-chunk blocks per shard (0 = full Z stack)
 post_sharding_enabled,False,postprocess,Enable chunk sharding (requires Zarr v3)
-post_threads,8,postprocess,Threads per worker
-post_workers,4,postprocess,Parallel workers
 post_xy_chunk,1024,postprocess,XY chunk size for zarr
 post_z_chunk,64,postprocess,"Z chunk size for zarr (fixed mode). 8 planes is ~14 MB on a 917x958 uint16 stack, which reads fastest"
 post_zarr_chunk,auto,postprocess,"Zarr chunk size: auto, 64, 128, 256, 512"
@@ -133,7 +118,6 @@ series_num,0,visualization,Number of frames
 series_step,1,visualization,Series step
 spatial_color,density,visualization,Spatial color by
 spatial_projection,xy,visualization,Spatial projection
-stages_completed,"preprocessing,load_data,segmentation,features",state,Comma-separated list of completed pipeline stages
 tiff_filename_regex,,io,Custom regex for TIFF filename parsing (empty = use named_groups_STC preset)
 tiff_scene_layout,auto,io,"TIFF-folder scene layout: auto, single_scene, flat_multi_scene, subdir_per_scene"
 tp_range,1,io,"Timepoint range (e.g., '1-10' or '5')"
@@ -158,7 +142,6 @@ viz_label_colormap,default,visualization,Labels colormap
 viz_mask_sources,OME-Zarr segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows,visualization,Comma-separated napari mask source picks
 viz_network_image_sources,,visualization,Comma-separated network napari image source picks
 viz_network_mask_sources,,visualization,Comma-separated network napari mask source picks
-viz_network_zarr_root,,visualization,Network ZarrOut root path for Network OME-Zarr data source
 viz_outlines,False,visualization,Show label outlines only
 viz_selected_annotation_file,,visualization,Annotation file selected in the data viewer (empty = latest)
 viz_template_format,JSON,visualization,"Annotation template save format: JSON, CSV"

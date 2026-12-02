@@ -191,8 +191,8 @@ feat_gpu_slots,2,features,Concurrent GPU slots
 feat_include_meta,True,features,Include metadata columns
 feat_input_source,,features,Input source directory for feature extraction
 feat_io_workers,4,features,I/O workers
-feat_mask_sets,,features,"JSON blob of mask sets: [{""dir"":..., ""pattern"":..., ""label"":...}, ...]"
-feat_masks_count,0,features,Number of configured mask sets (see feat_mask_sets)
+feat_mask_sets,"[{""dir"": ""segmented/Raw_3d_flows"", ""pattern"": ""*_C1_*_cp_masks*.tif"", ""label"": ""nuclei""}, {""dir"": ""segmented/Raw_3d_flows"", ""pattern"": ""*_C0_*_cp_masks*.tif"", ""label"": ""cell""}]",features,"JSON blob of mask sets: [{""dir"":..., ""pattern"":..., ""label"":...}, ...]"
+feat_masks_count,2,features,Number of configured mask sets (see feat_mask_sets)
 feat_masks_selected,,features,Selected mask directories (comma-separated)
 feat_memory_limit,32,features,Feature-extraction memory budget in GB
 feat_n_neighbors,5,features,Neighbor metrics: number of nearest neighbors

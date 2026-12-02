@@ -63,7 +63,7 @@
 </table>
 <p>Object labels identify instances within a frame. Track IDs link observations across frames; a count of mask labels is not a count of trajectories.</p>
 <h2 id="run-the-published-example">Run the published example</h2>
-<p>The example dataset is <code>s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2</code>: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
+<p>The example dataset is <code>s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2</code>: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>40x-spinning-disk-seg-track<span class="w"> </span>my-40x-spinning-disk-seg-track
 <span class="c1"># first one scene, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-40x-spinning-disk-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-40x-spinning-disk-seg-track/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
@@ -72,9 +72,10 @@ bfs<span class="w"> </span>batch<span class="w"> </span>my-40x-spinning-disk-seg
 bfs<span class="w"> </span>batch<span class="w"> </span>my-40x-spinning-disk-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-40x-spinning-disk-seg-track/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-40x-spinning-disk-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
-<p>In the GUI, open <code>my-40x-spinning-disk-seg-track</code> as the project; in the Claude window, ask to use recipe <code>40x-spinning-disk-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about two hours including extraction): 30 nuclear masks under <code>segmented/Raw_3d_flows/</code> with 318–359 nuclei per frame (mean 341); <code>features/features.parquet</code> with 10,238 rows; <code>tracked/Raw_3d_flows_tracked/&lt;scene&gt;/tracking_data.json</code> with 641 tracks, 202 of them spanning all 30 frames and 132 with a recorded parent. Segmentation runs at 2× downsample with 1-voxel 3D flow smoothing (<code>seg_nuclei_flow3d_smooth_xy/z=1.0</code>); without it about 7% of the nuclei come out as concentric shells with unlabelled gaps between them. The brightest condensed nuclei are not segmented, and 138 tracks last two frames or fewer, so review divisions and short tracks as the checklist asks.</p>
+<p>In the GUI, open <code>my-40x-spinning-disk-seg-track</code> as the project; in the Claude window, ask to use recipe <code>40x-spinning-disk-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 1 h 45 min: 9 min to extract the 30 frames, then 1 h 33 min for segmentation, features and tracking): 30 nuclear masks under <code>segmented/Raw_3d_flows/</code> with 316–359 nuclei per frame (mean 341); <code>features/features.parquet</code> with 10,238 rows; <code>tracked/Raw_3d_flows_tracked/&lt;scene&gt;/tracking_data.json</code> with 641 tracks, 202 of them spanning all 30 frames and 132 with a recorded parent. Segmentation runs at 2× downsample with 1-voxel 3D flow smoothing (<code>seg_nuclei_flow3d_smooth_xy/z=1.0</code>); without it about 7% of the nuclei come out as concentric shells with unlabelled gaps between them. The brightest condensed nuclei are not segmented, and 138 tracks last two frames or fewer, so review divisions and short tracks as the checklist asks.</p>
 <h3 id="laser-power-and-biliverdin-examples">Laser-power and biliverdin examples</h3>
-<p><code>bfs recipes prepare</code> also writes each of the examples below as its own project under <code>my-40x-spinning-disk-seg-track/examples/&lt;name&gt;/</code> and prints its <code>bfs batch</code> command. The laser-power series shows phototoxicity at too-high laser power; each file name carries the 488/640 nm laser powers in percent. The examples whose calibration or channel order differs from the recipe's example carry overrides, so run each from its own project. None of them has been run to a validated result yet: compare their nuclear counts and track lengths with the recipe's own example before drawing conclusions from them.</p>
+<p><code>bfs recipes prepare</code> also writes each of the examples below as its own project under <code>my-40x-spinning-disk-seg-track/examples/&lt;name&gt;/</code> and prints its <code>bfs batch</code> command. The laser-power series shows phototoxicity at too-high laser power; each file name carries the 488/640 nm laser powers in percent. The examples whose calibration, channel order or lasers differ from the recipe's example carry overrides, so run each from its own project. None of them has been run to a validated result yet: compare their nuclear counts and track lengths with the recipe's own example before drawing conclusions from them.</p>
+<p>Each example was checked on its first row, frames 1–5, on BFS2 2.41: <code>laser-power</code> gave 317–336 nuclei per frame and 360 tracks, <code>laser-power-12p6-20p3</code> 42–50 and 75, <code>laser-power-nikon0</code> 122–128 and 132, and <code>biliverdin-titration</code> 603–620 and 765. <code>laser-power-0-5</code> finds no nuclei, which is expected: its 640 nm signal is at camera noise.</p>
 <table>
 <thead>
 <tr>
@@ -91,12 +92,12 @@ bfs<span class="w"> </span>batch<span class="w"> </span>my-40x-spinning-disk-seg
 </tr>
 <tr>
 <td><code>laser-power-12p6-20p3</code></td>
-<td>1 file, 2 scenes × 103 frames every 3 min: the highest powers</td>
-<td>0.196 × 0.5 µm voxels</td>
+<td>1 file, 3 stage positions × 102 complete frames (a 103rd stack stopped one plane short and is dropped), configured every 3 min but acquired every 221 s (median): the highest powers</td>
+<td>0.196 × 0.5 µm voxels. Needs PR #923: without it BFS reads the file as 2 scenes that mix the three positions</td>
 </tr>
 <tr>
 <td><code>laser-power-nikon0</code></td>
-<td>1 file, 2 scenes × 240 frames every 3 min, Nikon0</td>
+<td>1 file, 2 scenes × 240 frames every 3 min, Nikon0, with the 488/640 nm lasers recorded at 50/100% and 11 ms exposures (40 ms on Nikon1)</td>
 <td>Channels in the order dummy, TL, 488, 640 (nuclei on channel 3), 0.5 µm Z steps</td>
 </tr>
 <tr>
@@ -112,10 +113,11 @@ bfs<span class="w"> </span>batch<span class="w"> </span>my-40x-spinning-disk-seg
 <tr>
 <td><code>biliverdin-titration</code></td>
 <td>1 file, 32 scenes × 37 frames every 30 min: 2D colonies (3D stacks) used to choose the biliverdin concentration for live-cell timelapses</td>
-<td>488 and 640 only, 0.5 µm Z steps</td>
+<td>488 and 640 only, 0.5 µm Z steps; only the 640 nm laser was on (50%), so the segmentation ROI is found on the nuclear channel</td>
 </tr>
 </tbody>
 </table>
+<p>The <code>laser-power</code> powers are those in the file names; the files themselves record 6.3/10.2 for the 6.2/10.1 plate and 3.1/5.1 for both 3/5 plates. The second 6.3/10.2 plate (<code>3500008052_20251205_6.3_10.2.nd2</code>) runs every 6 min for its first 68 frames; frame 69 follows a 14–50 min gap (by scene) and frames 70–72 follow gaps of about 99 min each.</p>
 <p><code>bfs recipes check 40x-spinning-disk-seg-track --example &lt;name&gt;</code> reads each file's metadata first. The files are 1 to 4.5 TB each, so start with one scene by setting <code>selected</code> to <code>False</code> on the other rows of the example's <code>paths_csv/file_list.csv</code>.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
@@ -295,9 +297,21 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/972082f2362a69ee78eb9db1a647e7d20ec52d3a">972082f</a></td>
             <td class="when">2026-11-18</td>
-            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+            <td>fix(recipes): the 40x 12.6/20.3 laser-power example lists all three positions</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7497c13bcaffc3afa3d946c1a694dafe22d77594">7497c13</a></td>
+            <td class="when">2026-11-17</td>
+            <td>fix(recipes): bind every training recipe to what its real data and the manuscript runs say</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8b3cc60b6b593fa15b7f74fa0f832282c27b80e1">8b3cc60</a></td>
+            <td class="when">2026-11-17</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe</td>
           </tr>
 
           <tr>
@@ -346,11 +360,11 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/40x-spinning-disk-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html&commit=16af30b61410e63941736f8e41938c132ac46486" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/40x-spinning-disk-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/40x-spinning-disk-seg-track.html&commit=972082f2362a69ee78eb9db1a647e7d20ec52d3a" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486"><code>16af30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/972082f2362a69ee78eb9db1a647e7d20ec52d3a"><code>972082f</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 
