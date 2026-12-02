@@ -17,7 +17,9 @@ Uses zarr 3.x to read directly from the filesystem (paths like
 the output — same writer as 3D_lumenoids_zarr_conversion.py.
 
 Usage:
-    python rechunk_zarr_conversion.py
+    RECHUNK_OUTPUT_PATH=/path/to/combined.ome.zarr python rechunk_zarr_conversion.py
+
+RECHUNK_OUTPUT_PATH is required: an existing store at that path is removed and replaced.
 """
 
 import json
@@ -53,8 +55,8 @@ SOURCES = [
     },
 ]
 
-# Output path for the combined rechunked zarr
-OUTPUT_PATH = "/allen/aics/users/alex.khang/repos/bioio_conversion/Lattice_H2B_488_rechunked.ome.zarr"
+# Output path for the combined rechunked zarr (required; an existing store there is replaced)
+OUTPUT_PATH = os.environ.get("RECHUNK_OUTPUT_PATH", "")
 
 MEM_TARGET_BYTES = 16 * 1024 * 1024  # 16 MB per chunk
 USE_SHARDING = False  # Set to True to enable sharding
@@ -292,6 +294,11 @@ def downsample_zyx(data: np.ndarray, factor: int) -> np.ndarray:
 
 
 def main():
+    if not OUTPUT_PATH:
+        raise SystemExit(
+            "Set RECHUNK_OUTPUT_PATH to the .ome.zarr path to write (an existing store there is replaced)."
+        )
+
     # --- Read metadata from all sources ---
     print("Reading source metadata...")
     all_meta = []
