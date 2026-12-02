@@ -1,0 +1,29 @@
+{
+ "name": "Zeiss 20x label-free: segmentation, cell count, axial epithelium thickness",
+ "status": "draft",
+ "revision": 0,
+ "stages": [
+  "preprocess",
+  "segment",
+  "features",
+  "plugins"
+ ],
+ "notes": "Draft bound to the live time-lapses of the hiPS cell EMT study (Hookway et al., Nature Methods 2026): 2D colonies of the H2B-mEGFP line (AICS-0061) imaged at 20x/0.8 on a Zeiss spinning disk, bright-field on channel 0, 30 planes at 0.271 x 2.88 um, 121 frames every 30 min. The label-free model must be supplied: BFS ships none for these images. The release's all-cells masks and H2B nuclear segmentations are references for the predicted tissue and nuclear counts. Thickness is meaningful before migration onset (18.5-25 h, about frame 37); later frames clip at the stack edges.",
+ "guidance": [],
+ "dataset": {
+  "uris": [
+   "s3://allencell/aics/emt_timelapse_dataset/data/3500006256_12_raw_converted.ome.zarr"
+  ],
+  "public": true,
+  "access": "Public: anonymous S3 (bucket allencell, us-east-1), released with Hookway et al., Nature Methods 2026.",
+  "source": "https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/",
+  "examples": [
+   {
+    "name": "2d-plf-colony",
+    "file_list": "file_list_2d_plf_colony.csv",
+    "description": "The 22 unperturbed H2B-mEGFP 2D colonies on PLF (the release's 2D PLF colony EMT condition), 121 frames each, about 0.98 TB."
+   }
+  ]
+ },
+ "doc": "docs/workflows/training/zeiss-20x-labelfree-epithelium.md"
+}

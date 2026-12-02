@@ -1,0 +1,28 @@
+{
+ "name": "3D fixed-cell immunostain",
+ "status": "draft",
+ "revision": 0,
+ "stages": [
+  "preprocess",
+  "segment",
+  "features"
+ ],
+ "notes": "Draft bound to the fixed immunofluorescence images of the hiPS cell EMT study (Hookway et al., Nature Methods 2026): 2,648 single-scene OME-Zarr stores, 20x/0.8 spinning disk, 0.271 x 2.88 um. Nuclei are the endogenous H2B-mEGFP on channel 1 (no DAPI); channel 0 is bright-field; the antibodies are on channels 2 and 3 (one antibody, channel 2, in the Twist1, Vimentin and basement-membrane stores). The two cameras are not registered in the files: the release gives a per-image alignment that is not applied here.",
+ "guidance": [],
+ "dataset": {
+  "uris": [
+   "s3://allencell/aics/emt_timelapse_dataset/data/3500007017_10_E2_Eomes_Brachyury_raw_converted.ome.zarr"
+  ],
+  "public": true,
+  "access": "Public: anonymous S3 (bucket allencell, us-east-1), released with Hookway et al., Nature Methods 2026.",
+  "source": "https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/",
+  "examples": [
+   {
+    "name": "plate-3500007017",
+    "file_list": "file_list_plate_3500007017.csv",
+    "description": "One whole plate fixed 48 h after EMT induction (staining set 2): the four antibody panels in three culture conditions plus no-antibody and secondary-only controls, 99 stores."
+   }
+  ]
+ },
+ "doc": "docs/workflows/training/fixed-cell-immunostain.md"
+}

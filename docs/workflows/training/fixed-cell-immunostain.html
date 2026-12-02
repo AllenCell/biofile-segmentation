@@ -58,6 +58,17 @@
 </tbody>
 </table>
 <p>A nuclear mask supports nuclear measurements. It does not define a whole-cell boundary, and a texture feature is not a punctum count.</p>
+<h2 id="run-the-emt-example-data">Run the EMT example data</h2>
+<p>The shipped recipe is a <strong>draft</strong> bound to the fixed immunofluorescence images of the hiPS cell EMT study (<a href="https://www.nature.com/articles/s41592-026-03096-9">Hookway et al., <em>Nature Methods</em> 2026</a>), which are public on S3 (<a href="https://open.quiltdata.com/b/allencell/tree/aics/emt_timelapse_dataset/">release on Quilt</a>): 2,648 single-scene OME-Zarr stores, about 1.2 TB, imaged with a 20x/0.8 objective on a spinning disk at 0.271 × 0.271 × 2.88 µm. The nuclei are the endogenous H2B-mEGFP on channel 1, not a DAPI stain, and channel 0 is bright-field. The antibodies are on channels 2 and 3 (one antibody, on channel 2, in the Twist1, Vimentin and basement-membrane stores), and each row of the file lists names the channels its store has. <code>paths_csv/file_list.csv</code> holds one store, plate 3500007017 well E2 stained for Eomes and Brachyury; <code>paths_csv/file_list_full.csv</code> holds every store; the <code>plate-3500007017</code> example holds that whole plate, 99 stores with no-antibody and secondary-only controls for background.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>fixed-cell-immunostain<span class="w"> </span>my-fixed-cell-immunostain
+<span class="c1"># first one store, to test the settings:</span>
+bfs<span class="w"> </span>batch<span class="w"> </span>my-fixed-cell-immunostain/configs/processing_parameters.csv<span class="w"> </span>my-fixed-cell-immunostain/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-fixed-cell-immunostain<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="c1"># then the full example, all 2,648 stores:</span>
+bfs<span class="w"> </span>batch<span class="w"> </span>my-fixed-cell-immunostain/configs/processing_parameters.csv<span class="w"> </span>my-fixed-cell-immunostain/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-fixed-cell-immunostain<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span>--gpu<span class="o">=</span>True
+</code></pre></div>
+<p>The voxels are about 10.6 times deeper than wide, so check the nuclear masks in Z before trusting volumes. The two cameras are not registered in these files: the release's manifest gives a per-image alignment (about 1 px in X and 1.75 px in Y) that this recipe does not apply, which shifts per-nucleus intensities slightly at nuclear edges.</p>
 <h2 id="follow-along-example">Follow-along example</h2>
 <p>Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>examples<span class="w"> </span>prepare<span class="w"> </span>bfs-examples<span class="w"> </span>--recipe<span class="w"> </span>fixed-cell-immunostain
@@ -164,51 +175,33 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d">e8afbbb</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/edefc65b500b9269c453594c5ffd0b50ed5428cf">edefc65</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0a8d125b248b26007c9dc072f0ffbdb7fbb5eaa5">0a8d125</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/600eb35dfe247830cdd2baba9a8e3c6334c62590">600eb35</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
             <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8a6ec995ed9fa2d5af39c217375703ed8bfef256">8a6ec99</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/b3ec7f284323e6fb14d019600e5a954edb966e92">b3ec7f2</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0eab3b36eb14bc83cd7530ea28fcd60376ce6ee5">0eab3b3</a></td>
-            <td class="when">2026-05-15</td>
-            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/89261bfc023b1f34010e8cc89c119f82d6d82e28">89261bf</a></td>
-            <td class="when">2026-05-15</td>
-            <td>chore(main): release 2.11.0 (#227)</td>
           </tr>
 
         </tbody>
@@ -221,11 +214,11 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/fixed-cell-immunostain%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html&commit=e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/fixed-cell-immunostain%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/fixed-cell-immunostain.html&commit=16af30b61410e63941736f8e41938c132ac46486" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d"><code>e8afbbb</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486"><code>16af30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

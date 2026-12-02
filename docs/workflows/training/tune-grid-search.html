@@ -34,7 +34,11 @@
 <h2 id="run-the-published-example">Run the published example</h2>
 <p>The example dataset is <code>s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2</code>: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and produces the baseline run the sweep starts from. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>tune-grid-search<span class="w"> </span>my-tune-grid-search
+<span class="c1"># first one scene, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-tune-grid-search/configs/processing_parameters.csv<span class="w"> </span>my-tune-grid-search/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-tune-grid-search<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="c1"># then the full example, all 25 scenes:</span>
+bfs<span class="w"> </span>batch<span class="w"> </span>my-tune-grid-search/configs/processing_parameters.csv<span class="w"> </span>my-tune-grid-search/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-tune-grid-search<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p>In the GUI, open <code>my-tune-grid-search</code> as the project; in the Claude window, ask to use recipe <code>tune-grid-search</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 6 minutes): one nuclear mask with 338 nuclei in the spheroid wall, segmented at 2× downsample with 1-voxel 3D flow smoothing. Without the smoothing 23 of 344 nuclei came out as concentric shells with unlabelled gaps, at half their true volume, which is exactly the kind of defect a sweep ranked on object count does not see. Use this project's saved CSV and <code>preprocessed/</code> tree as the baseline for the sweep below.</p>
@@ -196,20 +200,26 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/024c30b4c6443a241e535fc5e986d340ba75782c">024c30b</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78">45ecea8</a></td>
+            <td class="when">2026-10-29</td>
             <td>feat(recipes): validate the recipe library against public example datasets (#862)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d">e8afbbb</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/6627d985c41f097591d5c9b27fb839d153622f0f">6627d98</a></td>
-            <td class="when">2026-07-20</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/668df7e567e0bb879edf4dc16d72ff15f6ea4e58">668df7e</a></td>
+            <td class="when">2026-06-29</td>
             <td>docs(tune): add grid-search training recipe + surface pipeline-tuning in nav (#488)</td>
           </tr>
 
@@ -223,11 +233,11 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/tune-grid-search%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html&commit=024c30b4c6443a241e535fc5e986d340ba75782c" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/tune-grid-search%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html&commit=16af30b61410e63941736f8e41938c132ac46486" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/024c30b4c6443a241e535fc5e986d340ba75782c"><code>024c30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486"><code>16af30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

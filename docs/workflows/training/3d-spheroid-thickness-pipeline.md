@@ -46,7 +46,11 @@ The example dataset is `s3://production.files.allencell.org/643/9cb/7ac/168/b52/
 
 ```bash
 bfs recipes prepare 3d-spheroid-thickness-pipeline my-3d-spheroid-thickness-pipeline
+# first one scene, to test the settings:
 bfs batch my-3d-spheroid-thickness-pipeline/configs/processing_parameters.csv my-3d-spheroid-thickness-pipeline/paths_csv/file_list.csv \
+  --output-dir my-3d-spheroid-thickness-pipeline --stages preprocess,segment,features,plugins,postprocess --gpu=True
+# then the full example, all 25 scenes:
+bfs batch my-3d-spheroid-thickness-pipeline/configs/processing_parameters.csv my-3d-spheroid-thickness-pipeline/paths_csv/file_list_full.csv \
   --output-dir my-3d-spheroid-thickness-pipeline --stages preprocess,segment,features,plugins,postprocess --gpu=True
 ```
 

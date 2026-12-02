@@ -35,7 +35,11 @@
 <h2 id="run-the-published-example">Run the published example</h2>
 <p>The example dataset is <code>s3://production.files.allencell.org/064/a0d/912/7b0/14f/92b/740/036/c9d/e1d/66/20260220_H2B lumenoid_concatenated_4 stacks_5min_tp100-399.czi</code>: a deskewed, isotropically resampled lattice light-sheet series of 300 timepoints every 5 min, 2 channels (LLS1_TL, LLS2_EGFP = H2B nuclei), 996 × 1000 × 2105 voxels at 0.145 µm. The recipe binds scene 0, timepoints 1–30. It becomes publicly readable when the paper is published; until then it needs AWS credentials (at validation time, October 2026, the bucket already answered anonymous reads from the Allen Institute network).</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>recipes<span class="w"> </span>prepare<span class="w"> </span>lls-seg-track<span class="w"> </span>my-lls-seg-track
+<span class="c1"># first one scene, to test the settings:</span>
 bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
+<span class="c1"># then the full example, all 300 timepoints:</span>
+bfs<span class="w"> </span>batch<span class="w"> </span>my-lls-seg-track/configs/processing_parameters.csv<span class="w"> </span>my-lls-seg-track/paths_csv/file_list_full.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>my-lls-seg-track<span class="w"> </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span>--gpu<span class="o">=</span>True
 </code></pre></div>
 <p>In the GUI, open <code>my-lls-seg-track</code> as the project; in the Claude window, ask to use recipe <code>lls-seg-track</code>. Expected results (validated 2026-10-29 on BFS2 2.38.0 with Cellpose 4.2.1.1 on two RTX PRO 5000 GPUs; about 40 minutes): 30 nuclear masks with 148–187 nuclei per frame (mean 165); <code>features/features.parquet</code> with 4,963 rows of GPU basic features; 393 tracks, 105 spanning all 30 frames, 65 with a recorded parent and 157 lasting two frames or fewer. Two settings differ from the generic starter and travel with the recipe: ROI detection reads the nuclei channel (<code>seg_roi_source_channel_index=1</code>), because channel 0 of these files is empty and the default ROI covered nothing; and CellProfiler measurements are off (<code>feat_cp_enabled=False</code>, one GPU feature slot), because the measurement path cannot hold a 2-gigavoxel frame on a 48 GB GPU and runs several at once in host RAM. Enable <code>feat_cp_enabled</code> only on a cropped region or a smaller volume. The file metadata carries no acquisition interval; the 5 min cadence comes from the filename and is set as <code>frame_interval_min=5</code>.</p>
@@ -169,57 +173,39 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/024c30b4c6443a241e535fc5e986d340ba75782c">024c30b</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78">45ecea8</a></td>
+            <td class="when">2026-10-29</td>
             <td>feat(recipes): validate the recipe library against public example datasets (#862)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d">e8afbbb</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/edefc65b500b9269c453594c5ffd0b50ed5428cf">edefc65</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0a8d125b248b26007c9dc072f0ffbdb7fbb5eaa5">0a8d125</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
             <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/600eb35dfe247830cdd2baba9a8e3c6334c62590">600eb35</a></td>
-            <td class="when">2026-05-15</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
             <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8a6ec995ed9fa2d5af39c217375703ed8bfef256">8a6ec99</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/b3ec7f284323e6fb14d019600e5a954edb966e92">b3ec7f2</a></td>
-            <td class="when">2026-05-15</td>
-            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0eab3b36eb14bc83cd7530ea28fcd60376ce6ee5">0eab3b3</a></td>
-            <td class="when">2026-05-15</td>
-            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
-          </tr>
-
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/89261bfc023b1f34010e8cc89c119f82d6d82e28">89261bf</a></td>
-            <td class="when">2026-05-15</td>
-            <td>chore(main): release 2.11.0 (#227)</td>
           </tr>
 
         </tbody>
@@ -232,11 +218,11 @@ bfs<span class="w"> </span>batch<span class="w"> </span>/path/to/project/configs
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/lls-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html&commit=024c30b4c6443a241e535fc5e986d340ba75782c" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/lls-seg-track%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/lls-seg-track.html&commit=16af30b61410e63941736f8e41938c132ac46486" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/024c30b4c6443a241e535fc5e986d340ba75782c"><code>024c30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486"><code>16af30b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

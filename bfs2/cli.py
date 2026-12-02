@@ -7950,13 +7950,17 @@ class RecipeCommands:
     """Recipes shipped with BFS2, each bound to the example dataset it was validated on.
 
     A shipped recipe (``bfs2/recipe_library/<id>/``) is what a workflow guide runs: its processing
-    settings, the example dataset's own settings and file list (``s3://`` or ``https://`` inputs), and
-    the evidence its author recorded. ``draft`` recipes carry the guide's starter settings and have not
+    settings, the example dataset's own settings, two file lists (``s3://`` or ``https://`` inputs) --
+    ``file_list.csv`` with one scene to test on and ``file_list_full.csv`` with every scene -- any named
+    extra examples (another dataset the settings run on, with its own overrides), and the evidence its
+    author recorded. ``draft`` recipes carry the guide's starter settings and have not
     been run to a validated result yet. The assistant finds shipped recipes like the user's own.
 
     Examples:
         bfs recipes list
         bfs recipes check 40x-spinning-disk-seg-track
+        bfs recipes check 40x-spinning-disk-seg-track --full
+        bfs recipes check 40x-spinning-disk-seg-track --example laser-power
         bfs recipes prepare 40x-spinning-disk-seg-track /path/to/new/project
         bfs recipes export my_validated_recipe --as-id 40x-spinning-disk-seg-track --notes-from /path/to/project
         bfs recipes draft lls-seg-track --uris s3://bucket/lls.czi --stages preprocess,segment,features,track
@@ -7964,7 +7968,7 @@ class RecipeCommands:
 
     def list(self) -> None:
         """List shipped recipes with their status, dataset and evidence."""
-        from .recipes import MemoryStore
+        from .recipes import FULL_FILE_LIST, MemoryStore
 
         store = MemoryStore()
         shipped = store.shipped_recipes()
@@ -7973,20 +7977,31 @@ class RecipeCommands:
             print("  None.")
             return
         for recipe in shipped:
+            recipe_id = recipe["recipe_id"]
             stats = store.validation(recipe)
             uris = (recipe.get("dataset") or {}).get("uris") or []
-            print(f"  {recipe['recipe_id']} [{recipe.get('status')}, revision {recipe.get('revision', 0)}]")
+            print(f"  {recipe_id} [{recipe.get('status')}, revision {recipe.get('revision', 0)}]")
             print(f"    {stats['n_runs_ok']} run(s) ok, {stats['n_runs_failed']} failed. Guide: {recipe.get('doc')}")
             if uris:
                 print(f"    Example data: {uris[0]}" + (f" (+{len(uris) - 1} more)" if len(uris) > 1 else ""))
+            full_list = store.library / recipe_id / FULL_FILE_LIST
+            if full_list.is_file():
+                n_files = len(store.example_inputs(recipe_id, full=True))
+                n_rows = len(full_list.read_text(encoding="utf-8").strip().splitlines()) - 1
+                print(f"    Full example: {n_rows} scene row(s) in {n_files} file(s), {FULL_FILE_LIST}")
+            for example in store.shipped_examples(recipe_id):
+                n_files = len(store.example_inputs(recipe_id, example=example["name"]))
+                print(f"    Example {example['name']}: {n_files} file(s). {example.get('description', '')}")
 
     def prepare(self, recipe_id: str, project: str, force: bool = False) -> None:
         """Make a project that runs a shipped recipe on its example dataset.
 
         Writes ``<project>/configs/processing_parameters.csv`` (registry defaults, the example's
-        dataset settings and the recipe's settings) and ``<project>/paths_csv/file_list.csv``, then
-        prints the ``bfs batch`` command. Reading data that is not public yet needs AWS credentials
-        in the environment; BFS2 reads ``s3://`` anonymously when none are set.
+        dataset settings and the recipe's settings), ``<project>/paths_csv/file_list.csv`` (one scene,
+        to test the settings) and ``<project>/paths_csv/file_list_full.csv`` (every scene), and each of
+        the recipe's named extra examples as its own project in ``<project>/examples/<name>/``, then
+        prints the ``bfs batch`` command for each. Reading data that is not public yet needs AWS
+        credentials in the environment; BFS2 reads ``s3://`` anonymously when none are set.
         """
         from .recipes import MemoryStore
 
@@ -7996,23 +8011,30 @@ class RecipeCommands:
             print("  This recipe is a draft: its settings have not been run to a validated result yet.")
         print(f"  Guide: {made['doc']}")
         stages = ",".join(MemoryStore().shipped(recipe_id).get("stages") or []) or "preprocess,segment,features"
-        print(
-            f"\nRun it:\n  bfs batch {made['params_csv']} {made['file_list_csv']} "
-            f"--output-dir {Path(made['params_csv']).parents[1]} --stages {stages} --gpu=True"
-        )
+        tail = f"--output-dir {Path(made['params_csv']).parents[1]} --stages {stages} --gpu=True"
+        print(f"\nTest it on one scene:\n  bfs batch {made['params_csv']} {made['file_list_csv']} {tail}")
+        if made["file_list_full_csv"]:
+            print(f"\nThen run every scene:\n  bfs batch {made['params_csv']} {made['file_list_full_csv']} {tail}")
+        for example in made["examples"]:
+            folder = Path(example["params_csv"]).parents[1]
+            print(
+                f"\nExample {example['name']}: {example['description']}\n  bfs batch {example['params_csv']} "
+                f"{example['file_list_csv']} --output-dir {folder} --stages {','.join(example['stages']) or stages} --gpu=True"
+            )
 
-    def check(self, recipe_id: str) -> int:
+    def check(self, recipe_id: str, full: bool = False, example: str | None = None) -> int:
         """Read the metadata of a shipped recipe's example inputs.
 
         Proves each input can be read from this machine (credentials, network) before a long run,
         and prints what the guide states about the data: channels, voxel size, shape, timepoints,
-        scenes and frame interval. Exits 1 when any input cannot be read.
+        scenes and frame interval. Reads the files of the one-scene list, with ``--full`` every file of
+        the full list, or with ``--example <name>`` those of a named extra example. Exits 1 when any
+        input cannot be read.
         """
         from .io.metadata_extractor import extract_metadata
         from .recipes import MemoryStore, describe_fingerprint, fingerprint_from_metadata
 
-        recipe = MemoryStore().shipped(recipe_id)
-        uris = (recipe.get("dataset") or {}).get("uris") or []
+        uris = MemoryStore().example_inputs(recipe_id, full=full, example=example)
         if not uris:
             raise ValueError(f"{recipe_id} names no example inputs.")
         failed = 0

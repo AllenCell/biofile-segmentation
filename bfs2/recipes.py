@@ -28,10 +28,12 @@ one folder per workflow guide::
                                      and the author's reviewed guidance (sent to the assistant with the recipe)
     <recipe_id>/params.csv           the processing settings
     <recipe_id>/example_params.csv   the example dataset's own settings (channels, calibration, crops)
-    <recipe_id>/file_list.csv        the example's inputs, as s3:// or https:// URLs
+    <recipe_id>/file_list.csv        one scene of the example, as s3:// or https:// URLs: the test run
+    <recipe_id>/file_list_full.csv   every scene and timepoint of the example files, in the same columns
 
 A shipped recipe is found, applied and counted like the user's own; ``bfs recipes export`` writes
-one from a recipe the user validated, and ``bfs recipes prepare`` makes a project from one.
+one from a recipe the user validated, and ``bfs recipes prepare`` makes a project from one with both
+file lists, so a reader tests the settings on one scene and then runs them on all of them.
 
 Plain files replaced atomically: the store may live on an SMB share, where SQLite
 locking is unreliable. Validation counts are derived from the run logs, never
@@ -59,6 +61,7 @@ from typing import Any
 
 from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.config.params_io import load_params_csv
+from bfs2.config.stages import PIPELINE_STAGES
 from bfs2.utils.path_utils import atomic_replace
 
 logger = logging.getLogger(__name__)
@@ -105,6 +108,11 @@ RECIPE_PARAM = "recipe_id"
 RUN_ID_ENV = "BFS_RUN_ID"
 #: Settings that name this machine's project; never shipped, always set by ``prepare_project``.
 PROJECT_PARAMS = frozenset({"project_root", "file_list_csv", RECIPE_PARAM})
+#: A shipped recipe's list of every scene and timepoint of its example; ``file_list.csv`` holds one scene.
+FULL_FILE_LIST = "file_list_full.csv"
+#: A named extra example (``dataset.examples``) is prepared as its own project under this folder.
+EXAMPLES_DIR = "examples"
+_EXAMPLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 _URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 #: What a shipped example's inputs may be: storage a reader can fetch from anywhere.
 _FETCHABLE = re.compile(r"^(s3|gs|https?)://", re.IGNORECASE)
@@ -153,6 +161,45 @@ def guidance_problem(entry: str) -> str | None:
                 break  # s3:// and https:// name storage a reader can fetch; the colon after a scheme is no label
             candidate = candidate.partition(":")[2]
     return None
+
+
+def _list_rows(text: str) -> list[dict[str, str]]:
+    import csv
+    import io
+
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def row_covers(full: dict[str, str], test: dict[str, str]) -> bool:
+    """Whether a full-list row holds a test-list row: the same file and every other column the test row
+    has, the same scene (a row naming none reads every scene, so a full row naming none holds any test
+    scene), and the test's frames within the full row's (a blank bound is open, so a test may stop early)."""
+    frames = ("tp_start", "tp_end")
+    scenes = ("scene", "scene_index")
+    if any(full.get(k) != v for k, v in test.items() if k not in frames + scenes):
+        return False
+    if any(full.get(k) for k in scenes) and any((full.get(k) or "") != (test.get(k) or "") for k in scenes):
+        return False
+
+    def bound(row: dict[str, str], key: str) -> int | None:
+        return int(float(row[key])) if row.get(key) else None
+
+    f0, f1, t0, t1 = bound(full, "tp_start"), bound(full, "tp_end"), bound(test, "tp_start"), bound(test, "tp_end")
+    return (f0 is None or (t0 is not None and f0 <= t0)) and (f1 is None or (t1 is not None and t1 <= f1))
+
+
+def _list_inputs(path: Path) -> list[str]:
+    """The distinct input files a file list names, in list order."""
+    import csv
+
+    with open(path, newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        columns = reader.fieldnames or []
+    column = next((c for c in ("scene_path", "path", "file_path", "input_path") if c in columns), None)
+    if column is None:
+        raise RecipeRefused(f"{path} has no path column.")
+    return list(dict.fromkeys(row[column].strip() for row in rows if row[column].strip()))
 
 
 def shipped_guidance(recipe: dict[str, Any]) -> list[str]:
@@ -619,6 +666,51 @@ class MemoryStore:
             raise RecipeRefused(f"{recipe_id} is not a shipped recipe; `bfs recipes list` shows them.")
         return recipe
 
+    def shipped_examples(self, recipe_id: str) -> list[dict[str, Any]]:
+        """A shipped recipe's named extra examples (``recipe.json`` ``dataset.examples``), each
+        ``{"name", "description", "file_list", "settings"?, "stages"?}``: another dataset the same
+        settings run on, with ``settings`` naming a CSV of overrides (channels, calibration, ROI
+        channel) that apply to that example only. Refused unless every name is a unique lowercase id,
+        every file it names is a plain file in the recipe's folder and its stages, when it lists any,
+        are a list of pipeline stages."""
+        recipe = self.shipped(recipe_id)
+        folder = self.library / recipe_id
+        examples = list((recipe.get("dataset") or {}).get("examples") or [])
+        names: set[str] = set()
+        for example in examples:
+            name = str(example.get("name", ""))
+            if not _EXAMPLE_NAME.fullmatch(name) or name in names:
+                raise RecipeRefused(f"{recipe_id}: example name {name!r} is not a unique lowercase id.")
+            names.add(name)
+            for key in ("file_list", "settings"):
+                value = str(example.get(key) or "")
+                if key == "settings" and not value:
+                    continue
+                if Path(value).name != value or not (folder / value).is_file():
+                    raise RecipeRefused(f"{recipe_id}: example {name} names {key} {value!r}, not a file in {folder}.")
+            stages = example.get("stages")
+            if stages and (not isinstance(stages, list) or not set(stages) <= set(PIPELINE_STAGES)):
+                raise RecipeRefused(
+                    f"{recipe_id} example {name}: stages {stages!r} are not a list of {', '.join(PIPELINE_STAGES)}."
+                )
+        return examples
+
+    def example_inputs(self, recipe_id: str, *, full: bool = False, example: str | None = None) -> list[str]:
+        """The distinct input files of a shipped recipe's example, in list order: those of its one-scene
+        ``file_list.csv``, with ``full`` those of ``file_list_full.csv`` (every scene and timepoint), or
+        those of the named extra ``example``."""
+        self.shipped(recipe_id)
+        name = FULL_FILE_LIST if full else "file_list.csv"
+        if example is not None:
+            found = [e for e in self.shipped_examples(recipe_id) if e["name"] == example]
+            if not found:
+                raise RecipeRefused(f"{recipe_id} has no example {example!r}; `bfs recipes list` shows them.")
+            name = found[0]["file_list"]
+        path = self.library / recipe_id / name
+        if not path.is_file():
+            raise RecipeRefused(f"{recipe_id} ships no {path.name}.")
+        return _list_inputs(path)
+
     def shipped_recipes(self) -> list[dict[str, Any]]:
         if not self.library.is_dir():
             return []
@@ -949,9 +1041,22 @@ class MemoryStore:
             "doc": previous.get("doc") or f"docs/workflows/training/{as_id}.md",
         }
         folder = self.library / as_id
+        file_list = files.read_text(encoding="utf-8")
+        kept_full = folder / FULL_FILE_LIST
+        if kept_full.is_file():
+            full_rows = _list_rows(kept_full.read_text(encoding="utf-8"))
+            uncovered = [r for r in _list_rows(file_list) if not any(row_covers(f, r) for f in full_rows)]
+            if uncovered:
+                raise RecipeRefused(
+                    f"{kept_full} does not hold {dict(uncovered[0])}, which the run read: add the run's rows "
+                    "to it, or delete it to start the full list from them."
+                )
         _atomic_write(folder / "params.csv", _params_csv_text(method))
         _atomic_write(folder / "example_params.csv", _params_csv_text(example))
-        _atomic_write(folder / "file_list.csv", files.read_text(encoding="utf-8"))
+        _atomic_write(folder / "file_list.csv", file_list)
+        if not (folder / FULL_FILE_LIST).is_file():
+            # A first export knows only the run's files; the author extends the full list to every scene.
+            _atomic_write(folder / FULL_FILE_LIST, file_list)
         _atomic_write(folder / "recipe.json", json.dumps(descriptor, indent=1, default=str) + "\n")
         return folder
 
@@ -992,14 +1097,20 @@ class MemoryStore:
             "doc": doc,
         }
         _atomic_write(folder / "params.csv", _params_csv_text({k: v for k, v in starter.items() if is_recipe_param(k)}))
-        _atomic_write(folder / "file_list.csv", "path,selected\n" + "".join(f"{u},True\n" for u in inputs))
+        listed = "path,selected\n" + "".join(f"{u},True\n" for u in inputs)
+        _atomic_write(folder / "file_list.csv", listed)
+        _atomic_write(folder / FULL_FILE_LIST, listed)
         _atomic_write(folder / "recipe.json", json.dumps(descriptor, indent=1) + "\n")
         return folder
 
     def prepare_project(self, recipe_id: str, project: Path | str, *, force: bool = False) -> dict[str, Any]:
         """Make a project that runs a shipped recipe on its example dataset: the registry defaults, the
-        example's dataset settings and the recipe's settings in ``configs/processing_parameters.csv``, and
-        its file list in ``paths_csv/file_list.csv``. Existing files are kept unless ``force``."""
+        example's dataset settings, the recipe's settings and its stages ticked on the Pipeline page in
+        ``configs/processing_parameters.csv``, its one-scene file list in ``paths_csv/file_list.csv``
+        (which the settings name) and, when the recipe ships one, the list of every scene in
+        ``paths_csv/file_list_full.csv``. Each named extra example becomes its own project in
+        ``examples/<name>/`` with the same layout, its settings overrides applied over the recipe's and
+        its own stages ticked. Existing files are kept unless ``force``."""
         from bfs2.config.params_io import ensure_default_params, update_params_in_csv
 
         recipe = self.shipped(recipe_id)
@@ -1011,7 +1122,15 @@ class MemoryStore:
         project = Path(project).expanduser().resolve()
         params_csv = project / "configs" / "processing_parameters.csv"
         files_csv = project / "paths_csv" / "file_list.csv"
-        existing = [p for p in (params_csv, files_csv) if p.exists()]
+        full_csv = project / "paths_csv" / FULL_FILE_LIST
+        examples = self.shipped_examples(recipe_id)
+        example_dirs = [project / EXAMPLES_DIR / e["name"] for e in examples]
+        example_files = [
+            (d / "configs" / "processing_parameters.csv", d / "paths_csv" / "file_list.csv") for d in example_dirs
+        ]
+        existing = [
+            p for p in (params_csv, files_csv, full_csv, *(f for pair in example_files for f in pair)) if p.exists()
+        ]
         if existing and not force:
             raise RecipeRefused(f"{existing[0]} already exists; pick a new project folder or pass force.")
         # Read everything the project gets BEFORE removing anything: with force, a missing or empty
@@ -1021,25 +1140,62 @@ class MemoryStore:
         if not recipe_settings:
             raise RecipeRefused(f"{recipe_id} ships no settings ({shipped_params} is missing or empty).")
         example = folder / "example_params.csv"
+        stages = list(recipe.get("stages") or [])
         updates = {
             **(load_params_csv(example) if example.is_file() else {}),
             **{k: v for k, v in recipe_settings.items() if is_recipe_param(k)},
+            # After the example's settings, which hold the ticks its own run saved and not the recipe's stages.
+            **_stage_ticks(stages),
             "project_root": str(project),
             "input_mode": "CSV File of Paths",
             "file_list_csv": str(files_csv),
             RECIPE_PARAM: recipe_id,
         }
         file_list = (folder / "file_list.csv").read_text(encoding="utf-8")
+        shipped_full = folder / FULL_FILE_LIST
+        full_list = shipped_full.read_text(encoding="utf-8") if shipped_full.is_file() else None
+        example_sources = [
+            (
+                (folder / e["file_list"]).read_text(encoding="utf-8"),
+                load_params_csv(folder / e["settings"]) if e.get("settings") else {},
+            )
+            for e in examples
+        ]
+        for entry, (_, overrides) in zip(examples, example_sources, strict=True):
+            if entry.get("settings") and not overrides:
+                raise RecipeRefused(f"{recipe_id} example {entry['name']}: no settings in {entry['settings']}.")
         for path in existing:
             path.unlink()
         ensure_default_params(params_csv)
         update_params_in_csv(params_csv, updates, backup=False)
         _atomic_write(files_csv, file_list)
+        if full_list is not None:
+            _atomic_write(full_csv, full_list)
+        prepared = []
+        for entry, directory, (ex_params, ex_files), (ex_list, overrides) in zip(
+            examples, example_dirs, example_files, example_sources, strict=True
+        ):
+            ensure_default_params(ex_params)
+            project_settings = {"project_root": str(directory), "file_list_csv": str(ex_files)}
+            ticks = _stage_ticks(entry.get("stages") or stages)
+            update_params_in_csv(ex_params, {**updates, **overrides, **ticks, **project_settings}, backup=False)
+            _atomic_write(ex_files, ex_list)
+            prepared.append(
+                {
+                    "name": entry["name"],
+                    "description": entry.get("description", ""),
+                    "params_csv": str(ex_params),
+                    "file_list_csv": str(ex_files),
+                    "stages": list(entry.get("stages") or stages),
+                }
+            )
         return {
             "recipe_id": recipe_id,
             "status": recipe.get("status"),
             "params_csv": str(params_csv),
             "file_list_csv": str(files_csv),
+            "file_list_full_csv": str(full_csv) if full_list is not None else None,
+            "examples": prepared,
             "dataset": recipe.get("dataset") or {},
             "doc": recipe.get("doc"),
         }
@@ -1116,6 +1272,12 @@ class MemoryStore:
         lines = self.index_lines()
         header = f"# BFS2 recipes\n\nGenerated {time.strftime('%Y-%m-%d %H:%M')}; do not edit.\n\n"
         _atomic_write(self.root / "index.md", header + "".join(f"- {line}\n" for line in lines))
+
+
+def _stage_ticks(stages: Sequence[str]) -> dict[str, str]:
+    """The Pipeline page's ``pipeline_run_<stage>`` rows ticking exactly ``stages``; none for no stages.
+    Run Pipeline runs the ticked stages, where ``bfs batch`` is given ``--stages`` instead."""
+    return {f"pipeline_run_{s}": str(s in stages) for s in PIPELINE_STAGES} if stages else {}
 
 
 def _params_csv_text(params: dict[str, str]) -> str:

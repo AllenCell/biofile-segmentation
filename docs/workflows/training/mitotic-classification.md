@@ -24,6 +24,22 @@ A trained feature-based classifier, held-out evaluation, and per-object phase pr
 
 Predictions describe objects at individual timepoints. Phase order and event duration require a separately reviewed trajectory. Classification confidence is a model score, not proof that a prediction is correct.
 
+## Run the Figure 7 example data
+
+The shipped recipe is a **draft** bound to the Figure 7 training set: plate 3500008816 (Nikon, 40x water; channels 488, 640 = H2B nuclei, EM B525/50, TL), the 199 single-timepoint wells that carry its 1,945 annotated nuclei, about 0.8 TB. `paths_csv/file_list.csv` holds one well, F3 scene 291, where all five mitotic phases are annotated; `paths_csv/file_list_full.csv` holds all 199 wells with the per-well crop boxes and black reference of the Figure 7 run.
+
+```bash
+bfs recipes prepare mitotic-classification my-mitotic-classification
+# first one well, to test the settings:
+bfs batch my-mitotic-classification/configs/processing_parameters.csv my-mitotic-classification/paths_csv/file_list.csv \
+  --output-dir my-mitotic-classification --stages preprocess,segment,features --gpu=True
+# then the full example, all 199 annotated wells:
+bfs batch my-mitotic-classification/configs/processing_parameters.csv my-mitotic-classification/paths_csv/file_list_full.csv \
+  --output-dir my-mitotic-classification --stages preprocess,segment,features --gpu=True
+```
+
+Training needs the Figure 7 phase labels, which are not published yet. They name objects by the object ids of the Figure 7 masks, and those masks came from nuclei and cell models (`H2B_3D_compare_cpdino`, `cpsam_20250930_083829`) that are not published either; masks from other models number their objects differently, so the labels do not carry over to them. Until the labels and masks are released, annotate your own segmentation as the GUI walkthrough below describes.
+
 ## Follow-along example
 
 Generate this recipe’s small example project, then run its CPU checks from a BFS terminal. These commands work from any parent directory; use a fresh output folder.
