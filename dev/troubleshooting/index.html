@@ -656,6 +656,22 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../workflows/cell-painting-plates/">Cell Painting Plates</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#the-plate-schema">The plate schema</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#1-lay-the-plate-out-as-bfs-scenes">1. Lay the plate out as BFS scenes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-segment-and-measure">2. Segment and measure</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#filelists">Filelists</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-d-images">2-D images</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#pixel-size">Pixel size</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../process-datasets/">Process Datasets from Issues</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#1-prerequisites">1. Prerequisites</a>
@@ -2560,6 +2576,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#volumes-larger-than-memory">Volumes larger than memory</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../docker-beaker/#monitoring-jobs">Monitoring Jobs</a>
     </li>
         </ul>
@@ -4162,6 +4180,11 @@ also makes the masks independent of where the ROI crop is cut, at about 3x the n
 <li><strong>OME-Zarr conversion</strong> streams each volume in z-slabs under one process-wide RAM
   budget, so a large volume lowers parallelism instead of running out of memory. No
   setting is needed.</li>
+<li><strong>In a container</strong> (Docker, Beaker), every budget follows the container's memory
+  limit, not the host's free RAM. Releases up to 2.39.0 read the host's free RAM everywhere
+  except out-of-core segmentation, so a large volume could be killed by the container limit.
+  For a planned large-volume run, set it up before submitting:
+  <a href="../docker-beaker/#volumes-larger-than-memory">Volumes larger than memory</a>.</li>
 </ul>
 <p><strong>4. Use Lazy Loading</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>

@@ -656,6 +656,22 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../workflows/cell-painting-plates/">Cell Painting Plates</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#the-plate-schema">The plate schema</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#1-lay-the-plate-out-as-bfs-scenes">1. Lay the plate out as BFS scenes</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-segment-and-measure">2. Segment and measure</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#filelists">Filelists</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#2-d-images">2-D images</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/cell-painting-plates/#pixel-size">Pixel size</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../process-datasets/">Process Datasets from Issues</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#1-prerequisites">1. Prerequisites</a>
@@ -2560,6 +2576,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#volumes-larger-than-memory">Volumes larger than memory</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#monitoring-jobs">Monitoring Jobs</a>
     </li>
         </ul>
@@ -3651,6 +3669,7 @@
 <li><a href="#preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)</a></li>
 <li><a href="#data-sources">Data Sources</a></li>
 <li><a href="#keeping-tensorrt-engines-between-beaker-jobs">Keeping TensorRT engines between Beaker jobs</a></li>
+<li><a href="#volumes-larger-than-memory">Volumes larger than memory</a></li>
 <li><a href="#monitoring-jobs">Monitoring Jobs</a></li>
 <li><a href="#checkpoint--resume-system">Checkpoint &amp; Resume System</a></li>
 <li><a href="#how-it-works">How It Works</a></li>
@@ -4927,69 +4946,141 @@ to the generated YAML:</p>
 <p>One cache serves every cluster: engines are stored per GPU model. Engine files are written in
 place, so before fanning a new image or GPU type out to many replicas, run one job to build the
 engines first; replicas that start together would otherwise all build them.</p>
+<h3 id="volumes-larger-than-memory">Volumes larger than memory<a class="headerlink" href="#volumes-larger-than-memory" title="Permanent link">&para;</a></h3>
+<p>Set this up <strong>before</strong> submitting. A volume that does not fit is not found out until the stage that needs
+the memory, which on a large volume can be many hours into the job.</p>
+<p><strong>What switches on automatically and what does not.</strong> Some stages fall back to reading z-slabs from disk
+whenever their in-RAM working set would not fit their RAM budget. The budget differs by stage: 60% of the
+available RAM for preprocessing and OME-Zarr conversion, and 40% for the feature-extraction in-flight guard
+(<code>feat_memory_limit</code> overrides it). Segmentation and tracking do not stream on their own: their out-of-core
+paths are opt-in, and with the defaults they hold whole volumes in RAM.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Out of core</th>
+<th>Largest size measured</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Preprocessing (crop, black reference, z-attenuation, denoise), features, classification, OME-Zarr</td>
+<td>automatic</td>
+<td>100+ Gvox per timepoint</td>
+</tr>
+<tr>
+<td>Segmentation</td>
+<td><code>seg_memfix=ooc</code></td>
+<td>1.06 Tvox, one H200 (below)</td>
+</tr>
+<tr>
+<td>Tracking</td>
+<td><code>track_ooc=True</code></td>
+<td>1 Tvox per frame, about 1 M nuclei per frame</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Settings for a large-volume run:</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>seg_memfix,ooc                   # out-of-core Cellpose 3-D flows (masks identical to the in-RAM path)
+<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a>seg_ooc_dir,/results/seg_ooc     # scratch on the node's local disk; never /data
+<a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>seg_ooc_ram_gb,16                # host RAM for the out-of-core buffers
+<a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a>track_ooc,True                   # per-object tables instead of whole frames
+<a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a>track_ooc_ram_gb,8               # z-slabs in flight while tracking
+</code></pre></div>
+<ul>
+<li><strong><code>seg_memfix=ooc</code> refuses what it cannot reproduce.</strong> It supports only <code>3d_flows</code> with percentile
+  stretching, and <code>seg_boundary_mode</code> <code>none</code> or <code>expand_cells</code>. Anything else stops the run with an error
+  naming the setting; it never falls back to RAM.</li>
+<li><strong>Scratch needs about 22 bytes per downsampled voxel.</strong> A 1.06-Tvox volume at <code>seg_downsample=2</code> used
+  2.7 TiB. On an <code>octo-hub-aws-h200</code> node, <code>/results</code> had 2.8 TiB free, so a single job tops out at about
+  1.1 Tvox at 2x downsampling. Point the scratch at local disk: on the workspace FSx it competes with the
+  pipeline's own outputs for space and bandwidth.</li>
+<li><strong>Request memory from what the job needs, not from the node.</strong> Every RAM budget in BFS follows the
+  container's memory limit. In releases up to 2.39.0, all budgets except out-of-core segmentation's read the
+  <em>node's</em> free RAM. Inside a 200 GiB job on a 2 TB node they then sized slabs for about a terabyte, and the
+  job was killed. On those images, keep <code>seg_memfix=ooc</code> and <code>track_ooc=True</code> on, and set
+  <code>feat_memory_limit</code> and <code>denoise_max_inflight</code> by hand. Tracking 1 Tvox frames peaked at 43 GB, above its
+  slab budget, because the final per-track tables are built outside it; ask for at least 64 GiB.</li>
+<li><strong>Check the workspace storage before submitting.</strong> Each preprocessing output folder is a full-size,
+  compressed copy of the volume per timepoint. Run <code>df -h /data</code> in a short job, or size it from a smaller
+  run of the same data.</li>
+<li><strong>Convert only the OME-Zarr folders you need.</strong> With both <code>post_include_image_folders</code> and
+  <code>post_include_mask_folders</code> on, <code>bfs batch</code> converts every output folder and ignores
+  <code>post_selected_tiff_targets</code>. To pick folders, turn one of the two off and list the folders
+  (<code>preprocessed/&lt;folder&gt;|segmented/&lt;folder&gt;|...</code>) in <code>post_selected_tiff_targets</code>.</li>
+<li><strong>Run it at normal priority, not preemptible.</strong> The out-of-core scratch is on the node, so a preempted
+  segmentation starts the volume again from the beginning.</li>
+</ul>
+<p><strong>Measured on Beaker (2026-10-27):</strong>
+- Input: 1,060.6 Gvox (702 × 31,040 × 48,672 uint16) on one H200, at <code>seg_downsample=2</code> with a TensorRT
+  fp16 engine.
+- Segmentation found 300,945 nuclei in 159,519 s (44.3 h).
+- Peak memory was 19.0 GiB of host RAM (16 GiB budget) and 3.3 GiB of GPU memory.
+- Scratch peaked at 2,716 GiB, and the mask is a 5.7 GB BigTIFF.
+- Spec: 16 CPUs, 200 GiB memory, 32 GiB shared memory.</p>
 <h3 id="monitoring-jobs">Monitoring Jobs<a class="headerlink" href="#monitoring-jobs" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="c1"># Check status</span>
-<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>&lt;experiment-id&gt;
-<a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>
-<a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a><span class="c1"># Or use beaker CLI directly</span>
-<a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>get<span class="w"> </span>&lt;experiment-id&gt;
-<a id="__codelineno-61-6" name="__codelineno-61-6" href="#__codelineno-61-6"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;
-<a id="__codelineno-61-7" name="__codelineno-61-7" href="#__codelineno-61-7"></a>
-<a id="__codelineno-61-8" name="__codelineno-61-8" href="#__codelineno-61-8"></a><span class="c1"># Stream logs in real-time</span>
-<a id="__codelineno-61-9" name="__codelineno-61-9" href="#__codelineno-61-9"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;<span class="w"> </span>--follow
+<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a><span class="c1"># Check status</span>
+<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>&lt;experiment-id&gt;
+<a id="__codelineno-62-3" name="__codelineno-62-3" href="#__codelineno-62-3"></a>
+<a id="__codelineno-62-4" name="__codelineno-62-4" href="#__codelineno-62-4"></a><span class="c1"># Or use beaker CLI directly</span>
+<a id="__codelineno-62-5" name="__codelineno-62-5" href="#__codelineno-62-5"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>get<span class="w"> </span>&lt;experiment-id&gt;
+<a id="__codelineno-62-6" name="__codelineno-62-6" href="#__codelineno-62-6"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;
+<a id="__codelineno-62-7" name="__codelineno-62-7" href="#__codelineno-62-7"></a>
+<a id="__codelineno-62-8" name="__codelineno-62-8" href="#__codelineno-62-8"></a><span class="c1"># Stream logs in real-time</span>
+<a id="__codelineno-62-9" name="__codelineno-62-9" href="#__codelineno-62-9"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;<span class="w"> </span>--follow
 </code></pre></div>
 <hr />
 <h2 id="checkpoint-resume-system">Checkpoint &amp; Resume System<a class="headerlink" href="#checkpoint-resume-system" title="Permanent link">&para;</a></h2>
 <h3 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h3>
 <p>BFS2 writes atomic completion markers after each file+stage succeeds. If a job is killed and restarted, it checks for these markers and skips completed work:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>{output_dir}/.checkpoints/
-<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a>├── preprocess/
-<a id="__codelineno-62-3" name="__codelineno-62-3" href="#__codelineno-62-3"></a>│   ├── file_001.done    ← JSON: {success: true, completed_at: ..., duration: ...}
-<a id="__codelineno-62-4" name="__codelineno-62-4" href="#__codelineno-62-4"></a>│   ├── file_002.done
-<a id="__codelineno-62-5" name="__codelineno-62-5" href="#__codelineno-62-5"></a>│   └── file_003.done
-<a id="__codelineno-62-6" name="__codelineno-62-6" href="#__codelineno-62-6"></a>├── segment/
-<a id="__codelineno-62-7" name="__codelineno-62-7" href="#__codelineno-62-7"></a>│   ├── file_001.done
-<a id="__codelineno-62-8" name="__codelineno-62-8" href="#__codelineno-62-8"></a>│   └── file_002.done    ← file_003 was processing when killed → not checkpointed
-<a id="__codelineno-62-9" name="__codelineno-62-9" href="#__codelineno-62-9"></a>├── features/
-<a id="__codelineno-62-10" name="__codelineno-62-10" href="#__codelineno-62-10"></a>└── track/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>{output_dir}/.checkpoints/
+<a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>├── preprocess/
+<a id="__codelineno-63-3" name="__codelineno-63-3" href="#__codelineno-63-3"></a>│   ├── file_001.done    ← JSON: {success: true, completed_at: ..., duration: ...}
+<a id="__codelineno-63-4" name="__codelineno-63-4" href="#__codelineno-63-4"></a>│   ├── file_002.done
+<a id="__codelineno-63-5" name="__codelineno-63-5" href="#__codelineno-63-5"></a>│   └── file_003.done
+<a id="__codelineno-63-6" name="__codelineno-63-6" href="#__codelineno-63-6"></a>├── segment/
+<a id="__codelineno-63-7" name="__codelineno-63-7" href="#__codelineno-63-7"></a>│   ├── file_001.done
+<a id="__codelineno-63-8" name="__codelineno-63-8" href="#__codelineno-63-8"></a>│   └── file_002.done    ← file_003 was processing when killed → not checkpointed
+<a id="__codelineno-63-9" name="__codelineno-63-9" href="#__codelineno-63-9"></a>├── features/
+<a id="__codelineno-63-10" name="__codelineno-63-10" href="#__codelineno-63-10"></a>└── track/
 </code></pre></div>
 <p><strong>Atomicity guarantee:</strong> Checkpoints are written via <code>tempfile → os.replace()</code>. A crash during the write never leaves a corrupt <code>.done</code> file. On restart, corrupt or missing checkpoints cause the file to be reprocessed.</p>
 <h3 id="resume-after-crash-or-preemption">Resume After Crash or Preemption<a class="headerlink" href="#resume-after-crash-or-preemption" title="Permanent link">&para;</a></h3>
 <p>On restart, BFS2 prints what it's resuming from:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>Loading parameters from: /config/params.csv
-<a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>Loading dataset from: /config/dataset.csv
-<a id="__codelineno-63-3" name="__codelineno-63-3" href="#__codelineno-63-3"></a>
-<a id="__codelineno-63-4" name="__codelineno-63-4" href="#__codelineno-63-4"></a>  Resuming from checkpoints:
-<a id="__codelineno-63-5" name="__codelineno-63-5" href="#__codelineno-63-5"></a>    preprocess: 48 files already done
-<a id="__codelineno-63-6" name="__codelineno-63-6" href="#__codelineno-63-6"></a>    segment: 23 files already done
-<a id="__codelineno-63-7" name="__codelineno-63-7" href="#__codelineno-63-7"></a>
-<a id="__codelineno-63-8" name="__codelineno-63-8" href="#__codelineno-63-8"></a>Batch Processing Configuration:
-<a id="__codelineno-63-9" name="__codelineno-63-9" href="#__codelineno-63-9"></a>  Parameters: 190 settings
-<a id="__codelineno-63-10" name="__codelineno-63-10" href="#__codelineno-63-10"></a>  Files: 48
-<a id="__codelineno-63-11" name="__codelineno-63-11" href="#__codelineno-63-11"></a>  Stages: preprocess, segment, features, track
-<a id="__codelineno-63-12" name="__codelineno-63-12" href="#__codelineno-63-12"></a>  GPU: True
-<a id="__codelineno-63-13" name="__codelineno-63-13" href="#__codelineno-63-13"></a>
-<a id="__codelineno-63-14" name="__codelineno-63-14" href="#__codelineno-63-14"></a>============================================================
-<a id="__codelineno-63-15" name="__codelineno-63-15" href="#__codelineno-63-15"></a>Stage: preprocess (0 remaining, 48 checkpointed)
-<a id="__codelineno-63-16" name="__codelineno-63-16" href="#__codelineno-63-16"></a>============================================================
-<a id="__codelineno-63-17" name="__codelineno-63-17" href="#__codelineno-63-17"></a>
-<a id="__codelineno-63-18" name="__codelineno-63-18" href="#__codelineno-63-18"></a>============================================================
-<a id="__codelineno-63-19" name="__codelineno-63-19" href="#__codelineno-63-19"></a>Stage: segment (25 remaining, 23 checkpointed)
-<a id="__codelineno-63-20" name="__codelineno-63-20" href="#__codelineno-63-20"></a>============================================================
-<a id="__codelineno-63-21" name="__codelineno-63-21" href="#__codelineno-63-21"></a>
-<a id="__codelineno-63-22" name="__codelineno-63-22" href="#__codelineno-63-22"></a>  [24/48] segment: file_024
-<a id="__codelineno-63-23" name="__codelineno-63-23" href="#__codelineno-63-23"></a>  ...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a>Loading parameters from: /config/params.csv
+<a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a>Loading dataset from: /config/dataset.csv
+<a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>
+<a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>  Resuming from checkpoints:
+<a id="__codelineno-64-5" name="__codelineno-64-5" href="#__codelineno-64-5"></a>    preprocess: 48 files already done
+<a id="__codelineno-64-6" name="__codelineno-64-6" href="#__codelineno-64-6"></a>    segment: 23 files already done
+<a id="__codelineno-64-7" name="__codelineno-64-7" href="#__codelineno-64-7"></a>
+<a id="__codelineno-64-8" name="__codelineno-64-8" href="#__codelineno-64-8"></a>Batch Processing Configuration:
+<a id="__codelineno-64-9" name="__codelineno-64-9" href="#__codelineno-64-9"></a>  Parameters: 190 settings
+<a id="__codelineno-64-10" name="__codelineno-64-10" href="#__codelineno-64-10"></a>  Files: 48
+<a id="__codelineno-64-11" name="__codelineno-64-11" href="#__codelineno-64-11"></a>  Stages: preprocess, segment, features, track
+<a id="__codelineno-64-12" name="__codelineno-64-12" href="#__codelineno-64-12"></a>  GPU: True
+<a id="__codelineno-64-13" name="__codelineno-64-13" href="#__codelineno-64-13"></a>
+<a id="__codelineno-64-14" name="__codelineno-64-14" href="#__codelineno-64-14"></a>============================================================
+<a id="__codelineno-64-15" name="__codelineno-64-15" href="#__codelineno-64-15"></a>Stage: preprocess (0 remaining, 48 checkpointed)
+<a id="__codelineno-64-16" name="__codelineno-64-16" href="#__codelineno-64-16"></a>============================================================
+<a id="__codelineno-64-17" name="__codelineno-64-17" href="#__codelineno-64-17"></a>
+<a id="__codelineno-64-18" name="__codelineno-64-18" href="#__codelineno-64-18"></a>============================================================
+<a id="__codelineno-64-19" name="__codelineno-64-19" href="#__codelineno-64-19"></a>Stage: segment (25 remaining, 23 checkpointed)
+<a id="__codelineno-64-20" name="__codelineno-64-20" href="#__codelineno-64-20"></a>============================================================
+<a id="__codelineno-64-21" name="__codelineno-64-21" href="#__codelineno-64-21"></a>
+<a id="__codelineno-64-22" name="__codelineno-64-22" href="#__codelineno-64-22"></a>  [24/48] segment: file_024
+<a id="__codelineno-64-23" name="__codelineno-64-23" href="#__codelineno-64-23"></a>  ...
 </code></pre></div>
 <h3 id="checkpoint-files">Checkpoint Files<a class="headerlink" href="#checkpoint-files" title="Permanent link">&para;</a></h3>
 <p>Each <code>.done</code> file is a small JSON:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="p">{</span>
-<a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a><span class="w">  </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a><span class="w">  </span><span class="nt">"stage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"segment"</span><span class="p">,</span>
-<a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a><span class="w">  </span><span class="nt">"file_stem"</span><span class="p">:</span><span class="w"> </span><span class="s2">"file_024"</span><span class="p">,</span>
-<a id="__codelineno-64-5" name="__codelineno-64-5" href="#__codelineno-64-5"></a><span class="w">  </span><span class="nt">"config_hash"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
-<a id="__codelineno-64-6" name="__codelineno-64-6" href="#__codelineno-64-6"></a><span class="w">  </span><span class="nt">"duration_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">142.7</span><span class="p">,</span>
-<a id="__codelineno-64-7" name="__codelineno-64-7" href="#__codelineno-64-7"></a><span class="w">  </span><span class="nt">"completed_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-04-09T14:32:01"</span>
-<a id="__codelineno-64-8" name="__codelineno-64-8" href="#__codelineno-64-8"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="p">{</span>
+<a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a><span class="w">  </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a><span class="w">  </span><span class="nt">"stage"</span><span class="p">:</span><span class="w"> </span><span class="s2">"segment"</span><span class="p">,</span>
+<a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a><span class="w">  </span><span class="nt">"file_stem"</span><span class="p">:</span><span class="w"> </span><span class="s2">"file_024"</span><span class="p">,</span>
+<a id="__codelineno-65-5" name="__codelineno-65-5" href="#__codelineno-65-5"></a><span class="w">  </span><span class="nt">"config_hash"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+<a id="__codelineno-65-6" name="__codelineno-65-6" href="#__codelineno-65-6"></a><span class="w">  </span><span class="nt">"duration_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">142.7</span><span class="p">,</span>
+<a id="__codelineno-65-7" name="__codelineno-65-7" href="#__codelineno-65-7"></a><span class="w">  </span><span class="nt">"completed_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-04-09T14:32:01"</span>
+<a id="__codelineno-65-8" name="__codelineno-65-8" href="#__codelineno-65-8"></a><span class="p">}</span>
 </code></pre></div></p>
 <p>A checkpoint is only considered valid if:
 1. The <code>.done</code> file exists
@@ -4997,32 +5088,32 @@ engines first; replicas that start together would otherwise all build them.</p>
 3. The <code>success</code> field is <code>true</code></p>
 <h3 id="clearing-checkpoints">Clearing Checkpoints<a class="headerlink" href="#clearing-checkpoints" title="Permanent link">&para;</a></h3>
 <p>To reprocess everything from scratch:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="c1"># Remove all checkpoints</span>
-<a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/
-<a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a>
-<a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a><span class="c1"># Or remove checkpoints for a specific stage</span>
-<a id="__codelineno-65-5" name="__codelineno-65-5" href="#__codelineno-65-5"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/segment/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a><span class="c1"># Remove all checkpoints</span>
+<a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/
+<a id="__codelineno-66-3" name="__codelineno-66-3" href="#__codelineno-66-3"></a>
+<a id="__codelineno-66-4" name="__codelineno-66-4" href="#__codelineno-66-4"></a><span class="c1"># Or remove checkpoints for a specific stage</span>
+<a id="__codelineno-66-5" name="__codelineno-66-5" href="#__codelineno-66-5"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/segment/
 </code></pre></div></p>
 <hr />
 <h2 id="using-gantry-quick-iteration">Using Gantry (Quick Iteration)<a class="headerlink" href="#using-gantry-quick-iteration" title="Permanent link">&para;</a></h2>
 <p>For rapid development without rebuilding Docker images:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>pip<span class="w"> </span>install<span class="w"> </span>beaker-gantry
-<a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>
-<a id="__codelineno-66-3" name="__codelineno-66-3" href="#__codelineno-66-3"></a><span class="c1"># Run directly from your local code</span>
-<a id="__codelineno-66-4" name="__codelineno-66-4" href="#__codelineno-66-4"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-5" name="__codelineno-66-5" href="#__codelineno-66-5"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-6" name="__codelineno-66-6" href="#__codelineno-66-6"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-7" name="__codelineno-66-7" href="#__codelineno-66-7"></a><span class="w">  </span>--dataset<span class="w"> </span><span class="s1">'my-workspace/my-config:/config'</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-8" name="__codelineno-66-8" href="#__codelineno-66-8"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-9" name="__codelineno-66-9" href="#__codelineno-66-9"></a><span class="w">     </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>/results
-<a id="__codelineno-66-10" name="__codelineno-66-10" href="#__codelineno-66-10"></a>
-<a id="__codelineno-66-11" name="__codelineno-66-11" href="#__codelineno-66-11"></a><span class="c1"># With custom Docker base image</span>
-<a id="__codelineno-66-12" name="__codelineno-66-12" href="#__codelineno-66-12"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-13" name="__codelineno-66-13" href="#__codelineno-66-13"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:latest<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-14" name="__codelineno-66-14" href="#__codelineno-66-14"></a><span class="w">  </span>--system-python<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-15" name="__codelineno-66-15" href="#__codelineno-66-15"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-16" name="__codelineno-66-16" href="#__codelineno-66-16"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-66-17" name="__codelineno-66-17" href="#__codelineno-66-17"></a><span class="w">     </span>--output-dir<span class="w"> </span>/results
+<div class="highlight"><pre><span></span><code><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>pip<span class="w"> </span>install<span class="w"> </span>beaker-gantry
+<a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a>
+<a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a><span class="c1"># Run directly from your local code</span>
+<a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-5" name="__codelineno-67-5" href="#__codelineno-67-5"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-6" name="__codelineno-67-6" href="#__codelineno-67-6"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-7" name="__codelineno-67-7" href="#__codelineno-67-7"></a><span class="w">  </span>--dataset<span class="w"> </span><span class="s1">'my-workspace/my-config:/config'</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-8" name="__codelineno-67-8" href="#__codelineno-67-8"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-9" name="__codelineno-67-9" href="#__codelineno-67-9"></a><span class="w">     </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>/results
+<a id="__codelineno-67-10" name="__codelineno-67-10" href="#__codelineno-67-10"></a>
+<a id="__codelineno-67-11" name="__codelineno-67-11" href="#__codelineno-67-11"></a><span class="c1"># With custom Docker base image</span>
+<a id="__codelineno-67-12" name="__codelineno-67-12" href="#__codelineno-67-12"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-13" name="__codelineno-67-13" href="#__codelineno-67-13"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:latest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-14" name="__codelineno-67-14" href="#__codelineno-67-14"></a><span class="w">  </span>--system-python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-15" name="__codelineno-67-15" href="#__codelineno-67-15"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-16" name="__codelineno-67-16" href="#__codelineno-67-16"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-67-17" name="__codelineno-67-17" href="#__codelineno-67-17"></a><span class="w">     </span>--output-dir<span class="w"> </span>/results
 </code></pre></div>
 <p><strong>When to use Gantry vs Docker:</strong>
 - <strong>Gantry</strong>: Iterating on parameters, testing pipeline changes, small experiments
@@ -5030,18 +5121,18 @@ engines first; replicas that start together would otherwise all build them.</p>
 <hr />
 <h2 id="cicd-automated-docker-builds">CI/CD: Automated Docker Builds<a class="headerlink" href="#cicd-automated-docker-builds" title="Permanent link">&para;</a></h2>
 <p>Docker images are built automatically as part of the BFS2 release pipeline:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>Push to main → Release Please → Creates release PR
-<a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a>                                       ↓
-<a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a>                              Merge release PR
-<a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>                                       ↓
-<a id="__codelineno-67-5" name="__codelineno-67-5" href="#__codelineno-67-5"></a>                              Release created (v2.1.5)
-<a id="__codelineno-67-6" name="__codelineno-67-6" href="#__codelineno-67-6"></a>                                       ↓
-<a id="__codelineno-67-7" name="__codelineno-67-7" href="#__codelineno-67-7"></a>                    ┌──────────────────┼──────────────────┐
-<a id="__codelineno-67-8" name="__codelineno-67-8" href="#__codelineno-67-8"></a>                    ↓                  ↓                  ↓
-<a id="__codelineno-67-9" name="__codelineno-67-9" href="#__codelineno-67-9"></a>            Build Installers    Build Docker Image   (other jobs)
-<a id="__codelineno-67-10" name="__codelineno-67-10" href="#__codelineno-67-10"></a>            (Windows + Linux)   (GHCR push)
-<a id="__codelineno-67-11" name="__codelineno-67-11" href="#__codelineno-67-11"></a>                    ↓                  ↓
-<a id="__codelineno-67-12" name="__codelineno-67-12" href="#__codelineno-67-12"></a>            Upload to release   Tags: 2.1.5, 2.1, latest, &lt;sha&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a>Push to main → Release Please → Creates release PR
+<a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>                                       ↓
+<a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>                              Merge release PR
+<a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a>                                       ↓
+<a id="__codelineno-68-5" name="__codelineno-68-5" href="#__codelineno-68-5"></a>                              Release created (v2.1.5)
+<a id="__codelineno-68-6" name="__codelineno-68-6" href="#__codelineno-68-6"></a>                                       ↓
+<a id="__codelineno-68-7" name="__codelineno-68-7" href="#__codelineno-68-7"></a>                    ┌──────────────────┼──────────────────┐
+<a id="__codelineno-68-8" name="__codelineno-68-8" href="#__codelineno-68-8"></a>                    ↓                  ↓                  ↓
+<a id="__codelineno-68-9" name="__codelineno-68-9" href="#__codelineno-68-9"></a>            Build Installers    Build Docker Image   (other jobs)
+<a id="__codelineno-68-10" name="__codelineno-68-10" href="#__codelineno-68-10"></a>            (Windows + Linux)   (GHCR push)
+<a id="__codelineno-68-11" name="__codelineno-68-11" href="#__codelineno-68-11"></a>                    ↓                  ↓
+<a id="__codelineno-68-12" name="__codelineno-68-12" href="#__codelineno-68-12"></a>            Upload to release   Tags: 2.1.5, 2.1, latest, &lt;sha&gt;
 </code></pre></div>
 <p><strong>Triggered by:</strong>
 - <strong>Release tags</strong> (<code>v*</code>): Pushed to GHCR with version tags
@@ -5262,17 +5353,17 @@ not change the Compose bind source.</p>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="docker-gpu-not-available">Docker: GPU not available<a class="headerlink" href="#docker-gpu-not-available" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a><span class="c1"># Verify NVIDIA runtime is configured</span>
-<a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>nvidia/cuda:13.2.1-base-ubuntu24.04<span class="w"> </span>nvidia-smi
-<a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>
-<a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a><span class="c1"># If "could not select device driver", install nvidia-container-toolkit:</span>
-<a id="__codelineno-68-5" name="__codelineno-68-5" href="#__codelineno-68-5"></a>sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>nvidia-container-toolkit
-<a id="__codelineno-68-6" name="__codelineno-68-6" href="#__codelineno-68-6"></a>sudo<span class="w"> </span>nvidia-ctk<span class="w"> </span>runtime<span class="w"> </span>configure<span class="w"> </span>--runtime<span class="o">=</span>docker
-<a id="__codelineno-68-7" name="__codelineno-68-7" href="#__codelineno-68-7"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>docker
+<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a><span class="c1"># Verify NVIDIA runtime is configured</span>
+<a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>nvidia/cuda:13.2.1-base-ubuntu24.04<span class="w"> </span>nvidia-smi
+<a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>
+<a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a><span class="c1"># If "could not select device driver", install nvidia-container-toolkit:</span>
+<a id="__codelineno-69-5" name="__codelineno-69-5" href="#__codelineno-69-5"></a>sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>nvidia-container-toolkit
+<a id="__codelineno-69-6" name="__codelineno-69-6" href="#__codelineno-69-6"></a>sudo<span class="w"> </span>nvidia-ctk<span class="w"> </span>runtime<span class="w"> </span>configure<span class="w"> </span>--runtime<span class="o">=</span>docker
+<a id="__codelineno-69-7" name="__codelineno-69-7" href="#__codelineno-69-7"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>docker
 </code></pre></div>
 <h3 id="docker-out-of-shared-memory">Docker: Out of shared memory<a class="headerlink" href="#docker-out-of-shared-memory" title="Permanent link">&para;</a></h3>
 <p>Cellpose and PyTorch use shared memory for data loading. Increase it:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>--shm-size<span class="o">=</span>16g<span class="w"> </span>...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>--shm-size<span class="o">=</span>16g<span class="w"> </span>...
 </code></pre></div>
 The <code>docker-compose.yml</code> already sets <code>shm_size: "16gb"</code>.</p>
 <h3 id="beaker-job-stuck-in-pending">Beaker: Job stuck in "pending"<a class="headerlink" href="#beaker-job-stuck-in-pending" title="Permanent link">&para;</a></h3>
@@ -5289,17 +5380,17 @@ The <code>docker-compose.yml</code> already sets <code>shm_size: "16gb"</code>.<
 </ul>
 <h3 id="checkpoint-want-to-reprocess-a-specific-file">Checkpoint: Want to reprocess a specific file<a class="headerlink" href="#checkpoint-want-to-reprocess-a-specific-file" title="Permanent link">&para;</a></h3>
 <p>Delete its checkpoint:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>rm<span class="w"> </span>/output/.checkpoints/segment/file_042.done
-<a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a><span class="c1"># Next run will reprocess file_042 for the segment stage</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>rm<span class="w"> </span>/output/.checkpoints/segment/file_042.done
+<a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a><span class="c1"># Next run will reprocess file_042 for the segment stage</span>
 </code></pre></div></p>
 <h3 id="s3-authentication-errors">S3: Authentication errors<a class="headerlink" href="#s3-authentication-errors" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="c1"># Verify AWS credentials are set</span>
-<a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a>aws<span class="w"> </span>sts<span class="w"> </span>get-caller-identity
-<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>
-<a id="__codelineno-71-4" name="__codelineno-71-4" href="#__codelineno-71-4"></a><span class="c1"># Pass them to Docker</span>
-<a id="__codelineno-71-5" name="__codelineno-71-5" href="#__codelineno-71-5"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-71-6" name="__codelineno-71-6" href="#__codelineno-71-6"></a><span class="w">  </span>-e<span class="w"> </span>AWS_ACCESS_KEY_ID<span class="w"> </span>-e<span class="w"> </span>AWS_SECRET_ACCESS_KEY<span class="w"> </span>-e<span class="w"> </span>AWS_DEFAULT_REGION<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-71-7" name="__codelineno-71-7" href="#__codelineno-71-7"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="c1"># Verify AWS credentials are set</span>
+<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a>aws<span class="w"> </span>sts<span class="w"> </span>get-caller-identity
+<a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>
+<a id="__codelineno-72-4" name="__codelineno-72-4" href="#__codelineno-72-4"></a><span class="c1"># Pass them to Docker</span>
+<a id="__codelineno-72-5" name="__codelineno-72-5" href="#__codelineno-72-5"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-72-6" name="__codelineno-72-6" href="#__codelineno-72-6"></a><span class="w">  </span>-e<span class="w"> </span>AWS_ACCESS_KEY_ID<span class="w"> </span>-e<span class="w"> </span>AWS_SECRET_ACCESS_KEY<span class="w"> </span>-e<span class="w"> </span>AWS_DEFAULT_REGION<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-72-7" name="__codelineno-72-7" href="#__codelineno-72-7"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>...
 </code></pre></div>
               
             </div>
