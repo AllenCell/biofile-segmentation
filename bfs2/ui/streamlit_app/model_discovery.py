@@ -11,8 +11,8 @@ supported and auto-detected:
 
 Classification models live as ``.pkl`` files directly under
 ``<classification_model_dir>/``, or nested one level deep as
-``<classification_model_dir>/{name}/classifier.pkl`` (how
-``ClassifierTrainer.save`` currently writes them).
+``<classification_model_dir>/{name}/classifier.pkl`` or
+``<classification_model_dir>/{name}/*.pkl``.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Literal
 import streamlit as st
 
 from bfs2.classification.model_paths import resolve_classification_model as _resolve_classification_model
+from bfs2.classification.model_paths import resolve_classification_root
 
 # Canonical home is the headless training layer so CLI/sweep can list the built-in
 # models without importing Streamlit; re-exported here for existing UI callers.
@@ -286,8 +287,11 @@ def list_classification_models(
 ) -> list[tuple[str, str]]:
     """Return ``(display_label, stored_value)`` pairs for classification models.
 
-    Scans top-level ``*.pkl`` files and one-level-deep ``<name>/classifier.pkl``
-    folders (the layout ``ClassifierTrainer.save`` writes today). Always
+    Scans top-level ``*.pkl`` files and one-level-deep folders: ``<name>/classifier.pkl``
+    is listed as ``<name>``, and every other ``*.pkl`` in a folder as
+    ``<name>/<stem>`` (a project's ``models/`` copied in, holding the
+    ``random_forest_classifier_<timestamp>.pkl`` files the Classification page saves).
+    ``classifiers/`` is accepted in place of ``classification/``. Always
     includes a leading ``"(no bundled classifier)"`` mapped to ``""`` so the
     selector has a safe default; headless runs with no classifier selected
     fall through to whatever absolute path the caller specified.
@@ -297,7 +301,7 @@ def list_classification_models(
     """
     options: list[tuple[str, str]] = [("(no bundled classifier)", "")]
 
-    root = _resolve_models_root(classification_model_dir)
+    root = resolve_classification_root(classification_model_dir)
     if not root.is_dir():
         return options
 
@@ -311,6 +315,9 @@ def list_classification_models(
             nested = entry / "classifier.pkl"
             if nested.is_file():
                 options.append((entry.name, str(nested.resolve())))
+            for pkl in sorted(entry.glob("*.pkl"), key=lambda p: p.name.lower()):
+                if pkl.name != "classifier.pkl" and not pkl.name.startswith("."):
+                    options.append((f"{entry.name}/{pkl.stem}", str(pkl.resolve())))
     return options
 
 

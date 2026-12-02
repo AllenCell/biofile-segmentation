@@ -678,23 +678,19 @@ BFS2 provides a GPU-accelerated Docker image for running batch processing on loc
 
 | Image | Contents | Built by |
 |-------|----------|----------|
-| `ghcr.io/allencell/bfs2-gpu` | Code + both Python environments (CP3 + CP4), the models bundle at `/app/models`, and Cellpose's `cpsam`, `cpsam_v2` and `denoise_cyto3` at `/app/cellpose_cache` (about 19 GB) | `docker.yml`, automatically on every release |
-| `ghcr.io/allencell/bfs2-gpu-full` | The above with Cellpose + label-free weights baked in | `docker-full.yml`, **on demand only** (`workflow_dispatch`) — it also needs a `bfs2-models` image, which is pushed by hand |
+| `ghcr.io/allencell/bfs2-gpu` | Code + both Python environments (CP3 + CP4), the models bundle (fine-tuned Cellpose, label-free and classifiers) at `/app/models`, and Cellpose's `cpsam`, `cpsam_v2`, `cpdino`, `cpdino-vitb` and `denoise_cyto3` at `/app/cellpose_cache` (22.7 GB for 2.37.2) | `docker.yml`, automatically on every release, or `scripts/docker_build.sh --models-dir <models>` locally |
 
-Both Python environments in the images include TensorRT, so `seg_use_tensorrt` and
+Both Python environments in the image include TensorRT, so `seg_use_tensorrt` and
 `denoise_use_tensorrt` can run on TensorRT inside the container, and the label-free TensorRT
-backend has the packages it needs. Files the two environments share are stored once, so the
-image is 19.3 GB (2.36.0 without TensorRT: 22.9 GB). Engines are built on first use (20-30 s
+backend has the packages it needs. Files the two environments share are stored once. Engines are built on first use (20-30 s
 each) and saved in `/var/cache/bfs2/trt`. **Mount a volume there** (`-v
 bfs2-trt-cache:/var/cache/bfs2/trt`, as below) or every new container rebuilds them; see
 [TensorRT in the image](docs/docker-beaker.md#tensorrt-in-the-image), which also covers Beaker.
 The built-in Cellpose models are baked in outside `/app/models`, so segmentation works offline
 even with a read-only models mount.
 
-Use the slim image with mounted weights or `--models-source` for most runs; the
-full image exists for Beaker and air-gapped runs where fetching weights is
-awkward. Because it is not built per release, check its tags before depending on
-one.
+`bfs2-gpu` is self-contained, so it is the one image to use, locally and on Beaker.
+Mount a bundle at `/app/models` only to try different weights without rebuilding.
 
 ### Quick Start (Docker)
 
@@ -711,20 +707,78 @@ docker run --rm --gpus all \
     --stages preprocess,segment,features,track --output-dir /output
 ```
 
-### Quick Start (Beaker H100 Cluster)
+### Quick Start (Beaker, AI Hub `ai1` clusters)
+
+This is the workflow that ran end to end on `ai1/octo-hub-aws-l40s` from the workspace
+`ai1/aihub-cell-bioimage-suite2`. Replace `<ws>` with your workspace name (the part
+after `ai1/`) and `<user>` with your Beaker user name.
+
+**1. Authenticate and smoke-test.** Put your token in `~/.beaker/config.yml`
+(`user_token: <token>`), then run the public `hello-world` image on the target cluster:
 
 ```bash
-# Verify Beaker auth + cluster access first (zero-cost hello-world smoke test)
-bfs beaker hello --cluster ai1/octo-hub-aws-l40s --budget ai1/my-budget
-
-# Generate experiment spec (4 nodes × 8 H100 GPUs)
-bfs beaker spec my-workspace/config my-workspace/config \
-  --gpu-count 8 --gpu-type h100 --num-nodes 4 \
-  --preemptible --cluster ai1/aibpd-aws-h100
-
-# Submit to Beaker
-bfs beaker submit beaker-spec.yaml --workspace ai2/my-workspace
+bfs beaker hello --cluster ai1/octo-hub-aws-l40s --budget ai1/<ws> --workspace ai1/<ws>
 ```
+
+**2. Upload the image to Beaker.** The ghcr packages are private, and Beaker cannot pull
+them (`unauthorized`), so jobs run from a Beaker copy of the image. Build it with the
+models baked in and upload it (a 22.7 GB image took about 3 minutes):
+
+```bash
+scripts/docker_build.sh --models-dir /path/to/models --tag <version>-models
+beaker image create --name bfs2-gpu-<version>-models ghcr.io/allencell/bfs2-gpu:<version>-models \
+  --workspace ai1/<ws>
+```
+
+`beaker image create` reads the image from the local Docker daemon. Under podman, run
+`podman system service` and point `DOCKER_HOST` at its socket. That route was tested
+through beaker-py's `Beaker.image.create`, which needs the Docker SDK timeout raised
+from its 60-second default for an image this size.
+
+**3. Put inputs on the workspace's FSx storage.** Every AI Hub workspace has a Lustre
+folder at `/workspacedata/<ws>` on the AWS clusters, synced with
+`s3://octo.hub.workspaces/workspaces/<ws>/` (region `us-west-2`). Upload with the AWS CLI
+using the access keys in the workspace's Beaker secrets `WS_FOLDER_ACCESS_KEY_ID` and
+`WS_FOLDER_SECRET_ACCESS_KEY`. Paths in the filelist and parameters CSV must be the
+**in-container** paths (`/data/...` below). This storage is a temporary buffer that anyone
+at the institute can read, so don't keep anything there that shouldn't be shared.
+
+```bash
+aws s3 sync ./my_run s3://octo.hub.workspaces/workspaces/<ws>/my_run --profile aihub-storage
+```
+
+**4. Submit.** Mount the FSx folder at `/data` and write the results and the TensorRT
+engine cache there too:
+
+```python
+from pathlib import Path
+from bfs2.beaker.spec_generator import BeakerJobConfig, generate_beaker_yaml
+from bfs2.beaker.submit import submit_spec
+
+run = "/data/my_run"
+cfg = BeakerJobConfig(
+    beaker_image="<user>/bfs2-gpu-<version>-models",
+    cluster="ai1/octo-hub-aws-l40s", budget="ai1/<ws>",
+    priority="low", preemptible=True,
+    gpu_count=1, cpu_count=12, memory="90GiB", shared_memory="16GiB",  # one L40S slot
+    command_args=["batch", f"{run}/processing_parameters.csv", f"{run}/filelist.csv",
+                  "--stages", "segment,track", "--output-dir", run, "--gpu"],
+    extra_data_mounts={"/data": "/workspacedata/<ws>"},
+    env_vars={"BFS2_TRT_CACHE_DIR": "/data/trt_cache"},
+)
+submit_spec(str(generate_beaker_yaml(cfg, Path("my_run.yaml"))), workspace="ai1/<ws>")
+```
+
+**5. Monitor and fetch the results.**
+
+```bash
+bfs beaker status <workload-id> --workspace ai1/<ws>
+aws s3 sync s3://octo.hub.workspaces/workspaces/<ws>/my_run ./my_run --profile aihub-storage
+```
+
+A 10-timepoint lattice series (segment + track, one L40S) took about 23 minutes. The
+masks matched a local run of the same parameters: identical object counts on every
+frame, and a foreground Dice of 0.9998.
 
 #### Available clusters (`ai1/`)
 
@@ -748,6 +802,9 @@ live free-slot counts.
 
 For a real run, target a cluster with **free slots** and request only the GPUs
 you need (`--gpu-count 1` for a smoke test) so the job runs instead of queuing.
+AI Hub workspaces can use the clusters with `hub` in the name. An `octo-hub-aws-l40s`
+node has 4 L40S GPUs, 48 CPUs and 400 GB of RAM, so ask for at most 12 CPUs and about
+90 GiB per GPU. The workspace FSx mount exists only on the AWS clusters.
 
 **Key features:**
 - Same `bfs batch` pipeline runs locally and in containers

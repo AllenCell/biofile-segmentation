@@ -28,18 +28,20 @@ ARG PYTHON_VERSION=3.13
 ARG DEBIAN_FRONTEND=noninteractive
 
 # Path (relative to the build context) to the models folder baked into the image
-# under /app/models/. CI always passes a real bundle — .github/workflows/docker.yml
-# syncs it from the canonical tree and stages it as .models-bake, and the build
-# fails rather than producing a models-less image. The install/.empty-models
-# sentinel remains the default only so an ad-hoc `podman build .` still succeeds
-# without a bundle to hand:
-#   podman build --build-arg MODELS_SRC=./models -t bfs2-gpu .
+# under /app/models/: the fine-tuned Cellpose weights (segmentation_models/) and
+# the label-free models (labelfree/), plus classifiers. Every image bakes them.
+# CI stages its synced bundle as .models-bake (.github/workflows/docker.yml), and
+# scripts/docker_build.sh --models-dir <dir> stages a local tree the same way.
+# The install/.empty-models default exists only so the check below can name the
+# fix: a build without a bundle FAILS unless ALLOW_EMPTY_MODELS=1 is passed, so a
+# models-less image cannot be built by accident.
 ARG MODELS_SRC=install/.empty-models
+ARG ALLOW_EMPTY_MODELS=0
 
-# Whether to bake Cellpose's built-in cpsam and cpsam_v2 models (Cellpose 4) and
-# the default denoise_cyto3 model (Cellpose 3) into /app/cellpose_cache, so
-# segmentation and denoise run offline with no first-run download. Adds about
-# 2.5 GB; pass
+# Whether to bake Cellpose's four built-in models (cpsam, cpsam_v2, cpdino,
+# cpdino-vitb; Cellpose 4) and the default denoise_cyto3 model (Cellpose 3) into
+# /app/cellpose_cache, so segmentation and denoise run offline with no first-run
+# download. Pass
 #   docker build --build-arg CACHE_CELLPOSE_MODELS=0 .
 # for an ad-hoc build that downloads them at runtime instead.
 ARG CACHE_CELLPOSE_MODELS=1
@@ -70,6 +72,17 @@ WORKDIR /app
 # code, so it belongs in the more stable position. (The runtime stage orders
 # these the same way, for the same reason.)
 COPY ${MODELS_SRC} /app/models/
+RUN missing=""; \
+    for d in segmentation_models labelfree; do \
+        [ -n "$(find /app/models/$d -type f 2>/dev/null | head -n 1)" ] || missing="$missing $d/"; \
+    done; \
+    if [ -n "$missing" ] && [ "$ALLOW_EMPTY_MODELS" != "1" ]; then \
+        echo "FATAL: the models bundle has no files in:$missing (MODELS_SRC=${MODELS_SRC})." >&2; \
+        echo "Build with scripts/docker_build.sh --models-dir <models folder>, or pass" >&2; \
+        echo "--build-arg MODELS_SRC=<folder inside the build context>; --build-arg ALLOW_EMPTY_MODELS=1 builds without them." >&2; \
+        exit 1; \
+    fi; \
+    echo "[OK] models bundle: $(find /app/models -type f | wc -l) files, $(du -sh /app/models | cut -f1)"
 # The bundle carries the same weights under more than one folder (cellpose/ and
 # segmentation_models/ hold identical files: 2.4 GB on the 2.36.0 bundle).
 # Hardlinking identical files keeps every path and stores the bytes once; the
@@ -129,6 +142,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         --index-strategy unsafe-best-match \
         -e ".[headless,label-free,tensorrt]" && \
     uv pip install --python /app/.venv/bin/python fsspec[s3] s3fs boto3 && \
+    uv pip install --python /app/.venv/bin/python "https://github.com/facebookresearch/dinov3/archive/346f38fee679c56a6888f91c51670fae61d364e0.zip" && \
+    /app/.venv/bin/python -c "import dinov3; print('[OK] main venv: dinov3 (Cellpose cpdino backbone)')" && \
     /app/.venv/bin/python -m compileall -q bfs2/ && \
     /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')" && \
     /app/.venv/bin/python -c "import importlib.metadata as md, importlib.util as iu, tensorrt, onnx; assert iu.find_spec('torch_tensorrt'), 'FATAL: main venv has no torch_tensorrt'; print(f'[OK] main venv: tensorrt {tensorrt.__version__}, onnx {onnx.__version__}, torch-tensorrt {md.version(\"torch-tensorrt\")} (located, not imported)')"
@@ -137,19 +152,20 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # runtime sets CELLPOSE_LOCAL_MODELS_PATH to /app/cellpose_cache. Deliberately
 # NOT under /app/models: docker-compose.yml and the docs mount the host models
 # folder read-only over /app/models, which would hide a cache baked there.
-# Only cpsam (BFS's default) and cpsam_v2 (Cellpose's own fallback): cpdino and
-# cpdino-vitb need Meta's dinov3 package, which this image does not install, so
-# they could not run anyway. The script fails the build if a file did not land.
-# Downloads go to a cache mount so a code-only rebuild does not fetch 2.4 GB again.
+# All four built-ins: cpdino and cpdino-vitb load through Meta's dinov3, installed
+# above from the same pinned archive as install.sh, install.ps1 and the bundled
+# installer (DINOV3_ARCHIVE_URL). The script fails the build if a file did not
+# land. Downloads go to a cache mount so a code-only rebuild does not fetch them again.
 ARG CACHE_CELLPOSE_MODELS
 RUN --mount=type=cache,target=/root/.cache/bfs2-cellpose-models \
     mkdir -p /app/cellpose_cache && \
     if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
         /app/.venv/bin/python scripts/cache_cellpose_models.py \
-            --cache-dir /root/.cache/bfs2-cellpose-models --models cpsam cpsam_v2 && \
-        cp -a /root/.cache/bfs2-cellpose-models/cpsam /root/.cache/bfs2-cellpose-models/cpsam_v2 \
-            /app/cellpose_cache/ && \
-        chmod a+r /app/cellpose_cache/cpsam /app/cellpose_cache/cpsam_v2; \
+            --cache-dir /root/.cache/bfs2-cellpose-models --models cpsam cpsam_v2 cpdino cpdino-vitb && \
+        for m in cpsam cpsam_v2 cpdino cpdino-vitb; do \
+            cp -a "/root/.cache/bfs2-cellpose-models/$m" /app/cellpose_cache/ && \
+            chmod a+r "/app/cellpose_cache/$m" || exit 1; \
+        done; \
     fi
 
 # Create Cellpose 3 environment for denoising (separate venv because CP3 and

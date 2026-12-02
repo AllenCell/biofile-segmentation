@@ -89,8 +89,8 @@ fi
 if [[ ! -d "$MODELS_DIR/labelfree" ]]; then
     echo "WARNING: no 'labelfree/' folder in $MODELS_DIR — label-free models will be absent." >&2
 fi
-if [[ ! -d "$MODELS_DIR/classification" ]]; then
-    echo "NOTE: no 'classification/' folder in $MODELS_DIR — the classify step will have no bundled models." >&2
+if [[ ! -d "$MODELS_DIR/classification" && ! -d "$MODELS_DIR/classifiers" ]]; then
+    echo "NOTE: no 'classification/' or 'classifiers/' folder in $MODELS_DIR — the classify step will have no bundled models." >&2
 fi
 
 # Canonicalize the legacy cellpose/ name so headless/Beaker discovery works.

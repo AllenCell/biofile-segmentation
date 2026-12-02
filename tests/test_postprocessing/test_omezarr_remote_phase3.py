@@ -128,13 +128,13 @@ def test_source_exists_remote_true_via_fsspec():
     import fsspec
 
     with (
-        patch.object(oc, "get_bioimage_kwargs", return_value={"fs_kwargs": {"anon": True}}),
+        patch.object(oc, "_s3_storage_options", return_value={"anon": True}),
         patch.object(fsspec, "get_fs_token_paths", return_value=(fake_fs, "tok", ["bucket/x.czi"])) as gftp,
     ):
         assert oc._source_exists("s3://bucket/x.czi") is True
 
     gftp.assert_called_once()
-    # storage_options propagated from get_bioimage_kwargs fs_kwargs
+    # storage_options propagated from _s3_storage_options, whatever credentials the machine has
     _, kwargs = gftp.call_args
     assert kwargs.get("storage_options") == {"anon": True}
     assert fake_fs.checked == "bucket/x.czi"

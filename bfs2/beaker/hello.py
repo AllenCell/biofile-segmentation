@@ -16,9 +16,11 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from .client import beaker_client
+from .client import beaker_client, workload_id
 
-DEFAULT_HELLO_IMAGE = "petew/hello-world"
+# A public Docker Hub image: the old default, Beaker image ``petew/hello-world``, is
+# private to its owner and fails with "insufficient permission to use image".
+DEFAULT_HELLO_DOCKER_IMAGE = "hello-world"
 
 
 def _resolve_priority(priority: str) -> Any:
@@ -34,7 +36,8 @@ def _resolve_priority(priority: str) -> Any:
 
 def build_hello_spec(
     *,
-    beaker_image: str = DEFAULT_HELLO_IMAGE,
+    beaker_image: str = "",
+    docker_image: str = DEFAULT_HELLO_DOCKER_IMAGE,
     description: str = "BFS2 Beaker connectivity smoke test",
     priority: str = "low",
     preemptible: bool = True,
@@ -46,10 +49,13 @@ def build_hello_spec(
 
     kwargs: dict[str, Any] = {
         "description": description,
-        "beaker_image": beaker_image,
         "priority": _resolve_priority(priority),
         "preemptible": preemptible,
     }
+    if beaker_image:
+        kwargs["beaker_image"] = beaker_image
+    else:
+        kwargs["docker_image"] = docker_image
     if cluster:
         kwargs["cluster"] = cluster
     if budget:
@@ -92,12 +98,12 @@ def _drive_hello_experiment(
         for job_log in beaker.job.logs(job, follow=True):
             emit(job_log.message.decode())
 
-    return getattr(workload, "id", "") or str(workload)
+    return workload_id(workload)
 
 
 def run_hello_experiment(
     *,
-    beaker_image: str = DEFAULT_HELLO_IMAGE,
+    beaker_image: str = "",
     priority: str = "low",
     preemptible: bool = True,
     cluster: str = "",

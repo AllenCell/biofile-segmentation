@@ -7,14 +7,13 @@ version.
 
 from __future__ import annotations
 
-import os
 import sys
 import types
 from unittest.mock import MagicMock
 
 import pytest
 
-from bfs2.beaker.client import beaker_client
+from bfs2.beaker.client import beaker_client, workload_id
 from bfs2.beaker.submit import _status_label, get_workload_status, submit_spec
 
 
@@ -25,17 +24,26 @@ def fake_beaker(monkeypatch):
 
     from_file_calls: list[str] = []
 
+    class _FakeSpec(dict):
+        tasks: list = []
+
     class _FakeExperimentSpec:
         @staticmethod
         def from_file(path):
             from_file_calls.append(str(path))
-            return {"_spec_from": str(path)}
+            return _FakeSpec(_spec_from=str(path))
 
     mod.BeakerExperimentSpec = _FakeExperimentSpec
+    mod.BeakerDataSource = MagicMock(name="BeakerDataSource")
     mod.Beaker = MagicMock(name="Beaker")
     mod._from_file_calls = from_file_calls
     monkeypatch.setitem(sys.modules, "beaker", mod)
     return mod
+
+
+def _workload(workload_id: str):
+    """A created workload shaped like beaker-py's protobuf: the id is on ``.experiment``."""
+    return types.SimpleNamespace(experiment=types.SimpleNamespace(id=workload_id))
 
 
 def _client_cm(client):
@@ -58,6 +66,19 @@ class TestStatusLabel:
     def test_plain_value_uses_str(self):
         assert _status_label("queued") == "queued"
 
+    def test_workload_status_integer_becomes_enum_name(self):
+        pytest.importorskip("beaker")
+        assert _status_label(3) == "STATUS_INITIALIZING"
+
+    def test_job_status_message_becomes_enum_name_not_a_dump(self):
+        pytest.importorskip("beaker")
+        job_status = types.SimpleNamespace(status=8, exit_code=0, message="")
+        assert _status_label(job_status) == "STATUS_SUCCEEDED"
+
+    def test_unknown_integer_falls_back_to_the_number(self):
+        pytest.importorskip("beaker")
+        assert _status_label(999) == "999"
+
 
 @pytest.mark.unit
 class TestSubmitSpec:
@@ -71,7 +92,7 @@ class TestSubmitSpec:
 
     def test_with_injected_client_creates_workload(self, fake_beaker):
         client = MagicMock()
-        client.experiment.create.return_value = MagicMock(id="01WL")
+        client.experiment.create.return_value = _workload("01WL")
 
         out: list[str] = []
         result = submit_spec("spec.yaml", client=client, emit=out.append)
@@ -85,19 +106,36 @@ class TestSubmitSpec:
         client.experiment.create.return_value = MagicMock(id="01WS")
         fake_beaker.Beaker.from_env.return_value = _client_cm(client)
 
-        seen: dict[str, str | None] = {}
-        client.experiment.create.side_effect = lambda spec: (
-            seen.__setitem__("ws", os.environ.get("BEAKER_WORKSPACE")) or MagicMock(id="01WS")
-        )
-
         result = submit_spec("spec.yaml", workspace="ai1/ws", emit=lambda _m: None)
 
         assert result == "01WS"
-        assert seen["ws"] == "ai1/ws"
+        fake_beaker.Beaker.from_env.assert_called_once_with(default_workspace="ai1/ws", default_org="ai1")
 
 
 @pytest.mark.unit
 class TestGetWorkloadStatus:
+    def test_real_shaped_status_prints_names_exit_code_and_message(self):
+        pytest.importorskip("beaker")
+        client = MagicMock()
+        client.workload.get.return_value = types.SimpleNamespace(status=9)
+        client.workload.get_latest_job.return_value = types.SimpleNamespace(
+            status=types.SimpleNamespace(
+                status=9, exit_code=1, message="Failed to start job", failed_scheduling_message=""
+            )
+        )
+
+        out: list[str] = []
+        result = get_workload_status("01ABC", client=client, emit=out.append)
+
+        assert result == "STATUS_FAILED"
+        assert out == [
+            "Workload: 01ABC",
+            "  Status: STATUS_FAILED",
+            "  Latest job: STATUS_FAILED",
+            "  Exit code: 1",
+            "  Message: Failed to start job",
+        ]
+
     def test_prints_workload_and_job_status(self):
         client = MagicMock()
         client.workload.get.return_value = MagicMock(status=types.SimpleNamespace(name="running"))
@@ -137,36 +175,31 @@ class TestGetWorkloadStatus:
 
 @pytest.mark.unit
 class TestBeakerClient:
-    def test_restores_absent_workspace(self, monkeypatch, fake_beaker):
-        monkeypatch.delenv("BEAKER_WORKSPACE", raising=False)
+    def test_workspace_becomes_default_workspace_override(self, fake_beaker):
         client = MagicMock()
         fake_beaker.Beaker.from_env.return_value = _client_cm(client)
 
         with beaker_client("ai1/ws") as bk:
             assert bk is client
-            assert os.environ["BEAKER_WORKSPACE"] == "ai1/ws"
 
-        assert "BEAKER_WORKSPACE" not in os.environ
+        fake_beaker.Beaker.from_env.assert_called_once_with(default_workspace="ai1/ws", default_org="ai1")
 
-    def test_restores_prior_workspace(self, monkeypatch, fake_beaker):
-        monkeypatch.setenv("BEAKER_WORKSPACE", "ai1/original")
-        client = MagicMock()
-        fake_beaker.Beaker.from_env.return_value = _client_cm(client)
+    def test_workspace_without_org_prefix_sets_no_org(self, fake_beaker):
+        fake_beaker.Beaker.from_env.return_value = _client_cm(MagicMock())
 
-        with beaker_client("ai1/override"):
-            assert os.environ["BEAKER_WORKSPACE"] == "ai1/override"
+        with beaker_client("bare-name"):
+            pass
 
-        assert os.environ["BEAKER_WORKSPACE"] == "ai1/original"
+        fake_beaker.Beaker.from_env.assert_called_once_with(default_workspace="bare-name")
 
-    def test_no_workspace_leaves_env_untouched(self, monkeypatch, fake_beaker):
-        monkeypatch.delenv("BEAKER_WORKSPACE", raising=False)
+    def test_no_workspace_leaves_config_default_untouched(self, fake_beaker):
         client = MagicMock()
         fake_beaker.Beaker.from_env.return_value = _client_cm(client)
 
         with beaker_client():
-            assert "BEAKER_WORKSPACE" not in os.environ
+            pass
 
-        assert "BEAKER_WORKSPACE" not in os.environ
+        fake_beaker.Beaker.from_env.assert_called_once_with()
 
 
 @pytest.mark.unit
@@ -200,3 +233,40 @@ def test_cli_status_delegates(monkeypatch):
 
     assert called["wid"] == "01ABC"
     assert called["workspace"] == "ai1/ws"
+
+
+@pytest.mark.unit
+def test_submit_spec_sends_host_path_source_in_camel_case(tmp_path):
+    """A YAML ``hostPath`` mount reaches Beaker as ``hostPath``, not ``host_path``."""
+    pytest.importorskip("beaker")
+    spec_file = tmp_path / "spec.yaml"
+    spec_file.write_text(
+        "version: v2\n"
+        "tasks:\n"
+        "- name: t\n"
+        "  image: {docker: ubuntu}\n"
+        "  context: {priority: low}\n"
+        "  result: {path: /results}\n"
+        "  datasets:\n"
+        "  - source: {hostPath: /workspacedata/ws}\n"
+        "    mountPath: /data\n"
+    )
+    client = MagicMock()
+    client.experiment.create.return_value = MagicMock(id="01HP")
+
+    submit_spec(str(spec_file), client=client, emit=lambda _m: None)
+
+    sent = client.experiment.create.call_args.kwargs["spec"].to_json()
+    assert sent["tasks"][0]["datasets"][0]["source"] == {"hostPath": "/workspacedata/ws"}
+
+
+@pytest.mark.unit
+class TestWorkloadId:
+    def test_reads_id_from_experiment(self):
+        assert workload_id(_workload("01EXP")) == "01EXP"
+
+    def test_falls_back_to_top_level_id(self):
+        assert workload_id(types.SimpleNamespace(id="01TOP")) == "01TOP"
+
+    def test_unrecognised_object_is_stringified(self):
+        assert workload_id(types.SimpleNamespace(other=1)) == str(types.SimpleNamespace(other=1))
