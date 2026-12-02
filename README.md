@@ -62,7 +62,8 @@ Download the BFS2 installer — no Python, Git, or command line experience neede
    - **CP3 denoising**: Check to install the Cellpose 3 denoising environment (optional)
    - **Dev tools**: Check if you plan to develop/contribute to BFS2
 5. **Click "Install"** and wait for the process to complete (5-15 minutes depending on options)
-6. **Launch BFS2** by double-clicking the generated `bfs2-ui.bat` script in your install directory
+6. **Launch BFS2** from the Start Menu or the **BFS2** Desktop shortcut. It opens in its own window (Microsoft Edge, or Chrome if Edge is missing), with the server running in a minimized console -- close that console to quit. Set `BFS2_UI_WINDOW=tab` to get a normal browser tab instead
+7. **Uninstall** from **Settings > Apps > BFS2**; it removes only the install folder, its shortcuts and the Settings entry
 
 **CLI mode** (for automated/headless installs):
 ```powershell
@@ -119,7 +120,7 @@ The installer automates the entire setup process:
 
 | Task | Windows | Linux |
 |------|---------|-------|
-| **Launch GUI** | Double-click `bfs2-ui.bat` | `./bfs2-ui.sh` |
+| **Launch GUI** | Start Menu or Desktop > **BFS2** (or `bfs2-ui.exe`) | `./bfs2-ui.sh` |
 | **Run headless** | `bfs2-cli.bat batch files.csv --params params.csv` | `./bfs2-cli.sh batch files.csv --params params.csv` |
 | **Update BFS2** | Re-run the installer in the same directory | Re-run the installer in the same directory |
 

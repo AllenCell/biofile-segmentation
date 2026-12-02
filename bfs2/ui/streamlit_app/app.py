@@ -38,12 +38,15 @@ from .state import (
 )
 from .state_manager import sm
 
+# Also the taskbar/window icon when the launcher opens BFS2 as an app window.
+PAGE_ICON = Path(__file__).with_name("assets") / "bfs2_icon.png"
+
 
 def configure_page():
     """Configure Streamlit page settings."""
     st.set_page_config(
         page_title="BFS2 - Bioimage Feature Suite",
-        page_icon=":material/biotech:",
+        page_icon=str(PAGE_ICON) if PAGE_ICON.is_file() else ":material/biotech:",
         layout="wide",
         initial_sidebar_state="expanded",
     )

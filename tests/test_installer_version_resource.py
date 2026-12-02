@@ -419,3 +419,57 @@ def test_pfx_step_names_the_likely_cause_when_the_password_is_missing():
     run = _step("Sign installer (PFX certificate)")["run"]
     assert "WINDOWS_SIGNING_PFX_PASSWORD is empty" in run
     assert "WINDOWS_SIGNING_PFX_PASSWORD matches it" in run
+
+
+# ---------------------------------------------------------------------------
+# Branding: icon, splash, console hiding
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_build_spec_brands_the_windows_exe(monkeypatch, tmp_path):
+    """Test that the Windows spec sets an icon, a splash and hides the owned console.
+
+    The default PyInstaller icon and a black console window behind the GUI both
+    read as an untrusted tool; the splash covers the silent one-file unpack.
+    """
+    monkeypatch.setattr(bi, "IS_WINDOWS", True)
+    monkeypatch.setattr(bi, "REPO_ROOT", tmp_path)
+    text = bi.build_spec(bundle_source=False, version="2.32.0", patched_source="# stub\n").read_text(encoding="utf-8")
+    compile(text, "bfs2_installer.spec", "exec")
+    assert "icon=r'" in text and "bfs2.ico'" in text
+    assert "hide_console='hide-early'" in text
+    assert "splash = Splash(" in text
+    # The shortcuts need the .ico at install time, not just baked into the exe.
+    assert "bfs2.ico', 'brand')" in text
+    # The splash must be in the EXE's TOC or the bootloader never shows it.
+    assert "a.scripts,\n    splash,\n    splash.binaries," in text
+    # console=True stays: the README documents `BFS2-Installer.exe --no-gui`
+    # from a terminal, which a windowed exe could not print to.
+    assert "console=True" in text
+
+
+@pytest.mark.unit
+def test_build_spec_leaves_the_linux_exe_unbranded_but_bundles_the_logo(monkeypatch, tmp_path):
+    """Test that the Windows-only options stay out of the ELF spec, while the GUI logo ships."""
+    monkeypatch.setattr(bi, "IS_WINDOWS", False)
+    monkeypatch.setattr(bi, "REPO_ROOT", tmp_path)
+    text = bi.build_spec(bundle_source=False, version="2.32.0", patched_source="# stub\n").read_text(encoding="utf-8")
+    assert "Splash(" not in text
+    assert "hide_console" not in text
+    assert "icon=r'" not in text
+    assert "bfs2_logo_64.png" in text and "'brand'" in text
+
+
+@pytest.mark.unit
+def test_brand_assets_are_committed():
+    """Test that every asset the spec references exists, so the build cannot miss one."""
+    for name in ("bfs2.ico", "bfs2_logo_64.png", "splash.png"):
+        path = bi.BRAND_DIR / name
+        assert path.is_file() and path.stat().st_size > 0, name
+    # An .ico is a directory of images; 16 and 256 cover the title bar and Explorer.
+    ico = (bi.BRAND_DIR / "bfs2.ico").read_bytes()
+    assert ico[:4] == b"\x00\x00\x01\x00"
+    count = int.from_bytes(ico[4:6], "little")
+    widths = {ico[6 + 16 * i] for i in range(count)}
+    assert {16, 0} <= widths  # width byte 0 means 256

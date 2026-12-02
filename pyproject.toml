@@ -14,6 +14,7 @@ exclude = ["tests*", "configs*", "scripts*", "install*"]
 # plain pip install. They are data, not modules — packages.find above only picks up importable code.
 [tool.setuptools.package-data]
 "bfs2.tools" = ["wrappers/windows/*.bat", "wrappers/linux/*.sh"]
+"bfs2.ui.streamlit_app" = ["assets/*.png"]
 
 [project]
 name = "bfs2"

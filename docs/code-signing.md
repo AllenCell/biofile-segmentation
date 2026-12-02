@@ -119,9 +119,10 @@ if the version file did not get applied.
 Everything below this line is blocked on a certificate existing. Getting one is a
 procurement conversation, not a code change.
 
-### It has to go through the institute, not an individual
+### An organization or an individual developer
 
-A publicly trusted code-signing certificate is issued to a **legal entity**: the CN
+A publicly trusted code-signing certificate names a validated identity: either an
+organization's legal name or an individual developer's. For an organization the CN
 must be the entity's validated legal name (CA/Browser Forum Code Signing Baseline
 Requirements), and custom CN/O values are not accepted. Azure Artifact Signing's
 prerequisites add a geographic constraint:
@@ -138,8 +139,10 @@ Check the [current prerequisites](https://learn.microsoft.com/azure/artifact-sig
 before applying; this list moves. If the organization falls outside it, Microsoft's own
 guidance is to buy an OV certificate from a CA in the Microsoft Root Certificate Program.
 
-The certificate's subject is what Windows shows as "Publisher", which is why
-`COMPANY_NAME` in `build_installer.py` names the institute rather than a maintainer.
+The certificate's subject is what Windows shows as "Publisher". BFS2 is signed with
+an **individual** identity, so `COMPANY_NAME` in `build_installer.py` is the
+maintainer's name, matching that subject. If the signing identity ever moves to an
+organization, change `COMPANY_NAME` with it.
 
 ### Ask IT two questions first
 

@@ -131,6 +131,7 @@ def _make_installer() -> inst_mod.BFS2Installer:
     # __init__ is bypassed above, so seed the state fork pre-installs record into.
     installer._preinstalled_dist_names = set()
     installer._unavailable_dist_names = set()
+    installer.shortcuts = False
     return installer
 
 
@@ -4952,3 +4953,345 @@ class TestCp3PackageSpecs:
 
         assert '"tifffile>=9999.1,<10000"' in str(exc.value)
         assert "tifffile>=2026.2," not in str(exc.value)
+
+
+# ---------------------------------------------------------------------------
+# Branded GUI helpers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_parse_step_line_reads_the_header_run_all_logs():
+    """Test that the progress bar can read run_all()'s "[i/N] <step>..." line."""
+    assert inst_mod._parse_step_line("\n[3/7] Creating main environment...") == (3, 7, "Creating main environment")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("line", ["$ uv venv", "[1/7] no ellipsis", "Step 1/7...", "[a/7] Bad..."])
+def test_parse_step_line_ignores_other_log_lines(line):
+    """Test that command echoes and tool output never move the progress bar."""
+    assert inst_mod._parse_step_line(line) is None
+
+
+@pytest.mark.unit
+def test_hex_blend_interpolates_between_endpoints():
+    """Test that the header gradient runs from the first colour to the second."""
+    assert inst_mod._hex_blend("#000000", "#FFFFFF", 0.0) == "#000000"
+    assert inst_mod._hex_blend("#000000", "#FFFFFF", 1.0) == "#ffffff"
+    assert inst_mod._hex_blend("#000000", "#FF0080", 0.5) == "#800040"
+
+
+@pytest.mark.unit
+def test_brand_asset_prefers_the_pyinstaller_bundle(monkeypatch, tmp_path):
+    """Test that a frozen build loads the logo from _MEIPASS/brand."""
+    (tmp_path / "brand").mkdir()
+    logo = tmp_path / "brand" / "bfs2_logo_64.png"
+    logo.write_bytes(b"png")
+    monkeypatch.setattr(inst_mod.sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert inst_mod._brand_asset("bfs2_logo_64.png") == logo
+
+
+@pytest.mark.unit
+def test_brand_asset_falls_back_to_the_source_tree(monkeypatch):
+    """Test that running from source finds install/assets, and a missing name is None."""
+    monkeypatch.delattr(inst_mod.sys, "_MEIPASS", raising=False)
+    found = inst_mod._brand_asset("bfs2_logo_64.png")
+    assert found is not None and found.parent.name == "assets"
+    assert inst_mod._brand_asset("does-not-exist.png") is None
+
+
+@pytest.mark.unit
+def test_close_splash_is_a_noop_without_the_bootloader_module(monkeypatch):
+    """Test that source and Linux runs, which have no pyi_splash, start normally."""
+    monkeypatch.setitem(sys.modules, "pyi_splash", None)
+    inst_mod._close_splash()
+
+
+@pytest.mark.unit
+def test_close_splash_closes_the_bootloader_splash(monkeypatch):
+    """Test that the Windows splash is dismissed once Python is running."""
+    splash = types.ModuleType("pyi_splash")
+    splash.close = MagicMock()
+    monkeypatch.setitem(sys.modules, "pyi_splash", splash)
+    inst_mod._close_splash()
+    splash.close.assert_called_once_with()
+
+
+@pytest.mark.unit
+@pytest.mark.gui
+def test_log_advances_progress_on_a_step_header():
+    """Test that a step header sets the bar to the completed fraction and names the step."""
+    gui = _make_gui()
+    gui.log_text = MagicMock()
+    gui.root = MagicMock()
+    gui.progress = MagicMock()
+    gui._set_status = MagicMock()
+
+    gui._log("  uv found")
+    gui.progress.configure.assert_not_called()
+
+    gui._log("\n[3/4] Installing BFS2...")
+    gui.progress.configure.assert_called_once_with(value=50.0)
+    gui._set_status.assert_called_once_with("Step 3 of 4: Installing BFS2")
+
+
+# ---------------------------------------------------------------------------
+# Windows Desktop / Start Menu shortcuts
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_ps_quote_doubles_single_quotes():
+    """Test that a path with an apostrophe stays one PowerShell literal."""
+    assert inst_mod._ps_quote(r"C:\Users\O'Neil\BFS2") == r"'C:\Users\O''Neil\BFS2'"
+
+
+@pytest.mark.unit
+def test_windows_shortcut_script_writes_start_menu_and_desktop_links():
+    """Test that the script targets bfs2-ui.exe directly, with the icon, in the real shell folders."""
+    script = inst_mod._windows_shortcut_script(
+        ui_exe=Path(r"C:\BFS2\BFS\.venv\Scripts\bfs2-ui.exe"),
+        cli_bat=Path(r"C:\BFS2\BFS\bfs2-cli.bat"),
+        working_dir=Path(r"C:\BFS2\BFS"),
+        icon=Path(r"C:\BFS2\BFS\bfs2.ico"),
+    )
+    # GetFolderPath, not %USERPROFILE%\Desktop: OneDrive redirects the Desktop.
+    assert "[Environment]::GetFolderPath('Programs')" in script
+    assert "[Environment]::GetFolderPath('Desktop')" in script
+    assert "'BFS2.lnk'" in script and "'BFS2 Command Line.lnk'" in script
+    assert script.count("bfs2-ui.exe'") == 2  # Start Menu + Desktop
+    assert "activate" not in script.lower()  # the console launcher needs no venv activation
+    assert r"$l.IconLocation = 'C:\BFS2\BFS\bfs2.ico,0'" in script
+    assert f"'{inst_mod.APP_TAGLINE}'" in script
+
+
+@pytest.mark.unit
+def test_windows_shortcut_script_omits_the_icon_when_there_is_none():
+    """Test that a missing icon falls back to the target's own icon rather than a broken path."""
+    script = inst_mod._windows_shortcut_script(
+        ui_exe=Path("ui.exe"), cli_bat=Path("cli.bat"), working_dir=Path("."), icon=None
+    )
+    assert "IconLocation" not in script
+
+
+@pytest.mark.unit
+class TestCreateWindowsShortcuts:
+    """_create_windows_shortcuts copies the icon and runs the script, never failing the install."""
+
+    def _installer(self):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        return installer
+
+    def test_uses_the_installed_icon_and_runs_powershell(self, tmp_path):
+        installer = self._installer()
+        installer._install_windows_icon(tmp_path)
+        assert (tmp_path / "bfs2.ico").is_file()
+        ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._create_windows_shortcuts(tmp_path)
+        cmd = mock_run.call_args.args[0]
+        assert cmd[0] == "powershell" and "-NoProfile" in cmd
+        assert str(tmp_path / "bfs2.ico") in cmd[-1]
+        assert "Created: Start Menu" in installer.log.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [OSError("powershell not found"), subprocess.CompletedProcess([], 1, stdout="Access denied", stderr="")],
+    )
+    def test_failure_is_logged_not_raised(self, tmp_path, outcome):
+        installer = self._installer()
+        kwargs = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
+        with patch.object(inst_mod, "_run", **kwargs):
+            installer._create_windows_shortcuts(tmp_path)
+        assert "WARNING: could not create shortcuts (non-fatal)" in installer.log.call_args.args[0]
+
+    def test_launcher_step_skips_shortcuts_when_disabled(self, tmp_path):
+        installer = self._installer()
+        (tmp_path / ".venv" / "Scripts").mkdir(parents=True)
+        with patch.object(installer, "_create_windows_shortcuts") as mock_shortcuts:
+            installer._create_windows_launchers(tmp_path)
+            mock_shortcuts.assert_not_called()
+            # The icon is installed either way: Settings > Apps shows it too.
+            assert (tmp_path / "bfs2.ico").is_file()
+            installer.shortcuts = True
+            installer._create_windows_launchers(tmp_path)
+            mock_shortcuts.assert_called_once_with(tmp_path)
+
+
+@pytest.mark.unit
+def test_cli_no_shortcuts_flag_reaches_the_installer(monkeypatch):
+    """Test that --no-shortcuts turns the Windows shortcuts off."""
+    monkeypatch.setattr(sys, "argv", ["installer", "--no-gui", "--no-shortcuts"])
+    with patch.object(inst_mod, "BFS2Installer") as mock_cls:
+        mock_cls.return_value.run_all.return_value = True
+        with pytest.raises(SystemExit):
+            inst_mod.cli_main()
+    assert mock_cls.call_args.kwargs["shortcuts"] is False
+
+
+@pytest.mark.unit
+def test_install_windows_icon_failure_is_non_fatal(tmp_path):
+    """Test that an icon that cannot be copied only costs the icon."""
+    installer = _make_installer()
+    installer.log = MagicMock()
+    with patch.object(inst_mod.shutil, "copy2", side_effect=OSError("disk full")):
+        installer._install_windows_icon(tmp_path)
+    assert "could not copy the BFS2 icon" in installer.log.call_args.args[0]
+
+
+# ---------------------------------------------------------------------------
+# Settings > Apps entry and uninstaller
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_publisher_matches_the_version_resource_company():
+    """Test that Settings > Apps and the exe's properties name the same publisher."""
+    import install.build_installer as bi
+
+    assert inst_mod.PUBLISHER == bi.COMPANY_NAME
+
+
+@pytest.mark.unit
+def test_uninstall_registry_values_describe_the_app():
+    """Test the values Settings > Apps reads, with REG_DWORDs as ints."""
+    values = inst_mod._uninstall_registry_values(
+        bfs_dir=Path(r"C:\BFS2\BFS"),
+        uninstaller=Path(r"C:\BFS2\BFS\uninstall-bfs2.ps1"),
+        icon=Path(r"C:\BFS2\BFS\bfs2.ico"),
+        size_kb=5_000_000_000,
+        version="2.34.0",
+        url="https://github.com/AllenCell/biofile-segmentation",
+        install_date="20260925",
+    )
+    assert values["DisplayName"] == "BFS2"
+    assert values["Publisher"] == inst_mod.PUBLISHER
+    assert values["DisplayVersion"] == "2.34.0"
+    assert values["DisplayIcon"] == r"C:\BFS2\BFS\bfs2.ico"
+    assert values["UninstallString"].endswith(r'-File "C:\BFS2\BFS\uninstall-bfs2.ps1"')
+    assert values["QuietUninstallString"] == values["UninstallString"] + " -Quiet"
+    assert "-WindowStyle Hidden" in values["UninstallString"]
+    assert values["NoModify"] == 1 and values["NoRepair"] == 1
+    assert values["EstimatedSize"] == 0xFFFFFFFF  # clamped to a REG_DWORD
+
+
+@pytest.mark.unit
+def test_uninstall_registry_values_omit_unknown_version_and_icon():
+    """Test that a dev build or a missing icon leaves those values out rather than blank."""
+    values = inst_mod._uninstall_registry_values(
+        bfs_dir=Path("b"), uninstaller=Path("u"), icon=None, size_kb=1, version="", url="", install_date="x"
+    )
+    assert "DisplayVersion" not in values and "DisplayIcon" not in values
+
+
+@pytest.mark.unit
+def test_write_uninstall_key_uses_hkcu_and_the_right_value_types(monkeypatch):
+    """Test that ints are written as REG_DWORD and strings as REG_SZ, under HKCU."""
+    winreg = types.ModuleType("winreg")
+    winreg.HKEY_CURRENT_USER = "HKCU"
+    winreg.KEY_SET_VALUE = 2
+    winreg.REG_SZ = 1
+    winreg.REG_DWORD = 4
+    key = MagicMock()
+    winreg.CreateKeyEx = MagicMock(return_value=key)
+    winreg.SetValueEx = MagicMock()
+    monkeypatch.setitem(sys.modules, "winreg", winreg)
+
+    inst_mod._write_uninstall_key({"DisplayName": "BFS2", "NoModify": 1})
+
+    assert winreg.CreateKeyEx.call_args.args[:2] == ("HKCU", inst_mod.UNINSTALL_KEY)
+    handle = key.__enter__.return_value
+    winreg.SetValueEx.assert_any_call(handle, "DisplayName", 0, 1, "BFS2")
+    winreg.SetValueEx.assert_any_call(handle, "NoModify", 0, 4, 1)
+
+
+@pytest.mark.unit
+def test_uninstall_script_removes_only_what_the_installer_created():
+    """Test the uninstaller's safety properties, in order."""
+    script = inst_mod._uninstall_script(Path(r"C:\Users\O'Neil\BFS2\BFS"), Path(r"C:\Users\O'Neil\BFS2"))
+    assert r"$BfsDir = 'C:\Users\O''Neil\BFS2\BFS'" in script
+    assert r"$Key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\BFS2'" in script
+    # Asks first, unless -Quiet (QuietUninstallString).
+    assert "if ($answer -ne 'Yes') { exit 1 }" in script
+    # Shortcuts are removed only when they point into this install.
+    assert "if (Test-InBfsDir $shell.CreateShortcut($link.FullName).TargetPath)" in script
+    # rd with the long-path prefix, and the parent folder only if it is now empty.
+    assert r"'\\?\' + $BfsDir" in script
+    assert "-not (Get-ChildItem -LiteralPath $InstallDir -Force)" in script
+    # The registry entry goes last, after the check that the files are gone.
+    assert script.index("if (Test-Path -LiteralPath $BfsDir)") < script.index("Remove-Item -LiteralPath $Key")
+
+
+@pytest.mark.unit
+def test_dir_size_kb_sums_files(tmp_path):
+    """Test the EstimatedSize measurement."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "f.bin").write_bytes(b"x" * 4096)
+    (tmp_path / "g.bin").write_bytes(b"x" * 2048)
+    assert inst_mod._dir_size_kb(tmp_path) == 6
+
+
+@pytest.mark.unit
+class TestRegisterWindowsApp:
+    """_step_register_windows_app writes the uninstaller and the key, never failing the install."""
+
+    def _installer(self, tmp_path):
+        installer = _make_installer()
+        installer.install_dir = tmp_path
+        installer.log = MagicMock()
+        (tmp_path / "BFS").mkdir()
+        return installer
+
+    def test_writes_a_bom_uninstaller_and_registers_it(self, tmp_path):
+        installer = self._installer(tmp_path)
+        with patch.object(inst_mod, "_write_uninstall_key") as mock_write:
+            installer._step_register_windows_app()
+        uninstaller = tmp_path / "BFS" / inst_mod.UNINSTALLER_NAME
+        # A BOM, so Windows PowerShell 5.1 reads a non-ASCII install path as UTF-8.
+        assert uninstaller.read_bytes().startswith(b"\xef\xbb\xbf")
+        values = mock_write.call_args.args[0]
+        assert str(uninstaller) in values["UninstallString"]
+        assert "Registered: Settings > Apps" in installer.log.call_args.args[0]
+
+    def test_registry_failure_is_logged_not_raised(self, tmp_path):
+        installer = self._installer(tmp_path)
+        with patch.object(inst_mod, "_write_uninstall_key", side_effect=OSError("access denied")):
+            installer._step_register_windows_app()
+        assert "could not register BFS2" in installer.log.call_args.args[0]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("is_windows", [True, False])
+def test_run_all_registers_the_app_only_on_windows(monkeypatch, is_windows):
+    """Test that the Settings > Apps step runs on Windows, after the launchers."""
+    installer = _make_installer()
+    installer.models_path = None
+    installer.install_cp3 = False
+    lines: list[str] = []
+    installer.log = lines.append
+    monkeypatch.setattr(inst_mod, "IS_WINDOWS", is_windows)
+    for name in (
+        "_redirect_uv_dirs_into_install_path",
+        "_step_install_uv",
+        "_step_clone_repo",
+        "_step_create_main_env",
+        "_step_install_bfs2",
+        "_step_create_launchers",
+        "_step_register_windows_app",
+        "_step_verify",
+        "_print_summary",
+    ):
+        setattr(installer, name, MagicMock())
+
+    assert installer.run_all() is True
+
+    steps = [line.strip() for line in lines if line.strip().startswith("[")]
+    registered = any("Registering BFS2 in Settings > Apps" in s for s in steps)
+    assert registered is is_windows
+    if is_windows:
+        assert [s.split("] ")[1] for s in steps][-3:] == [
+            "Creating launch scripts...",
+            "Registering BFS2 in Settings > Apps...",
+            "Verifying installation...",
+        ]
