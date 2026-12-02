@@ -34,6 +34,7 @@ import torch.nn.functional as F
 from bfs2.utils.trt_build_policy import (
     MAX_WORKSPACE_MB,
     failed_marker_path,
+    fit_batch_to_free_vram,
     pick_workspace_mb,
     record_failed_build,
     should_skip_failed_build,
@@ -313,7 +314,7 @@ def _compile_with_torch_tensorrt(
         ir="dynamo",
         inputs=input_spec,
         device=device,
-        workspace_size=12 << 30,
+        workspace_size=pick_workspace_mb(_free_vram_mb(_device_index(device))) << 20,
         min_block_size=1,
         require_full_compilation=True,
         cache_built_engines=False,
@@ -539,6 +540,33 @@ def _free_vram_mb(device_id: int) -> int | None:
         return None
 
 
+def _device_index(device: torch.device) -> int:
+    """The CUDA ordinal ``device`` means; a bare ``cuda`` is the current device, not GPU 0."""
+    return device.index if device.index is not None else torch.cuda.current_device()
+
+
+def _usable_vram_mb(device: torch.device) -> int | None:
+    """Free VRAM plus what PyTorch has cached but not in use, which it can hand out again."""
+    if device.type != "cuda":
+        return None
+    free = _free_vram_mb(_device_index(device))
+    if free is None:
+        return None
+    return free + int((torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)) // (1 << 20))
+
+
+def _peak_mb(fn: Callable[[], Any], device: torch.device) -> tuple[Any, float | None]:
+    """Run ``fn`` and return its result and the peak VRAM it allocated, in MB (None off CUDA)."""
+    if device.type != "cuda":
+        return fn(), None
+    torch.cuda.synchronize(device)
+    base = torch.cuda.memory_allocated(device)
+    torch.cuda.reset_peak_memory_stats(device)
+    result = fn()
+    torch.cuda.synchronize(device)
+    return result, (torch.cuda.max_memory_allocated(device) - base) / (1 << 20)
+
+
 def _build_trt_engine_3d(
     onnx_path: Path,
     plan_path: Path,
@@ -674,7 +702,13 @@ def _verify_trt_engine_3d(
     overlap: float,
     sw_batch_size: int,
 ) -> tuple[bool, dict[str, float]]:
-    """Compare TRT and PyTorch on both a single patch and a stitched volume."""
+    """Compare TRT and PyTorch on both a single patch and a stitched volume.
+
+    The volume pass runs at the largest batch, up to ``sw_batch_size``, that fits in the
+    free VRAM, measured from the single-patch pass. At the full batch the fp32 pass of the
+    64x160x160 nuclei net peaks at 5.8 GB; on an 8 GB GPU that did not fit and the check
+    took 28-70 s on every engine load instead of 0.3 s.
+    """
     wrapper = _DynUNetWrapper(reference_model).to(device=device, dtype=torch.float32).eval()
     torch.manual_seed(0)
 
@@ -683,21 +717,30 @@ def _verify_trt_engine_3d(
     volume_input = torch.randn(1, 1, *volume_shape, device=device, dtype=torch.float32)
 
     with torch.no_grad():
-        pytorch_patch = wrapper(patch_input)
+        pytorch_patch, patch_peak_mb = _peak_mb(lambda: wrapper(patch_input), device)
         trt_patch = trt_module(patch_input)
+        batch = fit_batch_to_free_vram(sw_batch_size, patch_peak_mb, _usable_vram_mb(device))
+        if batch < sw_batch_size:
+            logger.info(
+                "LF TRT verification: volume pass at batch %d instead of %d to fit free GPU memory "
+                "(one patch peaks at %.0f MB)",
+                batch,
+                sw_batch_size,
+                patch_peak_mb,
+            )
         pytorch_volume = _run_sliding_window_3d(
             volume_input,
             roi_size=roi_size,
             predictor=wrapper,
             overlap=overlap,
-            sw_batch_size=sw_batch_size,
+            sw_batch_size=batch,
         )
         trt_volume = _run_sliding_window_3d(
             volume_input,
             roi_size=roi_size,
             predictor=trt_module,
             overlap=overlap,
-            sw_batch_size=sw_batch_size,
+            sw_batch_size=batch,
         )
 
     patch_diff = (pytorch_patch.float() - trt_patch.float()).abs()

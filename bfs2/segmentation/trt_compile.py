@@ -662,7 +662,8 @@ def _export_and_build(
         # is actually free: a fixed 12 GB limit ran 8 GB GPUs out of memory mid-build.
         gc.collect()
         torch.cuda.empty_cache()
-        free_mb = _free_vram_mb(device.index or 0)
+        # A bare ``cuda`` is the current device, not GPU 0.
+        free_mb = _free_vram_mb(device.index if device.index is not None else torch.cuda.current_device())
         warn_if_low_vram(free_mb)
         _build_trt_engine(onnx_path, plan_path, batch_size, bsize, vram_mb=pick_workspace_mb(free_mb))
     finally:

@@ -165,3 +165,23 @@ def test_low_free_vram_is_warned_before_a_build(caplog, free_mb, warns):
     with caplog.at_level("WARNING", logger=policy.logger.name):
         policy.warn_if_low_vram(free_mb)
     assert ("BFS2_TRT_RETRY=1" in caplog.text) is warns
+
+
+# --- GPU batches fitted to free VRAM ---------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("requested", "per_item_mb", "free_mb", "expected"),
+    [
+        (4, 1456, 50_000, 4),  # plenty of memory: unchanged
+        (4, 1456, 5_000, 2),  # 80% of 5000 MB holds two 1456 MB items
+        (4, 1456, 1_000, 1),  # never below 1
+        (4, None, 5_000, 4),  # no measurement: unchanged
+        (4, 1456, None, 4),
+        (4, 0.0, 5_000, 4),
+        (0, 1456, 50_000, 1),
+    ],
+)
+def test_a_batch_is_fitted_to_free_vram(requested, per_item_mb, free_mb, expected):
+    assert policy.fit_batch_to_free_vram(requested, per_item_mb, free_mb) == expected

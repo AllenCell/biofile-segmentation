@@ -1,4 +1,4 @@
-"""When and how big a TensorRT engine build may be (label-free, segmentation, denoise).
+"""How much GPU memory TensorRT builds and GPU batches may plan on (label-free, segmentation, denoise).
 
 A fixed 12 GB workspace limit made every engine build on an 8 GB GPU fail with
 ``OutOfMemory (Requested size was 1024 bytes)``, and the failure repeated each session.
@@ -23,6 +23,24 @@ MIN_WORKSPACE_MB = 512
 FAILED_BUILD_RETRY_FACTOR = 1.25
 # Below this much free VRAM an engine build is expected to fail.
 LOW_FREE_VRAM_MB = 4000
+
+
+def fit_batch_to_free_vram(
+    requested: int, per_item_mb: float | None, free_mb: float | None, headroom: float = 0.8
+) -> int:
+    """The largest batch, at most ``requested``, whose peak fits in ``headroom`` of the free VRAM.
+
+    ``per_item_mb`` is the measured peak of one item (a batch of 1), and the peak grows about
+    linearly with the batch: the 64x160x160 label-free nuclei net in fp32 peaks at 1.46 GB for
+    one patch and 5.82 GB for four. A batch that does not fit is not an error but a
+    slowdown: PyTorch keeps releasing and retrying memory, and on an 8 GB GPU that turned a
+    0.3 s pass into 28 s. Smaller batches give the same result for per-item models.
+    Returns ``requested`` when either measurement is missing.
+    """
+    requested = max(1, int(requested))
+    if not per_item_mb or per_item_mb <= 0 or free_mb is None:
+        return requested
+    return max(1, min(requested, int(free_mb * headroom // per_item_mb)))
 
 
 def warn_if_low_vram(free_mb: int | None) -> None:

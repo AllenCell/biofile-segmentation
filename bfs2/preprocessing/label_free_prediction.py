@@ -205,6 +205,10 @@ class LabelFreePredictor:
         self._trt_build_pending = False
         self._trt_ckpt_path: str | Path | None = None
         self._trt_precision = trt_precision
+        # One-patch VRAM peak of the PyTorch path, measured on first use (inf: even that ran
+        # out of memory). The batch is re-fitted to the free VRAM on every prediction.
+        self._pytorch_patch_mb: float | None = None
+        self._pytorch_batch_logged: int | None = None
         self.model: _CombinedModel | None = None
         self.trt_engine: LFTRTEngineModule | None = None
         self.head_names: list[str] = []
@@ -562,18 +566,67 @@ class LabelFreePredictor:
         scaled = (clipped - lo) / (hi - lo) * 65535.0
         return scaled.astype(np.uint16)
 
-    def _predict_pytorch_tensor(self, tensor: torch.Tensor) -> torch.Tensor:
-        autocast_ctx = (
+    def _autocast(self):
+        return (
             torch.amp.autocast(device_type="cuda", dtype=torch.float16)
             if self.use_amp and self.device.type == "cuda"
             else _nullcontext()
         )
-        with autocast_ctx:
+
+    def _measure_pytorch_patch_mb(self) -> float:
+        """VRAM peak of one PyTorch patch forward, in MB; inf if even that runs out of memory."""
+        from bfs2.preprocessing.lf_trt_compile import _peak_mb
+
+        roi = self.inference_args.get("roi_size", [32, 128, 128])
+        roi = [roi] * 3 if isinstance(roi, int) else list(roi)
+        try:
+            probe = torch.zeros(1, 1, *roi).to(self.device)  # moved like predict()'s own input
+            with torch.no_grad(), self._autocast():
+                _, per_patch_mb = _peak_mb(
+                    lambda: self._forward_for_sliding_window(probe, self.head_names), self.device
+                )
+        except torch.cuda.OutOfMemoryError:
+            logger.warning("Label-free probe patch ran out of GPU memory; using sliding-window batch 1.")
+            torch.cuda.empty_cache()
+            return float("inf")
+        return per_patch_mb if per_patch_mb is not None else 0.0
+
+    def _fit_pytorch_sw_batch(self) -> int:
+        """The PyTorch sliding-window batch: ``sw_batch_size``, reduced if it does not fit in VRAM.
+
+        The one-patch peak is measured once per predictor; the batch is re-fitted to the free
+        VRAM on every prediction, since other work on the GPU changes it. On an 8 GB GPU a
+        batch that does not fit does not fail, it thrashes, and per-patch inference gives the
+        same result.
+        """
+        from bfs2.preprocessing.lf_trt_compile import _usable_vram_mb
+        from bfs2.utils.trt_build_policy import fit_batch_to_free_vram
+
+        requested = max(1, int(self.inference_args.get("sw_batch_size", 1)))
+        if self.device.type != "cuda" or requested == 1:
+            return requested
+        if self._pytorch_patch_mb is None:
+            self._pytorch_patch_mb = self._measure_pytorch_patch_mb()
+        batch = fit_batch_to_free_vram(requested, self._pytorch_patch_mb, _usable_vram_mb(self.device))
+        if batch < requested and batch != self._pytorch_batch_logged:
+            logger.info(
+                "Label-free PyTorch inference at sliding-window batch %d instead of %d to fit free GPU memory "
+                "(one patch peaks at %.0f MB)",
+                batch,
+                requested,
+                self._pytorch_patch_mb,
+            )
+        self._pytorch_batch_logged = batch
+        return batch
+
+    def _predict_pytorch_tensor(self, tensor: torch.Tensor) -> torch.Tensor:
+        batch = self._fit_pytorch_sw_batch()
+        with self._autocast():
             return _sliding_window_inference(
                 inputs=tensor,
                 predictor=self._forward_for_sliding_window,
                 run_heads=self.head_names,
-                **self.inference_args,
+                **{**self.inference_args, "sw_batch_size": batch},
             )
 
     @torch.no_grad()
