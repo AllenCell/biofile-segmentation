@@ -1,5 +1,5 @@
 diff --git a/build_scripts/build_info_collector.py b/build_scripts/build_info_collector.py
-index 0c8becf..16fba06 100644
+index cede87d..062ffd9 100644
 --- a/build_scripts/build_info_collector.py
 +++ b/build_scripts/build_info_collector.py
 @@ -58,7 +58,9 @@ def _get_py_library_win(build_type, py_version, py_prefix, py_libdir,
@@ -14,10 +14,10 @@ index 0c8becf..16fba06 100644
  
  
 diff --git a/build_scripts/config.py b/build_scripts/config.py
-index 852c411..3c7c3cb 100644
+index a341871..bec7604 100644
 --- a/build_scripts/config.py
 +++ b/build_scripts/config.py
-@@ -82,7 +82,9 @@ class Config(metaclass=Singleton):
+@@ -81,7 +81,9 @@ class Config(metaclass=Singleton):
          self.setup_kwargs['author'] = _author["name"]
          self.setup_kwargs['author_email'] = _author["email"]
          self.setup_kwargs['url'] = _pyproject_data["urls"]["Homepage"]
@@ -29,12 +29,12 @@ index 852c411..3c7c3cb 100644
  
          self.classifiers = _pyproject_data["classifiers"]
 diff --git a/wheel_artifacts/pyproject.toml.base b/wheel_artifacts/pyproject.toml.base
-index 9fc5d79..eeed362 100644
+index f90df83..1165004 100644
 --- a/wheel_artifacts/pyproject.toml.base
 +++ b/wheel_artifacts/pyproject.toml.base
 @@ -12,7 +12,8 @@ readme = "PROJECT_README"
- dynamic = ["version"]
- requires-python = ">=3.10, <3.15"
+ version = "PROJECT_VERSION"
+ requires-python = ">=3.10, <3.16"
  keywords = ["Qt"]
 -license = {text="LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"}
 +license = "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
@@ -42,16 +42,14 @@ index 9fc5d79..eeed362 100644
  dependencies = "PROJECT_DEPENDENCIES"
  classifiers = [
      "Development Status :: 5 - Production/Stable",
-@@ -52,7 +53,6 @@ Tracker = "https://qt-project.atlassian.net/browse/PYSIDE"
+@@ -55,5 +56,4 @@ Tracker = "https://qt-project.atlassian.net/browse/PYSIDE"
  # PROJECT_SCRIPTS
  
  [tool.distutils.bdist_wheel]
 -py_limited_api = "cp310"
  plat_name = "PROJECT_TAG"
- 
- [tool.setuptools.dynamic]
 diff --git a/wheel_artifacts/setup.py.base b/wheel_artifacts/setup.py.base
-index d65f746..e9b9a09 100644
+index e1ec4f7..a8ab777 100644
 --- a/wheel_artifacts/setup.py.base
 +++ b/wheel_artifacts/setup.py.base
 @@ -20,7 +20,7 @@ class build_ext(Command):
@@ -61,5 +59,5 @@ index d65f746..e9b9a09 100644
 -    ext_modules = [Extension("{fake_ext}", [], py_limited_api=True)],
 +    ext_modules = [Extension("{fake_ext}", [], py_limited_api=False)],
      cmdclass=dict([("build_ext", build_ext)]),
- )
- setup(**setup_args)
+     # setuptools implicitly globs and bundles every '*.pyi' file found in a
+     # package directory (see setuptools.command.build_py._IMPLICIT_DATA_FILES),

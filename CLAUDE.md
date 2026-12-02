@@ -333,7 +333,7 @@ and twelve more pins, and those three were the causes.
   then `PYTHONPATH=<dir>`).
 - **A pyside6 cap at the next MINOR did not hold the py314 locks at the cp314t wheels' version**:
   `test_pyside6_cp314t_version_matches_the_py314_locks` requires the exact patch, so the cap is
-  `<=6.11.2` (#864) until newer cp314t wheels are built and `PYSIDE6_CP314T_VERSION` moves with it.
+  `<=6.11.2` (#864) until newer cp314t wheels are built and `PYSIDE6_CP314T_VERSION` moves with it; it moved to `<=6.12.0` once the 6.12.0 wheels were built. Build them against the SAME Qt SDK: the scripts' `QtVersion`/`QT_VERSION` default must move with the pyside tag, or the wheel bundles the old Qt (the first 6.12.0 build printed `PySide6 6.12.0 Qt 6.11.2` and passed every gate; check the smoke line before pinning).
   Dependabot will keep proposing the cap bump; it cannot land without the wheels.
 
 ### A regression test that passes on the pre-fix tree is not a test — run it there first

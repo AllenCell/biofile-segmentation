@@ -28,10 +28,10 @@
 # loads vcvars64 itself when cl.exe is not on PATH), git, uv, PowerShell 7.
 # Needs ~30 GB free under -WorkDir. Keep -WorkDir short: the build tree is deep.
 param(
-  [string]$Ref = "v6.11.2",                                   # pyside-setup tag
-  [string]$Commit = "24627cd36e1593adf22eb1f2950e4248e7bcc1ec", # the commit that tag must resolve to
-  [string]$Version = "6.11.2",                                # = PYSIDE6_CP314T_VERSION in bfs2_installer.py
-  [string]$QtVersion = "6.11.2",
+  [string]$Ref = "v6.12.0",                                   # pyside-setup tag
+  [string]$Commit = "f50facb83fc3dc5f3240c854668c7a6dd93871b2", # the commit that tag must resolve to
+  [string]$Version = "6.12.0",                                # = PYSIDE6_CP314T_VERSION in bfs2_installer.py
+  [string]$QtVersion = "6.12.0",
   [string]$Modules = "Core,Gui,Widgets,Svg,SvgWidgets,OpenGL,OpenGLWidgets,Test",
   [string]$Python = "",                                       # a 3.14t python.exe; default: uv's
   [string]$WorkDir = "",
