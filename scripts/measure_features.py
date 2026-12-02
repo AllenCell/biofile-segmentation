@@ -68,7 +68,12 @@ Examples
 
 Install
 -------
-  uv pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff tqdm psutil
+  # bfs2 already depends on bioio, bioio-nd2 and bioio-ome-tiff (TIFF, ND2, OME-TIFF).
+  # A single .czi passed as --raw is read through BioImage, which needs the
+  # opt-in, GPL-3.0 bioio-czi plugin (the `czi` extra; see docs/installation.md,
+  # "Optional: Zeiss CZI plugin support"). TIFF and ND2 input do not need it.
+  uv pip install tqdm psutil
+  uv pip install "bioio-czi>=2.6"   # only for a single-file .czi --raw
   # GPU (CUDA 13.x — driver R570+ required):
   pip install cupy-cuda13x>=14.0.0
 

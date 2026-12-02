@@ -487,9 +487,12 @@ ValueError: Could not read file: unsupported format
 bfs formats
 ```
 ND2, CZI and OME-TIFF are read out of the box; `bfs formats` prints the exact
-`pip install` command for any plugin-backed format that is missing. Do not install
-`bioio-czi` to fix a CZI read: BFS2 reads CZI through pylibczirw, and the GPL
-`czi` extra is only needed for `gs://`/`az://` URLs (see
+`pip install` command for any plugin-backed format that is missing. Loading,
+extracting and converting a CZI do not need `bioio-czi`: BFS2 reads CZI through
+pylibczirw. The GPL `czi` extra is needed only where a `.czi` is still opened
+through BioIO: a `gs://`/`az://` URL, a `.czi` given directly as feature-extraction
+raw input (`scripts/measure_features.py --raw`), a `.czi` bead image for channel
+alignment, and `run_pixel_offset_subtraction` on raw `.czi` files (see
 [Optional: Zeiss CZI plugin support](installation.md#optional-zeiss-czi-plugin-support)).
 
 **Solution 2: Check File Integrity**

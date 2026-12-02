@@ -26,7 +26,8 @@ Performance Tips
 Dependencies
 ------------
 pip install dask zarr numcodecs tifffile
-pip install bioio bioio-nd2 bioio-czi  # For ND2/CZI files
+pip install pylibczirw  # CZI, via czi_to_dask (core dependency; no bioio-czi needed)
+pip install bioio bioio-nd2  # ND2 (RemoteND2Reader uses the nd2 package) and other BioIO formats
 """
 
 from __future__ import annotations
@@ -117,13 +118,17 @@ class ConvertFolderSummary(TypedDict, total=False):
     concat_failed: int
 
 
-# Optional: BioIO for ND2/CZI
+# Optional: BioIO for the plugin formats (DV, OME-Zarr, ...). ND2 (RemoteND2Reader),
+# CZI (czi_to_dask) and TIFF (tiff_to_dask) never go through it.
 HAVE_BIOIO = True
 try:
     from bioio import BioImage
 except ImportError:
     HAVE_BIOIO = False
-    logger.warning("bioio not available; ND2/CZI will use TIFF path")
+    logger.warning(
+        "bioio not available; ND2, CZI and TIFF still convert, but other formats "
+        "(DV, OME-Zarr and other BioIO plugin formats) fall through to the TIFF reader and fail"
+    )
 
 
 def _configure_thread_env(blosc_threads: int = 1) -> None:
