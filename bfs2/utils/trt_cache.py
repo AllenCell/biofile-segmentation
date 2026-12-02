@@ -14,8 +14,13 @@ has none of bfs2's dependencies.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
+import tempfile
 from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
 
 TRT_CACHE_DIR_ENV = "BFS2_TRT_CACHE_DIR"
 
@@ -68,6 +73,64 @@ def shared_trt_cache_dir(kind: str, weights: str | Path | None = None) -> Path |
         return None
     cache = Path(root).expanduser() / kind
     return cache / weights_cache_key(weights) if weights is not None else cache
+
+
+def build_with_timing_cache(trt: Any, builder: Any, network: Any, config: Any, plan_path: Path) -> Any:
+    """``builder.build_serialized_network`` replaying the timing cache saved beside ``plan_path``.
+
+    TensorRT picks each layer's kernel by timing the candidates, so two builds of one
+    ONNX graph on one GPU get different kernels and different numbers: three fresh
+    builds of the CP3 denoise engine changed ~60% of voxels by up to 29 counts. With
+    the timing cache from an earlier build the choices are replayed instead of re-timed,
+    and the rebuilt engine reproduces the earlier one's output exactly.
+
+    A replay is exact only if the cache covers every layer, so it is built with
+    ``ERROR_ON_TIMING_CACHE_MISS``; a miss, or a cache from another GPU, is logged and
+    the build times afresh. A cache another TensorRT wrote does not raise: TensorRT logs
+    a serialization error and hands back an empty cache. The new cache is saved for the
+    next build (``<plan>.timing``); failing to save it is logged, not fatal, because the
+    engine itself is good.
+    """
+    path = plan_path.with_suffix(".timing")
+    saved = path.read_bytes() if path.exists() else b""
+    blob = None
+    if saved:
+        if config.set_timing_cache(config.create_timing_cache(saved), ignore_mismatch=False):
+            logger.info("Building with the saved TensorRT timing cache %s", path)
+            config.set_flag(trt.BuilderFlag.ERROR_ON_TIMING_CACHE_MISS)
+            blob = builder.build_serialized_network(network, config)
+            config.clear_flag(trt.BuilderFlag.ERROR_ON_TIMING_CACHE_MISS)
+            if blob is None:
+                logger.warning(
+                    "TensorRT timing cache %s does not cover every layer; timing the build afresh, so this "
+                    "engine's output can differ from the engine the cache came from",
+                    path,
+                )
+        else:
+            logger.warning("TensorRT timing cache %s was made on a different GPU; timing the build afresh", path)
+    if blob is None:
+        config.set_timing_cache(config.create_timing_cache(b""), ignore_mismatch=False)
+        blob = builder.build_serialized_network(network, config)
+        if blob is None:
+            return None
+    try:
+        _save_timing_cache(config, path)
+    except (OSError, RuntimeError) as exc:  # a write failure, or TensorRT failing to serialize
+        logger.warning("Cannot save TensorRT timing cache %s (%s); the next rebuild will time afresh", path, exc)
+    return blob
+
+
+def _save_timing_cache(config: Any, path: Path) -> None:
+    """Write the config's timing cache to ``path`` atomically: two GPUs may build at once."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(bytes(config.get_timing_cache().serialize()))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def label_free_trt_cache_dir(ckpt_path: str | Path) -> Path:
