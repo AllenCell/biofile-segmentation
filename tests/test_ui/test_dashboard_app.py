@@ -32,6 +32,7 @@ from bfs2.analytics.track_data import (
 from bfs2.analytics.track_plots import ChartSpec
 from bfs2.ui.dashboard.app import (
     BIN_MODES,
+    DEFAULT_MAX_OBJECTS,
     DEFAULT_MAX_TRACKS,
     DEFAULT_PRESET_NAME,
     EXPORT_FORMATS,
@@ -85,6 +86,7 @@ from bfs2.ui.dashboard.app import (
     click_point_xy,
     click_to_track_and_timepoint,
     debug_env_enabled,
+    default_chart_controls,
     default_unified_layout,
     default_unified_panels,
     dual_axis_for_y,
@@ -96,6 +98,7 @@ from bfs2.ui.dashboard.app import (
     fit_result_text,
     format_mp4_status,
     global_panel_defaults,
+    grid_items_match_panels,
     kpi_cards_data,
     layout_from_view_config,
     lineage_click_to_group,
@@ -122,6 +125,7 @@ from bfs2.ui.dashboard.app import (
     numeric_filters_from_preset,
     numeric_filters_from_view_config,
     numeric_filters_to_preset,
+    object_count_text,
     outlier_export_filenames,
     panel_classifier_options,
     panel_classifiers_from_config,
@@ -209,6 +213,33 @@ def _make_store(root: Path) -> TrackDataStore:
             "object_id": [1, 1, 2, 2],
             "predicted_class": ["G1", "S", "G1", "M"],
             "confidence": [0.9, 0.8, 0.7, 0.95],
+        }
+    ).to_csv(cls / "predictions.csv", index=False)
+    return TrackDataStore(discover_sources(root))
+
+
+def _make_untracked_store(root: Path) -> TrackDataStore:
+    """A fixed single-timepoint project: features + predictions, no tracked/ results."""
+    feat = root / "features"
+    feat.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "scene_id": ["S0"] * 3,
+            "timepoint": [0, 0, 0],
+            "object_id": [1, 2, 3],
+            "volume": [10.0, 20.0, 30.0],
+            "area": [1.0, 2.0, 3.0],
+        }
+    ).to_parquet(feat / "features.parquet")
+    cls = root / "classifier_predictions" / "m1"
+    cls.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "scene_id": ["S0"] * 3,
+            "timepoint": [0, 0, 0],
+            "object_id": [1, 2, 3],
+            "predicted_class": ["G1", "S", "M"],
+            "confidence": [0.9, 0.8, 0.7],
         }
     ).to_csv(cls / "predictions.csv", index=False)
     return TrackDataStore(discover_sources(root))
@@ -519,6 +550,104 @@ def test_track_count_text_capped_hints_to_raise_limit():
 
 
 @pytest.mark.unit
+def test_query_for_spec_untracked_scene_returns_every_object(tmp_path):
+    # No tracking LUT: the track-keyed query found nothing and every chart was blank.
+    store = _make_untracked_store(tmp_path)
+    spec = build_chart_spec("line", "area", "volume", "predicted_class", "(none)")
+    df = query_for_spec(store, spec, "S0", None)
+    assert sorted(df["object_id"]) == [1, 2, 3]
+    assert df["track_id"].isna().all()
+    assert {"area", "volume", "predicted_class"}.issubset(df.columns)
+
+
+@pytest.mark.unit
+def test_query_for_spec_untracked_scene_threads_filter_spec(tmp_path):
+    store = _make_untracked_store(tmp_path)
+    spec = build_chart_spec("scatter", "area", "volume", "predicted_class", "(none)")
+    fspec = FilterSpec(classes=("G1", "M"))
+    df = query_for_spec(store, spec, "S0", None, filter_spec=fspec)
+    assert sorted(df["predicted_class"]) == ["G1", "M"]
+
+
+@pytest.mark.unit
+def test_query_for_spec_untracked_line_renders_points(tmp_path):
+    # The line builder groups by track and drops NULL ids; untracked rows must
+    # still draw (as points) rather than an empty figure.
+    from bfs2.analytics.track_plots import build_figure
+
+    store = _make_untracked_store(tmp_path)
+    spec = build_chart_spec("line", "area", "volume", "(none)", "(none)")
+    fig = build_figure(query_for_spec(store, spec, "S0", None), spec)
+    assert len(fig.data) == 1
+    assert fig.data[0].mode == "markers"
+    assert len(fig.data[0].x) == 3
+
+
+@pytest.mark.unit
+def test_query_for_spec_untracked_bar_groups_by_x(tmp_path):
+    # With Color by cleared, bars group by track id; all-null ids would drop every bar.
+    from bfs2.analytics.track_plots import build_figure
+
+    store = _make_untracked_store(tmp_path)
+    spec = build_chart_spec("bar", "predicted_class", "volume", "(none)", "(none)")
+    fig = build_figure(query_for_spec(store, spec, "S0", None), spec)
+    assert sorted(fig.data[0].x) == ["G1", "M", "S"]
+    # With a Color by set, X still decides the bars; the class only splits them.
+    spec = build_chart_spec("bar", "area", "volume", "predicted_class", "(none)")
+    fig = build_figure(query_for_spec(store, spec, "S0", None), spec)
+    assert sorted(x for trace in fig.data for x in trace.x) == [1.0, 2.0, 3.0]
+    # A features-only project has an all-null class column; the bars must survive it.
+    df = query_for_spec(store, spec, "S0", None).assign(predicted_class=None)
+    fig = build_figure(df, spec)
+    assert sorted(x for trace in fig.data for x in trace.x) == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.unit
+def test_default_chart_controls_tracked_opens_line_over_timepoint():
+    assert default_chart_controls(["timepoint", "volume"], ["volume"], "volume", tracked=True) == (
+        "line",
+        "timepoint",
+    )
+
+
+@pytest.mark.unit
+def test_default_chart_controls_untracked_opens_feature_scatter():
+    cols = ["timepoint", "object_id", "volume", "area"]
+    assert default_chart_controls(cols, ["volume", "area"], "volume", tracked=False) == ("scatter", "area")
+
+
+@pytest.mark.unit
+def test_default_chart_controls_untracked_single_feature_falls_back_to_timepoint():
+    assert default_chart_controls(["timepoint", "volume"], ["volume"], "volume", tracked=False) == (
+        "scatter",
+        "timepoint",
+    )
+
+
+@pytest.mark.unit
+def test_builtin_default_view_config_untracked_opens_table():
+    cfg = builtin_default_view_config(tracked=False)
+    assert [p["type"] for p in cfg["layout"]] == ["table"]
+    assert [p["type"] for p in panels_from_view_config(cfg)] == ["table"]
+
+
+@pytest.mark.unit
+def test_object_count_text_counts_and_flags_cap():
+    assert object_count_text(3) == "Showing 3 objects (no tracking results)"
+    assert "capped" in object_count_text(DEFAULT_MAX_OBJECTS)
+    assert object_count_text(None) == "Showing objects (no tracking results)"
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+def test_build_dash_app_untracked_defaults_to_feature_scatter(tmp_path):
+    store = _make_untracked_store(tmp_path)
+    app = build_dash_app(store, DashboardConfig(project_root=str(tmp_path), session_id="s"))
+    assert _find_component(app.layout, "dv-chart-type").value == "scatter"
+    assert _find_component(app.layout, "dv-x").value == "area"
+
+
+@pytest.mark.unit
 def test_track_count_text_explicit_selection_no_hint():
     text = track_count_text(1, 2102, explicit_selection=True)
     assert text == "Showing 1 of 2,102 tracks"
@@ -628,6 +757,14 @@ def test_table_columns_for_includes_keys_and_selected_y(tmp_path):
     assert "track_id" in cols
     assert "predicted_class" in cols
     assert cols[-2:] == ["volume", "area"]
+
+
+@pytest.mark.unit
+def test_table_columns_for_untracked_drops_empty_track_id(tmp_path):
+    store = _make_untracked_store(tmp_path)
+    cols = table_columns_for(store, "volume", tracked=False)
+    assert "track_id" not in cols
+    assert cols == ["scene_key", "timepoint", "object_id", "predicted_class", "volume"]
 
 
 # --------------------------------------------------- F39/F40 classifier helpers
@@ -1753,6 +1890,14 @@ def test_table_row_limit_default_for_broad_selection():
 
 
 @pytest.mark.unit
+def test_table_row_limit_untracked_fetches_up_to_object_cap():
+    # The default untracked view is an object table; 500 rows would hide most of a plate.
+    assert table_row_limit(None, tracked=False) == DEFAULT_MAX_OBJECTS
+    # Stale track ids restored from a saved view must not lift it to the narrow-track limit.
+    assert table_row_limit([100], tracked=False) == DEFAULT_MAX_OBJECTS
+
+
+@pytest.mark.unit
 def test_get_table_page_returns_all_rows_for_isolated_track(tmp_path):
     # A single track with MORE timepoints than the default cap must come back in
     # full when the table-callback path lifts the limit via table_row_limit.
@@ -2187,6 +2332,15 @@ def test_remove_panel_unknown_id_is_noop():
 def test_panel_type_map_builds_lookup_and_skips_idless():
     panels = [{"id": "p1", "type": "scatter"}, {"type": "box"}, {"id": "p3"}]
     assert panel_type_map(panels) == {"p1": "scatter", "p3": "line"}
+
+
+@pytest.mark.unit
+def test_grid_items_match_panels_detects_a_dropped_rebuild():
+    panels = [{"id": "panel-chart"}, {"id": "panel-lineage"}, {"id": "panel-default-1", "type": "table"}]
+    # The launch race: the grid still has only the two primaries mounted.
+    assert not grid_items_match_panels(["panel-chart", "panel-lineage"], panels)
+    assert grid_items_match_panels(["panel-chart", "panel-lineage", "panel-default-1"], panels)
+    assert grid_items_match_panels([], [])
 
 
 @pytest.mark.unit
