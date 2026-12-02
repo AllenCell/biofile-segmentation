@@ -81,13 +81,13 @@ Mapping between CSV and CLI:
         ```bash
         bfs segment \
           --input-path /path/to/project/preprocessed/Raw_Crop/experiment_001_S0 \
-          --channel H2B \
+          --channel 1 \
           --model /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
           --diameter 30 \
           --flow-threshold 0.4 \
           --cellprob-threshold 0.0 \
           --min-size 100 \
-          --use-3d true \
+          --seg-nuclei-method 3d_flows \
           --output-dir /path/to/project \
           --gpu
         ```
@@ -98,7 +98,7 @@ Mapping between CSV and CLI:
         bfs pipeline \
           --input-path /data/experiment_001.nd2 \
           --output-dir /path/to/project \
-          --channels H2B,Membrane,BF \
+          --channels 0,1,2 \
           --nuclei-channel-index 0 \
           --voxel-xy-um 0.27 \
           --voxel-z-um 0.5 \
@@ -115,7 +115,8 @@ Mapping between CSV and CLI:
         bfs pipeline \
           --input-path /data/experiment_001.nd2 \
           --output-dir /path/to/project \
-          --channels H2B,Membrane,BF \
+          --channels 0,1,2 \
+          --nuclei-channel-index 0 \
           --seg-model-nuc /models/.../H2B_3D_best.pth \
           --save-params-csv /path/to/project/configs/captured.csv \
           --gpu
@@ -158,7 +159,8 @@ INPUT=/data/ci/sample.nd2
 bfs pipeline \
   --input-path "$INPUT" \
   --output-dir "$PROJECT" \
-  --channels H2B \
+  --channels 0 \
+  --nuclei-channel-index 0 \
   --seg-model-nuc /models/H2B_3D_best.pth \
   --stages preprocess,segment,features \
   --gpu
@@ -179,17 +181,20 @@ Same layout as the other workflows. See [GUI to Headless Batch](gui-to-batch.md#
 
 1. **Exit code is 0.** Check `$?` after each `bfs` command.
 2. **Capture file present** if you used `--save-params-csv` — open it and confirm the values are what you intended to pass.
-3. **Manifest hash matches your captured CSV.** This proves the run is reproducible from the captured CSV alone.
+3. **Provenance written.** Each stage writes `performance_reports/provenance_run/<scene>/provenance_<stage>_*.json`, which records the stage's `config_hash`.
 
 ---
 
 ## Troubleshooting
 
 **`bfs params` cannot find the flag I want**
-:   The parameter may be stage-scoped. Try `bfs params --stage <stage>` or `bfs params --search <substring>`. CLI flags are kebab-case versions of the CSV `snake_case` keys.
+:   The parameter may be stage-scoped. Try `bfs params --stage <stage>` or `bfs params --search <substring>`. CLI flags are kebab-case versions of the CSV `snake_case` keys. A flag that matches no parameter is accepted without an error and read by nothing, so a typo silently does nothing; check the `--save-params-csv` capture.
+
+**A channel name was ignored**
+:   Pass channel indices (`--channel 1`, `--channels 0,1`, `--nuclei-channel-index 1`), not names such as `H2B`; a name passed to `--channel` does not set the channel index.
 
 **Boolean flags not behaving as expected**
-:   Use `--flag true` or `--flag false` (Python Fire convention) rather than bare `--flag` / `--no-flag`.
+:   For parameter keys (anything `bfs params` lists), pass the value explicitly: `--seg-roi-enable true` / `--seg-roi-enable false`. For a command's own switches (`--gpu`, `--dry-run`, `--verbose`), a bare `--flag` means true and `--noflag` or `--flag=False` means false. `--no-gpu` does not work, and `--gpu false` passes the string `"false"`, not `False`.
 
 **Long argument list is unreadable**
 :   Either capture to a CSV with `--save-params-csv` and switch to [Single-File Pipeline](single-file-pipeline.md), or split the arguments across lines with backslashes (as in the examples above) and check the script into version control.
@@ -207,7 +212,8 @@ Same layout as the other workflows. See [GUI to Headless Batch](gui-to-batch.md#
 bfs pipeline \
   --input-path /data/bfs_sample/sample.nd2 \
   --output-dir /tmp/bfs_sample_direct \
-  --channels nuclei \
+  --channels 0 \
+  --nuclei-channel-index 0 \
   --stages preprocess,segment,features \
   --save-params-csv /tmp/bfs_sample_direct/configs/captured.csv \
   --gpu

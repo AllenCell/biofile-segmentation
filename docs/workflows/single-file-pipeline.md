@@ -62,27 +62,21 @@ Run the full BFS2 pipeline on **one** input file using a previously saved `proce
 
         The CSV provides every parameter; `--input-path` overrides the file. Add or drop stages with `--stages`.
 
-    3. **(Optional) Override one parameter from the command line.** Any direct-CLI flag overrides the CSV value. For example, to switch the segmentation model on a single run without editing the CSV:
+    3. **(Optional) Change one parameter for one run.** With `--params-csv`, the CSV is the only parameter source: other flags (such as `--seg-model-nuc`) and `--save-params-csv` are ignored. Copy the CSV, edit the copy, and point `--params-csv` at it:
 
         ```bash
+        cp /path/to/project/configs/processing_parameters.csv /path/to/project/configs/experiment_017.csv
+        # edit the seg_model_nuc row of experiment_017.csv, then:
         bfs pipeline \
-          --params-csv /path/to/project/configs/processing_parameters.csv \
+          --params-csv /path/to/project/configs/experiment_017.csv \
           --input-path /data/experiment_017.nd2 \
-          --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_v2/H2B_3D_v2.pth \
           --output-dir /path/to/project \
           --gpu
         ```
 
-    4. **(Optional) Capture the actually-used parameters.** `--save-params-csv` writes a snapshot of the merged configuration (CSV plus CLI overrides) so the run is reproducible later:
+        To drive every value from flags instead, drop `--params-csv` and use [Direct CLI](direct-cli.md), where `--save-params-csv` records what ran.
 
-        ```bash
-        bfs pipeline \
-          --params-csv /path/to/project/configs/processing_parameters.csv \
-          --input-path /data/experiment_017.nd2 \
-          --save-params-csv /path/to/project/configs/experiment_017_used.csv \
-          --output-dir /path/to/project \
-          --gpu
-        ```
+    4. **(Optional) Keep a record of the configuration.** The CSV you passed is the configuration; keep the edited copy next to the outputs. Each stage also writes a provenance JSON with its `config_hash` (see below).
 
     5. **Remote inputs (S3 / HTTPS).** Where supported by the reader, point `--input-path` at a remote URL:
 
@@ -99,23 +93,25 @@ Run the full BFS2 pipeline on **one** input file using a previously saved `proce
 
 ## Outputs
 
-Same layout as [GUI to Headless Batch](gui-to-batch.md#outputs), but for a single file. Look for outputs scoped by the input file's stem:
+Same layout as [GUI to Headless Batch](gui-to-batch.md#outputs), but for a single file. Per-scene folders are named after the input file's stem and scene:
 
 ```text
 /path/to/project/
   preprocessed/Raw_Crop/experiment_017_S0/
-  segmented/Raw_Crop_3d_flows/experiment_017_S0_masks.tif
-  features/experiment_017_S0_features.parquet
-  tracked/experiment_017_S0_tracks.parquet
-  manifests/experiment_017_S0_manifest.yaml
+  segmented/Raw_Crop_3d_flows/experiment_017_S0/
+  features/Raw_Crop_features.parquet
+  tracked/Raw_Crop_3d_flows_tracked/
+  performance_reports/provenance_run/experiment_017_S0/
 ```
+
+The preprocessing folder name (`Raw_Crop` here) follows the corrections that ran, and the features table is named after the features input source.
 
 ---
 
 ## Verify it worked
 
-1. **Manifest written.** A new `*_manifest.yaml` appears under `manifests/` keyed by the input file stem.
-2. **Same config hash as the source CSV** — the manifest's `config_hash` matches the hash recorded the last time you ran with this CSV. If they differ, a CLI override or a CSV edit changed the configuration.
+1. **Provenance written.** New `provenance_<stage>_*.json` files appear under `performance_reports/provenance_run/<stem>_S<n>/`.
+2. **Same config hash as before** — compare each file's `config_hash` with the one from the last run with this CSV. If they differ, the CSV was edited.
 3. **Object counts within expected range** — compare the parquet row count to a reference run on a similar file.
 
 ---
@@ -129,7 +125,7 @@ Same layout as [GUI to Headless Batch](gui-to-batch.md#outputs), but for a singl
 :   `--output-dir` was omitted, so BFS2 used the default `project/` in the current working directory. Always pass an absolute `--output-dir`.
 
 **CLI flag does not seem to override the CSV**
-:   Some CSV parameters are nested or stage-scoped; check the canonical name with `bfs params --search <keyword>` and pass the matching kebab-case flag (e.g. CSV `seg_model_nuc` becomes `--seg-model-nuc`).
+:   It does not: with `--params-csv`, only `--input-path`, `--dataset-csv`, `--output-dir`, `--stages`, `--gpu` and `--verbose` are honoured. Edit a copy of the CSV (step 3), or run without `--params-csv` as in [Direct CLI](direct-cli.md).
 
 **Reader fails on remote path**
 :   Not every reader supports remote byte-range reads. Download the file locally and retry, or open an issue with the file format.

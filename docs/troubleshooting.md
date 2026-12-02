@@ -31,13 +31,13 @@ CondaError: Downloaded bytes did not match Content-Length
 ```bash
 conda update -n base conda
 conda clean --all
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 ```
 
 **Solution 2: Use Mamba (Faster Solver)**
 ```bash
 conda install mamba -n base -c conda-forge
-mamba env create -f environment-bfs2.yml
+mamba env create -f install/environments/environment-bfs2.yml
 ```
 
 **Solution 3: Try Different Channels**
@@ -58,15 +58,15 @@ The following packages are incompatible:
 
 **Solution:**
 This is expected! BFS2 requires **two separate environments**:
-- `BFS-cp3` for Cellpose 3 (denoising only)
-- `BFS` for Cellpose 4 (main pipeline)
+- `bfs2-cp3` (conda) or `.venv-cp3` (installer) for Cellpose 3 (denoising only)
+- `bfs2` / `bfs2-gpu` (conda) or `.venv` (installer) for Cellpose 4 (main pipeline)
 
 Never try to install both versions in one environment.
 
 ```bash
 # Correct setup
-conda env create -f environment-cp3.yml  # CP3 environment
-conda env create -f environment-bfs2.yml  # CP4 environment
+conda env create -f install/environments/environment-cp3.yml  # CP3 environment
+conda env create -f install/environments/environment-bfs2.yml  # CP4 environment
 ```
 
 ### pip Installation Fails
@@ -78,7 +78,7 @@ ERROR: Could not find a version that satisfies the requirement
 
 **Solution 1: Update pip**
 ```bash
-conda activate BFS
+conda activate bfs2
 pip install --upgrade pip setuptools wheel
 ```
 
@@ -149,8 +149,9 @@ each is a real, separate cause:
    If this prints nothing, the toolchain isn't installed where setuptools expects — reinstall
    the Build Tools.
 
-**Quickest workaround:** install BFS2 with **Python 3.12**, which has prebuilt wheels for these
-dependencies and needs no compiler at all.
+**Quickest workaround:** use the standalone installer, which pre-installs prebuilt wheels for
+these dependencies and needs no compiler at all. (Python 3.12 is no longer an option for the
+main environment: `requires-python` is `>=3.13`.)
 
 ---
 
@@ -171,16 +172,16 @@ print(cellpose.__version__)
 conda info --envs
 
 # Activate correct environment
-conda activate BFS  # For main pipeline
+conda activate bfs2      # main pipeline (or bfs2-gpu)
 # OR
-conda activate BFS-cp3  # For denoising only
+conda activate bfs2-cp3  # Cellpose 3 denoising environment only
 ```
 
 ### Environment Not Found
 
 **Symptom:**
 ```
-EnvironmentLocationNotFound: Not a conda environment: BFS
+EnvironmentLocationNotFound: Not a conda environment: bfs2
 ```
 
 **Solution:**
@@ -189,39 +190,39 @@ EnvironmentLocationNotFound: Not a conda environment: BFS
 conda env list
 
 # Create missing environment
-conda env create -f environment-bfs2.yml
+conda env create -f install/environments/environment-bfs2.yml
 ```
 
 ### Switching Between Environments
 
-**Remember this workflow:**
+You do not switch environments by hand. Run everything from the main environment;
+denoising starts the Cellpose 3 environment as a subprocess. BFS2 finds it from
+`cp3_python` (an explicit interpreter path, which takes priority), otherwise from
+`cp3_env_type` (`venv` by default, or `conda`/`uv`) with `cp3_env_path` or
+`cp3_env_name` (`bfs2-cp3`). If denoising cannot start, set `cp3_python` to the
+CP3 interpreter (e.g. `.venv-cp3/bin/python` or
+`.venv-cp3\Scripts\python.exe` in an installer-based install).
 
 ```bash
-# 1. Denoising requires CP3 environment
-conda activate BFS-cp3
-python -m BFS.preprocessing.denoise --params_csv params.csv
-
-# 2. Everything else uses main environment
-conda activate BFS
-python -m BFS.segmentation.segment --params_csv params.csv
-python -m BFS.tracking.track --params_csv params.csv
+conda activate bfs2   # or the installer's .venv
+bfs pipeline input.nd2 --stages preprocess,segment,track,features
 ```
 
 ---
 
 ## Import Errors
 
-### ModuleNotFoundError: No module named 'BFS'
+### ModuleNotFoundError: No module named 'bfs2'
 
 **Symptom:**
 ```python
-import BFS
-# ModuleNotFoundError: No module named 'BFS'
+import bfs2
+# ModuleNotFoundError: No module named 'bfs2'
 ```
 
 **Solution 1: Install in Editable Mode**
 ```bash
-conda activate BFS
+conda activate bfs2
 cd /path/to/BFS
 uv pip install --system -e .
 ```
@@ -270,9 +271,9 @@ python -c "import cellpose; print(cellpose.__version__)"
 
 # Reinstall correct version
 pip uninstall cellpose
-pip install cellpose==4.0.7  # For BFS environment
+pip install "cellpose>=4.2.1.1,<5"  # main environment
 # OR
-pip install cellpose==3.0.11  # For BFS-cp3 environment
+pip install "cellpose>=3.1,<4.0"    # bfs2-cp3 environment
 ```
 
 ---
@@ -307,7 +308,7 @@ echo %CUDA_PATH%  # Windows
 
 **Solution 3: Reinstall PyTorch with CUDA**
 ```bash
-conda activate BFS-gpu
+conda activate bfs2-gpu   # or activate the installer's .venv
 
 # Uninstall existing PyTorch
 pip uninstall torch torchvision
@@ -375,30 +376,25 @@ RuntimeError: CUDA out of memory. Tried to allocate 2.00 GiB
 **Solutions:**
 
 **1. Reduce Batch Size**
-```python
-params["seg_batch_size"] = 8  # Instead of 32
-```
 
-**2. Reduce Workers**
-```python
-params["seg_workers"] = 2  # Instead of 6
-```
+`seg_batch_size` (default 32) is the segmentation memory dial; 8 fits a 12 GB card
+(see [Performance Benchmark](performance-benchmark.md#batch-size-seg_batch_size-the-memory-dial)).
 
-**3. Process Smaller Chunks**
-```python
-# Process timepoints individually
-for t in range(n_timepoints):
-    params["seg_timepoints"] = str(t)
-    run_segmentation(params)
-```
+**2. Reduce Concurrent GPU Tasks**
+
+Keep `seg_gpu_slots_per_device=1` (default). Each extra slot holds another model and
+batch on the same card.
+
+**3. Bound GPU memory for large volumes**
+
+`seg_memfix=upsample` upsamples the downsampled masks to full resolution in z-slabs
+sized from the GPU's free memory, and `alloc` releases the torch cache and CuPy pool
+between stages. Neither changes the masks. See [Volumes too large for memory](#system-runs-out-of-ram).
 
 **4. Use CPU Mode**
-```bash
-# Switch to CPU environment
-conda activate BFS  # Not BFS-gpu
 
-# CPU will be used automatically (slower but uses system RAM)
-```
+A CPU-only environment (`bfs2` instead of `bfs2-gpu`) runs on system RAM, much more
+slowly.
 
 **5. Clear GPU Cache**
 ```python
@@ -486,10 +482,15 @@ path = "C:/Users/data/file.nd2"
 ValueError: Could not read file: unsupported format
 ```
 
-**Solution 1: Install bioio Plugins**
+**Solution 1: Check which formats your install can read**
 ```bash
-pip install bioio-nd2 bioio-czi bioio-ome-tiff
+bfs formats
 ```
+ND2, CZI and OME-TIFF are read out of the box; `bfs formats` prints the exact
+`pip install` command for any plugin-backed format that is missing. Do not install
+`bioio-czi` to fix a CZI read: BFS2 reads CZI through pylibczirw, and the GPL
+`czi` extra is only needed for `gs://`/`az://` URLs (see
+[Optional: Zeiss CZI plugin support](installation.md#optional-zeiss-czi-plugin-support)).
 
 **Solution 2: Check File Integrity**
 ```bash
@@ -560,13 +561,10 @@ for z in range(data.shape[0]):
     # Process slice
 ```
 
-**Solution 2: Process Timepoints Individually**
-```python
-# Instead of loading full 4D volume
-for t in range(n_timepoints):
-    params["seg_timepoints"] = str(t)
-    run_segmentation(params)
-```
+**Solution 2: Use the bounded-memory paths**
+
+For a single volume too large for RAM, see
+[Volumes too large for memory](#system-runs-out-of-ram) (`seg_memfix`, `track_ooc`).
 
 ---
 
@@ -581,45 +579,29 @@ for t in range(n_timepoints):
 
 **Solutions:**
 
-**1. Adjust Diameter**
-```python
-# Measure cell diameter in pixels
-# Set seg_diameter to average diameter
+**1. Check voxel size and anisotropy**
 
-params["seg_diameter"] = 30.0  # Example
-```
+`voxel_xy_um`, `voxel_z_um` and the derived `anisotropy_ratio` must match the data;
+a wrong anisotropy distorts 3-D segmentation. Check them on the Load Data page.
 
 **2. Adjust Flow Threshold**
-```python
-# Lower = more cells detected (more false positives)
-# Higher = fewer cells detected (more false negatives)
 
-params["seg_flow_threshold"] = 0.4  # Default
-# Try 0.3-0.6 range
-```
+`seg_nuclei_flow_threshold` (default 0.0); the cell compartment has its own
+`seg_cell_*` keys.
 
 **3. Adjust Cell Probability Threshold**
-```python
-# Lower = more cells (more false positives)
-# Higher = fewer cells (more false negatives)
 
-params["seg_cellprob_threshold"] = 0.0  # Default
-# Try -2.0 to 2.0 range
-```
+`seg_nuclei_cellprob_threshold` (default 0.0). Lower finds more objects (more false
+positives); higher finds fewer.
 
 **4. Try Different Segmentation Method**
-```python
-# For 3D data, try different methods
-params["seg_method"] = "2d_stitched"  # Fast, good for most cases
-# OR
-params["seg_method"] = "3d"  # Slower, better for touching cells
-```
+
+`seg_nuclei_method`: `3d_flows` (default) or `2d_stitched` (per-plane, stitched with
+`seg_nuclei_stitch_threshold`).
 
 **5. Denoise First**
-```python
-params["denoise_enabled"] = "True"
-params["denoise_channels"] = "0"  # Channel to segment
-```
+
+`denoise_enabled=True`, `denoise_channels=0` (the channel to segment).
 
 ### Segmentation Crashes
 
@@ -630,14 +612,10 @@ Killed
 ```
 
 **Solution 1: Out of Memory**
-```python
-# Reduce memory usage
-params["seg_workers"] = 2
-params["seg_batch_size"] = 8
 
-# Or process timepoints individually (1-based indexing)
-params["seg_timepoints"] = "1-5"  # Process first 5 timepoints
-```
+Lower `seg_batch_size` (e.g. 8) and keep `seg_gpu_slots_per_device=1`. To test on a
+subset first, set `tp_range` (e.g. `1-5`). For one volume too large for RAM, see
+[Volumes too large for memory](#system-runs-out-of-ram).
 
 **Solution 2: Stack Overflow (Windows)**
 ```bash
@@ -697,18 +675,34 @@ print(f"RAM: {psutil.virtual_memory().percent}%")
 ```
 
 **2. Reduce Parallel Workers**
-```python
-params["seg_workers"] = 2  # Fewer parallel processes
-params["denoise_max_workers"] = 2
+
+Set these in the project's `processing_parameters.csv` (or on the matching GUI page):
+
+```text
+cpu_workers,4            # black reference / z-attenuation (default 8)
+gpu_slots_per_device,1   # concurrent preprocessing GPU tasks per device
+seg_gpu_slots_per_device,1
+feat_compute_workers,4   # feature extraction (default 8)
+feat_memory_limit,16     # feature-extraction memory budget in GB (default 32)
+track_workers,4          # tracking (default 8)
 ```
 
-**3. Process in Chunks**
-```python
-# Process timepoints individually instead of all at once
-for t in range(n_timepoints):
-    params["seg_timepoints"] = str(t)
-    run_segmentation(params)
-```
+**3. Volumes too large for memory (100+ Gvox)**
+
+- **Segmentation:** `seg_memfix` turns on the bounded-memory Cellpose 3-D path. It is
+  a comma-separated list of tokens (empty = off); every token leaves the masks bitwise
+  unchanged. `ooc` runs 3-D flows segmentation out of core on a scratch disk, with host
+  RAM bounded by `seg_ooc_ram_gb` (empty = 16) and scratch at `seg_ooc_dir` (empty = a
+  local disk with room; about 21 bytes per downsampled voxel). `band` bounds a regular
+  in-memory run by `seg_band_ram_gb`. The full token list is in
+  `bfs2/segmentation/memfix.py`; the `BFS_SEG_MEMFIX` environment variable overrides the
+  CSV value.
+- **Tracking:** `track_ooc=True` reads each frame a z-slab at a time, so memory follows
+  the number of objects, not voxels; `track_ooc_ram_gb` (default 8) bounds the slabs.
+  Tracks, lineage and tracked masks are the same as without it.
+- **OME-Zarr conversion** streams each volume in z-slabs under one process-wide RAM
+  budget, so a large volume lowers parallelism instead of running out of memory. No
+  setting is needed.
 
 **4. Use Lazy Loading**
 ```python
@@ -776,35 +770,29 @@ for file in files:
 
 **Solutions:**
 
-**1. Use GPU**
-```bash
-conda activate BFS-gpu
-# 5-10x speedup for segmentation
-```
+**1. Use the GPU and TensorRT**
 
-**2. Increase Parallel Workers**
-```python
-import os
-n_cores = os.cpu_count()
-params["seg_workers"] = n_cores - 2  # Leave 2 cores free
-```
+Check `python -c "import torch; print(torch.cuda.is_available())"` in the main
+environment. `seg_use_tensorrt` (default `True`), `seg_roi_enable` (default `True`) and
+`seg_downsample` (default `2`) are the largest segmentation levers; for denoise,
+`denoise_use_tensorrt`. See [Performance Benchmark](performance-benchmark.md) for
+measured speedups.
+
+**2. Denoise GPUs sit near idle**
+
+Cellpose 3's tiling and tile averaging run in NumPy on the CPU, so more GPU slots barely
+help on one device. `denoise_gpu_tiler=True` runs that work on the GPU instead (default
+`False`). The output matches Cellpose's to float32 rounding, not bit for bit, so do not
+switch it on partway through a time-lapse.
 
 **3. Use Simpler Segmentation Method**
-```python
-# Faster
-params["seg_method"] = "2d_stitched"
 
-# Slower but more accurate
-params["seg_method"] = "3d"
-```
+`seg_nuclei_method`: `2d_stitched` (faster) or `3d_flows` (default, slower, true 3-D).
 
 **4. Skip Unnecessary Steps**
-```python
-# Disable steps you don't need
-params["crop_enabled"] = "False"
-params["denoise_enabled"] = "False"
-params["black_ref_enabled"] = "False"
-```
+
+Preprocessing steps are off unless enabled: `crop_enabled`, `blackref_enabled`,
+`zatt_enabled`, `denoise_enabled` (all default `False`).
 
 **5. Profile Code**
 ```bash
@@ -842,8 +830,8 @@ streamlit: command not found
 
 **Solution:**
 ```bash
-conda activate BFS
-pip install streamlit>=1.28.0
+conda activate bfs2
+pip install "streamlit>=1.64"
 streamlit run BFS.py
 ```
 
@@ -874,8 +862,8 @@ del %USERPROFILE%\.streamlit\cache  # Windows
 # Terminal 1: Start Streamlit
 streamlit run BFS.py
 
-# Terminal 2: Run heavy processing
-python -m BFS.workflows.run_pipeline
+# Terminal 2: Run heavy processing headless
+bfs batch configs/processing_parameters.csv paths_csv/file_list.csv
 ```
 
 **Solution 2: Restart Streamlit**
@@ -994,7 +982,7 @@ pytest: command not found
 
 **Solution:**
 ```bash
-conda activate BFS
+conda activate bfs2
 uv pip install --system -r install/requirements/requirements-dev.txt
 pytest
 ```
@@ -1012,7 +1000,7 @@ ImportError: cannot import name 'run_crop'
 uv pip install --system -e .
 
 # Verify
-python -c "from BFS.preprocessing import crop; print('OK')"
+python -c "import bfs2; print(bfs2.__file__)"   # must point at your checkout
 ```
 
 ### GPU Tests Fail on CPU-Only System

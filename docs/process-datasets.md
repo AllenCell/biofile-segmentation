@@ -70,11 +70,14 @@ Equivalent explicit form: `--barcode 3500008771 --br-path '\\allen\...\br.nd2' -
 | `--base-params` | — | Tuned `processing_parameters.csv` to **remap per this plate's channel layout** (see §3). |
 | `--exclude-channel-names` | `Cam2 back,Dummy,EM B525/50` (the "empty" role set) | Channel **names** to drop as empty. |
 | `--channels` | — | Explicit `channels_to_process` (`all` or `0,1,3`); overrides name-exclusion. |
+| `--channels-scope` | `fl+bf` | Which roles land in the params CSV's `channels_to_process`: `fl+bf` (every non-empty channel) or `fl` (fluorescence only; brightfield stays in `Raw_Crop`). |
 | `--file-type` | `nd2,czi` | Which FMS file types count as positions (`--all` keeps everything). |
 | `--tp-start` / `--tp-end` | `1` / `1` | 1-based timepoint range written to every row (these plates are single-timepoint). |
 | `--select-first N` | all | Mark only the first N rows `selected=True` — handy for a small test run. |
+| `--limit N` | all | Cap the number of files returned from FMS. |
 | `--env` | `prod` | FMS environment (`prod`/`stg`/`dev`). |
 | `--dry-run-count` | off | Query + print counts/paths/channels, write nothing. |
+| `--python` | — | Re-run under an external Python that has FMS and `\\allen` access (for WSL2); also read from `$BFS_WIN_PYTHON`. |
 
 ### Filelist columns produced
 
@@ -215,7 +218,7 @@ python -m bfs2.tools.labelfree_train \
 - `--scope both` plans **per-barcode** models (one project each) **and** a **pooled** model (all projects together), for **both** compartments.
 - `--target beaker` emits the commands for the cluster instead of running locally; `--dry-run` previews only.
 - `--params-csv` copies the per-barcode params into each `<project>/configs/processing_parameters.csv` if missing — training reads it for `bf_channel_index` (input) and `nuclei_channel_index`/`cyto_channel_index` (target).
-- **Few-position plates:** `--test-split` defaults to `0.1`; on a 2–3 position plate that floors to **0** held-out volumes (metrics come back `None` and the ranking is trivial). Raise it (e.g. `--test-split 0.5`) so the split yields ≥1 test volume.
+- **Few-position plates:** `--test-split` defaults to `0.2`, and the held-out count is `round(n_volumes * test_split)`, so a 2-position plate gets **0** held-out volumes (metrics come back `None` and the ranking is trivial). Raise it (e.g. `--test-split 0.5`) so the split yields ≥1 test volume.
 - **Seg-eval bundle per candidate (on by default).** Every ranked candidate — each base checkpoint AND the auto from-scratch model — gets its own sub-folder with the full held-out validation bundle, identical to a single `bfs train_labelfree` run: `recipe.md`/`recipe.txt`/`run.sh` (the exact command that reproduces it), `training_report.*`, `config.yaml`, `loss_curve.png`, `z_profile.*`, and the seg-eval 3Ds (`accuracy_vs_iou.csv/.png`, `volumetric_object_eval.csv`, `accuracy_vs_depth_and_cnr.csv`, `accuracy_vs_zcentroid.*`, `accuracy_vs_cnr.*`) plus predicted stacks. So each candidate can be **validated on the held-out volumes**, not just compared on the regression ranking metric. Defaults to `--seg-eval-out-max-percentile 99.5` (the experiment recipe's white-point); pass `--no-seg-eval` for a faster ranking-only pass. Seg-eval needs the project's gold masks + a resolvable Cellpose model in the config.
 
 **Validated end-to-end** on the 2-position test plate (1 epoch, `--test-split 0.5`, seg-eval on): fine-tuning

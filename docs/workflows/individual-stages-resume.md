@@ -29,7 +29,7 @@ raw file ──> preprocess ──> segment ──> features ──> classify �
                                                                                           manifests/
 ```
 
-Each stage's output directory is the next stage's input directory. The CSV remembers the stage outputs so you can resume by skipping completed stages.
+Each stage's output directory is the next stage's input directory. `bfs batch` records every finished file and stage under `<project>/.checkpoints/`, so re-running it skips completed work.
 
 ---
 
@@ -37,11 +37,11 @@ Each stage's output directory is the next stage's input directory. The CSV remem
 
 | Stage | Subcommand | Reads from | Writes to |
 |---|---|---|---|
-| Preprocess | `bfs preprocess` | raw input file | `preprocessed/Raw_Crop/<stem>/` |
-| Segment | `bfs segment` | `preprocessed/Raw_Crop/<stem>/` | `segmented/Raw_Crop_3d_flows/` |
+| Preprocess | `bfs preprocess` | raw input file | `preprocessed/Raw_Crop/<stem>_S<n>/` |
+| Segment | `bfs segment` | `preprocessed/Raw_Crop/<stem>_S<n>/` | `segmented/Raw_Crop_3d_flows/<stem>_S<n>/` |
 | Features | `bfs features` | `segmented/...` + raw channels | `features/` |
 | Classify | `bfs classify` | `features/` | `classification/` |
-| Track | `bfs track` | `segmented/Raw_Crop_3d_flows/` | `tracked/` |
+| Track | `bfs track` | `segmented/Raw_Crop_3d_flows/` | `tracked/Raw_Crop_3d_flows_tracked/` |
 | Plugins | `bfs pipeline --stages plugins` | stage outputs in the project root | `plugin_output/<plugin_id>/` |
 | Postprocess | `bfs postprocess` | the project root | `ZarrOut/`, `manifests/` |
 
@@ -81,7 +81,7 @@ Each stage's output directory is the next stage's input directory. The CSV remem
         ```bash
         bfs segment \
           --input-path /path/to/project/preprocessed/Raw_Crop/experiment_001_S0 \
-          --channel H2B \
+          --channel 1 \
           --model /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
           --output-dir /path/to/project \
           --gpu
@@ -93,7 +93,7 @@ Each stage's output directory is the next stage's input directory. The CSV remem
         bfs features \
           --masks-dir /path/to/project/segmented/Raw_Crop_3d_flows \
           --raw-dir /path/to/project/preprocessed/Raw_Crop/experiment_001_S0 \
-          --channels H2B,Membrane \
+          --channels 0,1 \
           --output-dir /path/to/project \
           --gpu
         ```
@@ -111,9 +111,10 @@ Each stage's output directory is the next stage's input directory. The CSV remem
         ```bash
         bfs classify \
           --params-csv /path/to/project/configs/processing_parameters.csv \
-          --features-dir /path/to/project/features \
           --output-dir /path/to/project
         ```
+
+        The stage reads `cls_features_file` from the CSV, or the newest main features table in `<output-dir>/features/` when that row is empty.
 
     6. **Run plugins.** Plugins are not a standalone subcommand; run them as a stage of `bfs pipeline`. The plugins to run come from the `plugin_selected` row of the CSV (comma-separated for multiple). See [Plugins](../PLUGINS.md) for authoring and configuration:
 
@@ -137,17 +138,30 @@ Each stage's output directory is the next stage's input directory. The CSV remem
 
 ## Resume after a failure
 
-When `bfs batch` or `bfs pipeline` fails partway through, you do not need to start over.
+When `bfs batch` fails or is interrupted partway through, you do not need to start over.
 
-1. **Find the failed stage.** Check the manifests folder. The most recent successful stage produces a manifest entry; the next stage is the one that failed:
+1. **Re-run the same command.** `bfs batch` writes a marker under `<output-dir>/.checkpoints/<stage>/` for every file and stage it finishes. On a re-run with the same `--output-dir` it prints `Resuming from checkpoints` with a count per stage and skips the finished work:
 
     ```bash
-    ls -lt /path/to/project/manifests/ | head
+    bfs batch \
+      /path/to/project/configs/processing_parameters.csv \
+      /path/to/project/paths_csv/file_list.csv \
+      --output-dir /path/to/project \
+      --stages preprocess,segment,features,classify,track,plugins,postprocess \
+      --gpu
     ```
 
-    Open the latest `*_manifest.yaml` for the affected file. The `stages` list shows which stages completed.
+2. **Parameter edits re-run only the stage that reads them.** Each marker stores a hash of the parameters its stage reads. If you change, say, a tracking value and re-run, tracking runs again while finished preprocessing and segmentation are still skipped. Two cases need `--force` (below):
+    - **Downstream stages.** Changing a preprocessing or segmentation parameter re-runs that stage only; later stages that read its output keep their markers and are skipped. Force every downstream stage that should see the new output.
+    - **Markers written before this check existed.** A marker with no recorded hash is always honoured, so edits made after upgrading do not invalidate it. Force the affected stages when resuming such a run.
 
-2. **Re-run only the missing stages.** Use `--stages` to skip what is already done. If preprocessing and segmentation succeeded but features failed:
+3. **Force a re-run** of stages whose parameters did not change with `--force`, which clears the checkpoints of the selected stages first:
+
+    ```bash
+    bfs batch params.csv file_list.csv --output-dir /path/to/project --stages segment --force
+    ```
+
+4. **`bfs pipeline` and the single-stage commands do not checkpoint.** After a failed `bfs pipeline` run, pass only the stages that still need to run:
 
     ```bash
     bfs pipeline \
@@ -158,15 +172,13 @@ When `bfs batch` or `bfs pipeline` fails partway through, you do not need to sta
       --gpu
     ```
 
-3. **For batch runs**, the same `--stages` filter works. If only some files failed at the features stage, you can either re-run `bfs batch` with `--stages features,classify,track,plugins,postprocess` (it will quickly skip already-done outputs) or build a smaller `file_list.csv` containing only the failed files.
-
-> **Note:** The pipeline does not currently auto-detect which stages already finished — you select the stages explicitly. The manifest tells you what to pick.
+    Each stage writes `performance_reports/provenance_run/<scene>/provenance_<stage>_*.json` when it completes, which shows how far the run got.
 
 ---
 
 ## Outputs
 
-Each stage writes only its own output directory plus a stage entry in the per-file manifest. See [GUI to Headless Batch](gui-to-batch.md#outputs) for the full layout.
+Each stage writes only its own output directory plus a provenance JSON under `performance_reports/provenance_run/`. See [GUI to Headless Batch](gui-to-batch.md#outputs) for the full layout.
 
 ---
 
@@ -175,10 +187,10 @@ Each stage writes only its own output directory plus a stage entry in the per-fi
 | Stage | Check |
 |---|---|
 | Preprocess | Per-file folder exists under `preprocessed/Raw_Crop/`; expected channel TIFFs are present. |
-| Segment | Mask TIFF in `segmented/Raw_Crop_3d_flows/`; opens in napari; `np.unique(mask).size > 1`. |
+| Segment | `*_cp_masks.tif` files in `segmented/Raw_Crop_3d_flows/<stem>_S<n>/`; open in napari; `np.unique(mask).size > 1`. |
 | Features | Parquet/CSV in `features/` with one row per object per timepoint. |
-| Classify | Predictions parquet in `classification/`; column count matches expected classes. |
-| Track | Tracks parquet in `tracked/` with `track_id` column; `track_id.nunique()` looks reasonable. |
+| Classify | `classification/predictions.csv` exists; its classes match the model's. |
+| Track | `tracked/<masks>_tracked/<scene>_C<ch>/` holds the tracked masks and `tracking_data.json`; the track count looks reasonable. |
 | Plugins | Each selected plugin wrote a folder under `plugin_output/<plugin_id>/`; expected artifacts (CSV / TIFF / Zarr) are present and a plugin entry appears in the manifest. |
 | Postprocess | OME-Zarr opens in napari-ome-zarr; manifest yaml validates. |
 

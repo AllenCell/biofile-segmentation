@@ -10,7 +10,23 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | `bfs2-cli` | `bfs2.cli_launcher:main` | Same as `bfs`, but launches with a guaranteed environment activation (used by the standalone installer's `bfs2-cli.bat` / `bfs2-cli.sh`) |
 | `bfs2-ui` | `bfs2.ui.streamlit_launcher:main` | Launch the Streamlit GUI |
 
-`bfs` covers everything below. `bfs --help` lists the top-level subcommands; the most important are `preprocess`, `segment`, `track`, `features`, `classify`, `pipeline`, `postprocess`, `batch`, `service`, `info`, `version`, `profile-timing` (measured ND2/CZI timelapse intervals), `presets` (validated recipes), `analytics` (catalog), `query` (legacy per-project SQL), and `beaker` (cluster spec/submit).
+`bfs` covers everything below. `bfs --help` lists the top-level subcommands and `bfs <command> --help` prints one command's flags. Command names are accepted with dashes or underscores (`bfs profile-timing` and `bfs profile_timing` are the same command).
+
+### Command index
+
+| Group | Commands |
+|---|---|
+| Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`) |
+| Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `tune grid/analyze` |
+| Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects) |
+| Training | `train`, `train_sweep` (Cellpose), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
+| Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
+| luxar (Gaussian splats) | `luxar_tracks`, `luxar_qc` |
+| Feature catalog | `analytics list/register/unregister/tag/untag/tags/export_training_set`, `query` (per-project SQL) |
+| Cluster | `beaker spec/train_spec/hello/submit/status` |
+| System | `info`, `version`, `formats` (readable microscope formats), `service` (REST API), `tools_path` (workflow wrapper scripts), `assistant_mcp` (the Claude assistant's tools over stdio) |
+
+Each is described below or in the page it links to.
 
 ## Portable training examples
 
@@ -60,7 +76,7 @@ bfs params
 bfs params --stage segment
 bfs params --stage preprocessing
 bfs params --stage track
-bfs params --stage postprocessing
+bfs params --stage postprocess
 
 # Search across all stages
 bfs params --search cellpose
@@ -85,8 +101,10 @@ Common aliases are also supported for readability:
 | `--denoise` | `denoise_enabled` |
 | `--search-radius` | `track_search_radius` |
 | `--masks-dir` | `track_masks_folder` |
-| `--xy-chunk` | `pp_xy_chunk` |
-| `--z-chunk` | `pp_z_chunk` |
+| `--xy-chunk` | `post_xy_chunk` |
+| `--z-chunk` | `post_z_chunk` |
+
+A flag that matches no registered parameter is not rejected: it is stored under its own name and nothing reads it. Check unfamiliar names with `bfs params --search <name>` before relying on them, and confirm the run with `--save-params-csv`.
 
 ---
 
@@ -157,8 +175,8 @@ bfs segment \
   --channel 1 \
   --seg-run-nuclei true \
   --seg-run-cyto true \
-  --seg-nuclei-channel-index 1 \
-  --seg-cyto-channel-index 0 \
+  --nuclei-channel-index 1 \
+  --cyto-channel-index 0 \
   --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
   --seg-model-cyto /models/segmentation_models/Nikon_40x_WI/cell/CAAX_3D_best/CAAX_3D_best.pth \
   --seg-nuclei-method 3d_flows \
@@ -215,8 +233,11 @@ bfs train \
 | Flag | Purpose |
 |------|---------|
 | `--dataset-dirs` | Comma-separated directories of paired image/mask TIFFs (pooled). |
+| `--masks-dir` | Separate ground-truth mask tree in the BFS layout (e.g. `.../segmented/<variant>_3d_flows`); each image is found in a dataset dir at the same scene subpath and stem. Empty = masks sit next to the images. |
+| `--channel` | Keep only files whose name carries `_C<n>_`. `-1` (default) reads `nuclei_channel_index` (or `cyto_channel_index` for `cell`) from each dataset dir's project. |
 | `--compartment` | `nuclei` (single image) or `cell` (nuclei+cell composited). |
 | `--base-model` | Built-in (`cpsam`, `cpsam_v2`, `cpdino`, `cpdino-vitb`) or a custom model path. |
+| `--base-models` | Compare several base models on the same staged set (comma-separated, or `all`); writes `model_sweep_results.csv`. |
 | `--model-name` | Name for the saved fine-tuned model. |
 | `--anisotropy` | Z/XY spacing ratio; governs YZ/XZ plane resampling. |
 | `--planes` | Planes to slice (default `YX,YZ,XZ`). |
@@ -229,7 +250,9 @@ bfs train \
 | `--test-split` | Fraction of source volumes held out for evaluation. |
 | `--eval-mode` | `slice` (2D AP), `volume` (3D `do_3D` AP, with per-object depth/CNR breakdown), or `both`. |
 | `--n-epochs` / `--learning-rate` / `--weight-decay` / `--batch-size` | Training hyperparameters. |
-| `--gpu` / `--gpu-device` | Use GPU; select device index. |
+| `--gpu` / `--training-gpu-device` | Use GPU; device index for the training step. |
+| `--eval-gpu-devices` | Comma-separated GPU ids to spread evaluation (and `--base-models` runs) across; empty = the training device. |
+| `--reuse-staged` | Reuse slices already staged under `--output-dir` instead of re-slicing. |
 | `--dry-run` | Stage the dataset and write `training_set.csv` without training. |
 
 Learning-curve sweep (single-GPU training; independent per-size runs spread across `--gpu-devices`):
@@ -244,6 +267,31 @@ bfs train_sweep \
   --gpu-devices 0,1,2,3 \
   --output-dir /analysis/finetune
 ```
+
+### Label-free models (`bfs train_labelfree`, `bfs train_labelfree_select`)
+
+`bfs train_labelfree` trains or fine-tunes a brightfield-to-fluorescence model. In project mode
+(`--project-dirs` and/or `--training-csv`) the brightfield input and the `--compartment` target
+(`nuclei` or `cell`) are read from each project's `processing_parameters.csv`; `--fl-source` picks the
+`raw` or `preprocessed` target channel. `--init <ckpt>` fine-tunes from a checkpoint and
+`--init scratch` starts the default DynUNet from random weights. The output model directory
+(`<model_name>_epoch<NNN>.ckpt` plus `config.yaml`) is what label-free preprocessing loads.
+
+`bfs train_labelfree_select` fine-tunes each checkpoint in `--ckpts` (plus a from-scratch model unless
+`--include-scratch=False`) on the same data and split, spreads the runs over `--gpu-devices`, and ranks
+them by held-out quality (`--criterion`, default `pearson`) in
+`<output_dir>/training/<model_name>_selection/model_selection.csv`.
+
+```bash
+bfs train_labelfree --project-dirs /data/plates/P1,/data/plates/P2 --compartment nuclei \
+  --init /zoo/nuclei/anm.ckpt --output-dir /analysis/lf --model-name lf_nuclei
+bfs train_labelfree_select --project-dirs /data/plates/P1 --compartment cell \
+  --ckpts /zoo/cell/acm_v2.ckpt,/zoo/cell/acm_v3.ckpt --gpu-devices 0,1 --output-dir /analysis/lf
+```
+
+Both commands take many more flags (loss, augmentation, sampling, evaluation); `bfs train_labelfree --help`
+lists them, and [Label-free fine-tuning (nuclei)](workflows/training/labelfree-finetune-nuclei.md) walks
+through a full run.
 
 ---
 
@@ -388,6 +436,13 @@ bfs segment \
   --gpu
 ```
 
+Two segmentation keys change which masks come out for the same model and thresholds:
+
+- `seg_tile_grid` (default `anchored`) lays Cellpose tiles on a fixed lattice at absolute coordinates, so content that moves with its crop gets the same masks. `cellpose` restores Cellpose's own tiling over the ROI crop, which reproduces the masks of BFS releases from before `anchored` became the default. `--seg-tile-grid-halo true` (anchored only) also makes the masks independent of where the ROI is cut, at about 3x the network time.
+- `seg_boundary_mode` (default `none`) decides how nuclei and cell masks are reconciled: `shave` nuclei, `reassign` nuclei, `expand_cells` to contain their matched nuclei, or `none`.
+
+Use `--seg-nuclei-method 3d_flows` or `2d_stitched` to choose the method; `--use-3d` does not change it once `seg_nuclei_method` is set, which it always is in direct CLI mode.
+
 ### 4. Segmentation: nuclei + cell
 
 ```bash
@@ -396,8 +451,8 @@ bfs segment \
   --output-dir /analysis/experiment_001 \
   --seg-run-nuclei true \
   --seg-run-cyto true \
-  --seg-nuclei-channel-index 1 \
-  --seg-cyto-channel-index 0 \
+  --nuclei-channel-index 1 \
+  --cyto-channel-index 0 \
   --seg-nuclei-input-source "Raw Denoised" \
   --seg-cell-input-source "Fixed Offset Corrected" \
   --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
@@ -408,7 +463,6 @@ bfs segment \
   --seg-cell-cellprob-threshold 0.0 \
   --seg-cell-min-size 2000 \
   --seg-filter-cyto-by-nuclei true \
-  --seg-multichannel-input false \
   --gpu
 ```
 
@@ -423,7 +477,7 @@ bfs segment \
   --seg-structure-enable true \
   --seg-structure-input-source "Raw (no preprocessing)" \
   --seg-structure-channel-index 0 \
-  --seg-nellie-label-level organelle \
+  --seg-structure-model nellie \
   --seg-nellie-device auto \
   --seg-nellie-low-memory false \
   --seg-nellie-filter-min-radius-um 0.25 \
@@ -470,22 +524,35 @@ bfs params --search cp_
 
 ### 7. Classification
 
+The classify stage reads the `cls_*` keys, so pass the model, its type and (optionally) the
+features table under those names:
+
 ```bash
 bfs classify \
-  --features-path /analysis/experiment_001/features/experiment_001_features.parquet \
+  --features-path /analysis/experiment_001/features/Raw_Crop_features.parquet \
+  --cls-features-file /analysis/experiment_001/features/Raw_Crop_features.parquet \
+  --cls-model-file /models/classification/EMT_classifier/classifier.pkl \
+  --cls-model-type random_forest \
   --output-dir /analysis/experiment_001 \
-  --classification-model-dir /models/classification \
-  --classification-model /models/classification/EMT_classifier/classifier.pkl \
-  --classifier-type random_forest \
   --gpu
 ```
 
-Classification model discovery supports top-level `.pkl` files and one-level nested `name/classifier.pkl` layouts under `classification_model_dir`.
+`--features-path` is required in direct mode but only names the input; the stage itself reads
+`cls_features_file`, and when that is empty it takes the newest main features table in
+`<output-dir>/features/`. Predictions are written to `classification/predictions.csv`. The
+`--model-path`, `--annotations-path` and `--classifier-type` flags are stored under keys the stage does
+not read, so use `--cls-model-file`, `--cls-annotations-file` and `--cls-model-type` instead.
+
+The GUI discovers classifier models as top-level `.pkl` files and one-level nested `name/classifier.pkl`
+layouts under `classification_model_dir`; on the command line pass the resolved file.
+
+To train one classifier pooled across several projects, see `bfs classify_multi` under
+[More commands](#more-commands).
 
 List classification keys:
 
 ```bash
-bfs params --stage classify
+bfs params --stage classification
 bfs params --search classification
 bfs params --search classifier
 ```
@@ -509,7 +576,6 @@ bfs track \
   --track-mitosis-detection true \
   --track-allow-division true \
   --track-output-format csv \
-  --track-save-visualization true \
   --voxel-xy-um 0.16 \
   --voxel-z-um 0.5 \
   --gpu
@@ -529,30 +595,35 @@ bfs params --search mitosis
 ```bash
 bfs postprocess \
   --project-dir /analysis/experiment_001 \
-  --pp-enabled true \
-  --pp-output-dir ZarrOut \
+  --output-dir-name ZarrOut \
+  --post-chunk-mode fixed \
   --xy-chunk 1024 \
   --z-chunk 64 \
   --clevel 1 \
   --threads 8 \
   --workers 8 \
   --zarr-format 2 \
-  --pp-channel-pattern '_C(\\d+)_' \
-  --pp-time-pattern '_T(\\d+)' \
-  --pp-include-images true \
-  --pp-include-masks true \
+  --post-include-image-folders true \
+  --post-include-mask-folders true \
   --manifest-format yaml \
   --manifest-name experiment_001 \
-  --network-base '\\server\\share\\zarr_outputs' \
-  --copy-workers 8 \
-  --overwrite false
+  --network-base '\\server\share\zarr_outputs' \
+  --copy-workers 8
 ```
+
+The named flags write the `post_*` keys the stage reads (`--output-dir-name` is
+`post_output_dir_name`, `--xy-chunk` is `post_xy_chunk`, and so on); any other `post_*` key can be
+passed by its own name, as `--post-chunk-mode` and `--post-include-*` are above.
+`post_chunk_mode` defaults to `auto` (about 16 MB per chunk), in which case `--xy-chunk` / `--z-chunk`
+are not the chunk shape; set `fixed` to use them. `--enable-sharding` and `--shard-z-blocks` need
+`--zarr-format 3`. `--overwrite` replaces existing stores. With `--params-csv` the saved CSV supplies
+all of these and the flags are ignored.
 
 List postprocessing keys:
 
 ```bash
-bfs params --stage postprocessing
-bfs params --search pp_
+bfs params --stage postprocess
+bfs params --search post_
 bfs params --search zarr
 bfs params --search manifest
 ```
@@ -572,9 +643,13 @@ bfs pipeline \
   --input-path /data/experiment_001.nd2 \
   --output-dir /analysis/experiment_001 \
   --stages plugins \
-  --plugin-myplugin-enabled true \
+  --plugin-selected myplugin \
   --plugin-myplugin-threshold 0.5
 ```
+
+`plugin_selected` (comma-separated plugin names) decides which plugins the stage runs; the
+`plugin_<plugin_id>_*` keys are not registered, so `bfs params` does not list them. Each plugin's
+own documentation names its keys.
 
 List plugin-related keys present in the installed parameter schema:
 
@@ -608,7 +683,7 @@ bfs track --params-csv /path/to/project/configs/processing_parameters.csv
 bfs postprocess --params-csv /path/to/project/configs/processing_parameters.csv
 ```
 
-When `--params-csv` is supplied, the saved CSV is the parameter source. Direct CLI flags are ignored except for runtime routing arguments such as `--input-path`, `--dataset-csv`, `--output-dir`, `--stages`, `--gpu`, and `--verbose`.
+When `--params-csv` is supplied, the saved CSV is the parameter source. Direct CLI flags are ignored except for runtime routing arguments such as `--input-path`, `--dataset-csv`, `--output-dir`, `--stages`, `--gpu`, and `--verbose`; `--save-params-csv` is ignored too. To change one value for one run, copy the CSV and edit the copy.
 
 ### Precedence rules in CSV-backed mode
 
@@ -640,11 +715,11 @@ Examples of current parameter key families:
 | IO / project | `raw`, `input_mode`, `project_root`, `scene`, `tp_range`, `file_list_csv` |
 | Channels / metadata | `channel_count`, `ch0_name`, `nuclei_channel_index`, `voxel_xy_um`, `voxel_z_um`, `anisotropy_ratio` |
 | Preprocessing | `blackref_enabled`, `blackref_mode`, `br_path`, `zatt_enabled`, `zatt_z_model`, `denoise_enabled`, `label_free_enabled` |
-| Segmentation | `seg_run_nuclei`, `seg_run_cyto`, `seg_model_nuc`, `seg_model_cyto`, `cellpose_model_dir`, `cellpose_variant`, `seg_nuclei_method`, `seg_cell_method`, `seg_roi_enable`, `seg_structure_enable`, `seg_enable_merged` |
-| Features | `feat_channels`, `feature_output_format`, `cp_enable_intensity`, `cp_enable_texture`, `gpu_basic_enabled` |
-| Classification | `classification_model_dir`, `classification_model`, classifier-specific `cls_*` keys where enabled |
+| Segmentation | `seg_run_nuclei`, `seg_run_cyto`, `seg_model_nuc`, `seg_model_cyto`, `cellpose_model_dir`, `cellpose_variant`, `seg_nuclei_method`, `seg_cell_method`, `seg_tile_grid`, `seg_boundary_mode`, `seg_roi_enable`, `seg_structure_enable`, `seg_structure_model`, `seg_nellie_*`, `seg_enable_merged` |
+| Features | `feat_channels`, `feature_output_format`, `feat_cp_enabled`, `cp_enable_intensity`, `cp_enable_texture`, `feat_gpu_basic_enabled` |
+| Classification | `cls_model_type`, `cls_model_file`, `cls_features_file`, `cls_annotations_file`, `classify_use_gpu`, `classification_model_dir` (GUI model discovery) |
 | Tracking | `track_method`, `track_search_radius`, `track_physical_units`, `track_masks_folder`, `track_gap_frames`, `track_output_format`, `track_skip_existing` |
-| Postprocessing | `pp_enabled`, `pp_output_dir`, `pp_xy_chunk`, `pp_z_chunk`, `pp_network_path`, `pp_manifest_format` |
+| Postprocessing | `post_zarr_export`, `post_output_dir_name`, `post_chunk_mode`, `post_xy_chunk`, `post_z_chunk`, `post_zarr_format`, `post_network_base`, `post_manifest_format` |
 
 Direct CLI can export the effective parameter set:
 
@@ -683,11 +758,18 @@ Common options:
 | Option | Meaning |
 |---|---|
 | `--output-dir` | Project output root. Prefer an absolute path. |
-| `--stages` | Comma-separated stages. |
-| `--gpu` / `--no-gpu` | Enable or disable GPU execution where supported. |
+| `--stages` | Comma-separated stages, run in the order preprocess, segment, features, classify, track, plugins, postprocess. Default `preprocess,segment,features,classify,track`. |
+| `--gpu` / `--nogpu` | Enable or disable GPU execution where supported (`--gpu=False` also works; `--no-gpu` does not). |
 | `--verbose` | Print more detailed console output. |
-| `--shard-index` | Process one shard of the dataset, 0-based. |
-| `--num-shards` | Total number of dataset shards. |
+| `--shard-index` | Process one shard of the dataset, 0-based. Read from `BEAKER_REPLICA_RANK` when not set. |
+| `--num-shards` | Total number of dataset shards. Read from `BEAKER_REPLICA_COUNT` when not set. |
+| `--force` | Clear the completion checkpoints of the selected stages first, so they re-run instead of resuming. |
+
+`bfs batch` resumes on its own. Each finished file and stage writes a marker under
+`<output-dir>/.checkpoints/<stage>/`, and a re-run with the same output directory skips those, printing
+`Resuming from checkpoints` with a count per stage. A marker carries a hash of the parameters its stage
+reads, so editing one stage's own parameters re-runs that stage without discarding the others. `bfs pipeline` and the
+single-stage commands do not checkpoint.
 
 Manual sharding example:
 
@@ -713,6 +795,12 @@ bfs beaker spec params.csv dataset.csv \
 bfs beaker submit beaker-spec.yaml
 bfs beaker status <experiment_id>
 ```
+
+`bfs beaker hello --cluster <cluster> --budget <budget>` submits a hello-world job to check Beaker
+auth, workspace and cluster access before a real run. `bfs beaker submit --dry-run` validates a spec
+without submitting it. `bfs beaker train-spec "<bfs subcommand and flags>" --projects-source <dataset>
+--zoo-source <dataset>` writes a spec that runs a training command (for example `train_labelfree_select`)
+in the container instead of `bfs batch`. See [Docker and Beaker](docker-beaker.md).
 
 For local Docker:
 
@@ -754,7 +842,10 @@ cross-run queries. See `workflows/analytics.md` for full details.
 bfs analytics list                                 # all registered runs
 bfs analytics list --tag cohort:hela               # filter by tag
 bfs analytics register run_001 /path/to/features   # manual registration
-bfs analytics tag run_001 cohort:hela,batch:may    # add tags
+bfs analytics tag run_001 cohort:hela,batch:may    # add tags (--replace to overwrite)
+bfs analytics untag run_001 batch:may              # remove tags
+bfs analytics tags                                 # every tag and its runs
+bfs analytics unregister run_001                   # drop from the catalog (files are kept)
 bfs analytics export-training-set \
     --tag cohort:hela --output train.parquet \
     --union-mode by_name
@@ -769,7 +860,12 @@ By default the catalog lives at `~/.bfs2/catalog`. Resolution precedence
 4. `~/.bfs2/catalog` (default)
 
 The legacy per-project `bfs query` command remains available for ad-hoc SQL
-on a single project's features directory.
+on a single project's features directory:
+
+```bash
+bfs query project/ --sql "SELECT * FROM run_001 WHERE area > 100"
+bfs query project/ --run-id run_001 --limit 50 --output csv     # table (default), csv or json
+```
 
 ---
 
@@ -795,8 +891,10 @@ The store is `~/.bfs/memory` unless `BFS_MEMORY_DIR` names another folder; see
 
 ## Shipped recipes (training-guide examples)
 
-Each [training guide](workflows/training/index.md) has a shipped recipe bound to its
-example dataset (`s3://` inputs). `bfs recipes` lists, checks and prepares them:
+A shipped recipe binds a [training guide](workflows/training/index.md)'s settings to its example
+dataset (`s3://` inputs). The library in `bfs2/recipe_library/` currently holds one,
+`40x-spinning-disk-seg-track`, with status `draft`; the other guides do not have one yet.
+`bfs recipes` lists, checks and prepares them:
 
 ```bash
 bfs recipes list                                              # status, evidence, example data
@@ -1037,6 +1135,96 @@ luxar chooses a splat count by blind-spot cross-validation (`luxar gsplat cal`),
 which assumes noise is independent between voxels. On denoised input that
 assumption fails, and the held-out curve may never turn down. Pick the count by
 size or fidelity instead, and let `bfs luxar-qc` show whether dim nuclei survived.
+
+## More commands
+
+### `bfs run` - file list and batch in one step
+
+`bfs run` takes one multi-scene file (`--path`) or a skeleton CSV with a `path` column (`--paths-csv`),
+writes a fully populated file list (one row per scene, with 3D crop coordinates when cropping is on) to
+`<output-dir>/paths_csv/file_list_<timestamp>.csv` plus a `__filtered` copy holding only the scenes
+picked by `--selected` (comma-separated scene names or 0-based indices; all scenes when omitted), and
+runs `bfs batch` on that copy. `--stages` defaults to the `bfs batch` default. Cropping follows
+`crop_enabled` from the params CSV; `--crop` or `--nocrop` overrides it. `--dry-run` writes the file
+lists and stops.
+
+```bash
+bfs run --path movie.czi --selected "0,2" --params-csv params.csv --output-dir out/
+bfs run --paths-csv skeleton.csv --params-csv params.csv --output-dir out/ --crop
+bfs run --path movie.czi --params-csv params.csv --dry-run
+```
+
+### `bfs merge_fragments` - merge over-segmented nuclei in saved masks
+
+Works on label masks only (no Cellpose, no raw image). Input is one mask TIFF or a directory
+(`--glob`, default `*.tif`). With no `--output`, each result is written beside its input as
+`<stem>_merged.tif`; with an output directory, the original file names are kept there. The merge rules
+are tuned with `--relative-volume-pct`, `--contact-fraction-min`, `--sphericity-min`,
+`--cross-contact-*` and `--union-volume-max`; `--min-volume-abs` / `--min-volume-rel` drop small labels
+after merging. `--audit-csv` writes a per-pair audit table, `--workers` and `--gpu-devices` parallelise
+directory inputs, and `--compression zstd` compresses the output.
+
+```bash
+bfs merge_fragments /analysis/exp/segmented/Raw_Crop_3d_flows/exp_S0 \
+  --output /analysis/exp/segmented/Raw_Crop_3d_flows_merged/exp_S0 --audit-csv --compression zstd
+```
+
+`bfs merge_fragments --help` lists every rule threshold with its rationale.
+
+### `bfs review_sheets` - review exported contact sheets
+
+Opens the contact-sheet review window for a `contact_sheet_index.csv` from an export. Corrections are
+appended to a new datetime-stamped annotation file; the annotations file you pass is never modified.
+`--raw-dir` and `--mask-dir` enable the "open in napari" button; `--wait` blocks until the window
+closes.
+
+```bash
+bfs review_sheets exports/contact_sheet_index.csv annotations.json --reviewer jdoe
+```
+
+### `bfs align` - bead camera/channel alignment
+
+Fits a transform (`--transform affine` by default, or `translation`) from a bead image that maps each
+channel onto the reference camera, applies it to the denoised TIFFs, and crops every preprocessing
+output to the common valid field of view. Channel roles come from image metadata; set
+`--ref-camera-channels` / `--ref-channel` when they are not recognised.
+
+```bash
+bfs align --project-root /data/plates
+bfs align --project-root /data/plates --barcodes 3500008771 --dry-run
+bfs align --project-root /data/plates --transform translation --no-qc
+```
+
+### `bfs classify_multi` - one classifier across several projects
+
+Checks prerequisites, assembles the pooled training set, measures leave-one-plate-out accuracy, and
+applies per-batch normalisation only when that measurement calls for it (`--batch-normalize auto`).
+`--measure-only` reports the measurement without saving the model.
+
+```bash
+bfs classify_multi --measure-only --projects "/proj/3500008816,/proj/3500008817"
+bfs classify_multi --projects "/proj/a,/proj/b" --output /models/pooled.pkl
+```
+
+### `bfs tune` - parameter sweeps and checks
+
+`bfs tune grid <params_csv> <dataset_csv> --stage segment --grid "param_a=1,2; param_b=3,4"` sweeps one
+stage (`segment` or `features`) and ranks the combinations; `bfs tune analyze <params_csv>` reports
+missing headless-required values, metadata mismatches and empty outputs, and exits 1 on any error.
+See [Pipeline tuning](pipeline-tuning.md).
+
+### System commands
+
+| Command | What it does |
+|---|---|
+| `bfs info` | Print the BFS2 version and system information. |
+| `bfs version` | Print the BFS2 version. |
+| `bfs formats` | List the microscope formats this install can read. |
+| `bfs service --host 127.0.0.1 --port 8000` | Start the REST API (`--workers`, `--reload`). Binding anything other than loopback requires `BFS_API_KEY`, which clients send as the `X-API-Key` header. |
+| `bfs tools-path [--platform windows]` | Print where the numbered workflow wrapper scripts (`.bat` / `.sh`) live in this install. |
+| `bfs assistant_mcp --project <folder>` | Serve the Claude assistant's tools over stdio for a Claude Code session (see [Shipped recipes](#shipped-recipes-training-guide-examples)). |
+
+---
 
 ## Troubleshooting
 

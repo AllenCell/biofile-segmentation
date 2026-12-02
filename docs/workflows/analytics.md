@@ -67,6 +67,9 @@ bfs analytics tag run_001 cohort:hela,batch:2026-05
 bfs analytics tags                     # list all tags and members
 bfs analytics untag run_001 batch:2026-05
 
+# Remove a run from the catalog (its Parquet files are left in place)
+bfs analytics unregister run_001
+
 # Export a pooled training set for ML
 bfs analytics export-training-set \
     --output train.parquet \
@@ -165,7 +168,7 @@ exposed as the `analytics` extra).
 on runs whose feature sets do not overlap. Switch to `by_name` (NaN-fills) or
 broaden the column set.
 
-**`run_id ... is already registered with path ...`** — two runs share an ID
+**`run_id '...' is already registered with ...`** — two runs share an ID
 across projects. Pass `--force` (CLI) or `force=true` (API) to overwrite, or
 re-run with a different `run_id`.
 

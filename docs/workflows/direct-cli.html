@@ -14,7 +14,7 @@
       <a href="./home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Direct CLI (no CSV)</span>
-      <span class="version">v2.35.0</span>
+      <span class="version">v2.36.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · workflows</div>
@@ -126,13 +126,13 @@ bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"
 <p><strong>Segment a preprocessed folder.</strong></p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-path<span class="w"> </span>/path/to/project/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--channel<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channel<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--model<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--diameter<span class="w"> </span><span class="m">30</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--flow-threshold<span class="w"> </span><span class="m">0</span>.4<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--cellprob-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--min-size<span class="w"> </span><span class="m">100</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--use-3d<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seg-nuclei-method<span class="w"> </span>3d_flows<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu
 </code></pre></div>
@@ -142,7 +142,7 @@ bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--channels<span class="w"> </span>H2B,Membrane,BF<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1,2<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.27<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
@@ -158,7 +158,8 @@ bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--channels<span class="w"> </span>H2B,Membrane,BF<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1,2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/.../H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--save-params-csv<span class="w"> </span>/path/to/project/configs/captured.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu
@@ -197,7 +198,8 @@ bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"
 bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-path<span class="w"> </span><span class="s2">"</span><span class="nv">$INPUT</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span><span class="s2">"</span><span class="nv">$PROJECT</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--channels<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu
@@ -213,15 +215,17 @@ bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</s
 <ol>
 <li><strong>Exit code is 0.</strong> Check <code>$?</code> after each <code>bfs</code> command.</li>
 <li><strong>Capture file present</strong> if you used <code>--save-params-csv</code> — open it and confirm the values are what you intended to pass.</li>
-<li><strong>Manifest hash matches your captured CSV.</strong> This proves the run is reproducible from the captured CSV alone.</li>
+<li><strong>Provenance written.</strong> Each stage writes <code>performance_reports/provenance_run/&lt;scene&gt;/provenance_&lt;stage&gt;_*.json</code>, which records the stage's <code>config_hash</code>.</li>
 </ol>
 <hr />
 <h2 id="troubleshooting">Troubleshooting</h2>
 <dl>
 <dt><strong><code>bfs params</code> cannot find the flag I want</strong></dt>
-<dd>The parameter may be stage-scoped. Try <code>bfs params --stage &lt;stage&gt;</code> or <code>bfs params --search &lt;substring&gt;</code>. CLI flags are kebab-case versions of the CSV <code>snake_case</code> keys.</dd>
+<dd>The parameter may be stage-scoped. Try <code>bfs params --stage &lt;stage&gt;</code> or <code>bfs params --search &lt;substring&gt;</code>. CLI flags are kebab-case versions of the CSV <code>snake_case</code> keys. A flag that matches no parameter is accepted without an error and read by nothing, so a typo silently does nothing; check the <code>--save-params-csv</code> capture.</dd>
+<dt><strong>A channel name was ignored</strong></dt>
+<dd>Pass channel indices (<code>--channel 1</code>, <code>--channels 0,1</code>, <code>--nuclei-channel-index 1</code>), not names such as <code>H2B</code>; a name passed to <code>--channel</code> does not set the channel index.</dd>
 <dt><strong>Boolean flags not behaving as expected</strong></dt>
-<dd>Use <code>--flag true</code> or <code>--flag false</code> (Python Fire convention) rather than bare <code>--flag</code> / <code>--no-flag</code>.</dd>
+<dd>For parameter keys (anything <code>bfs params</code> lists), pass the value explicitly: <code>--seg-roi-enable true</code> / <code>--seg-roi-enable false</code>. For a command's own switches (<code>--gpu</code>, <code>--dry-run</code>, <code>--verbose</code>), a bare <code>--flag</code> means true and <code>--noflag</code> or <code>--flag=False</code> means false. <code>--no-gpu</code> does not work, and <code>--gpu false</code> passes the string <code>"false"</code>, not <code>False</code>.</dd>
 <dt><strong>Long argument list is unreadable</strong></dt>
 <dd>Either capture to a CSV with <code>--save-params-csv</code> and switch to <a href="single-file-pipeline.html">Single-File Pipeline</a>, or split the arguments across lines with backslashes (as in the examples above) and check the script into version control.</dd>
 <dt><strong>Different result than the GUI run</strong></dt>
@@ -235,7 +239,8 @@ bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</s
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--input-path<span class="w"> </span>/data/bfs_sample/sample.nd2<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--output-dir<span class="w"> </span>/tmp/bfs_sample_direct<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--channels<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--save-params-csv<span class="w"> </span>/tmp/bfs_sample_direct/configs/captured.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--gpu
@@ -256,6 +261,12 @@ bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</s
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/53a83eff209a218db046eb0032abb5afe45af0aa">53a83ef</a></td>
+            <td class="when">2026-10-08</td>
+            <td>docs: bring the README, roadmap and docs site up to date with v2.36</td>
+          </tr>
 
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
@@ -285,11 +296,11 @@ bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</s
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/direct-cli%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/direct-cli%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html&commit=53a83eff209a218db046eb0032abb5afe45af0aa" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/53a83eff209a218db046eb0032abb5afe45af0aa"><code>53a83ef</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

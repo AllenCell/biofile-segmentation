@@ -71,6 +71,18 @@ The CPU exercise uses reference masks, so **Cellpose segmentation, label-free in
 
 For the GUI, select a generated recipe project, import its completed parameter CSV and load its file list. Features and Track already point to the reference masks. Run the dry run first for the sorting exercise, then import its generated `configs/sorting_parameters.csv` to use the real predictions and selected nuclear centroids in Plugins. The spheroid preset explicitly selects extracted images, reference masks and plugin label outputs for local export; original multi-axis source TIFFs remain in `input/`.
 
+### Shipped recipes bound to real example data
+
+Separately from the synthetic packs, BFS ships recipes under `bfs2/recipe_library/<recipe>/`: a guide's processing settings bound to a real example dataset read from `s3://` or `https://` URLs, with the evidence its author recorded. `bfs recipes list` shows each one's status, run evidence and example data; `bfs recipes check <recipe>` reads the metadata of every input (exit 1 when one cannot be read); `bfs recipes prepare <recipe> <project>` writes `configs/processing_parameters.csv` and `paths_csv/file_list.csv` into a new project and prints the `bfs batch` command to run it.
+
+```bash
+bfs recipes list
+bfs recipes check 40x-spinning-disk-seg-track
+bfs recipes prepare 40x-spinning-disk-seg-track my-40x
+```
+
+Today the library holds one recipe, `40x-spinning-disk-seg-track`, with status **draft**: the guide's starter settings bound to its example ND2, not yet run to a validated result. Its input is readable with AWS credentials until the paper is published, and anonymously afterwards. See [the CLI reference](../../cli.md#shipped-recipes-training-guide-examples) for `bfs recipes draft` and `bfs recipes export`, which guide authors use to add or validate recipes.
+
 ### Moving from examples to real data
 
 The acquisition guides below use their general starter presets, whose channels and calibration must be filled from your own data. Keep the generated example CSVs specific to the example images. For public microscopy, [Allen Cell downloads](https://www.allencell.org/data-downloading.html) and the [Cell Feature Explorer](https://cfe.allencell.org/) provide source data and access instructions. [Cell Tracking Challenge datasets](https://celltrackingchallenge.net/datasets/) provide their own access and usage terms; they are not copied into these packs. Record the dataset version and license, verify axes and channels, and follow each recipe’s real-data verification checklist.
@@ -84,6 +96,8 @@ The acquisition guides below use their general starter presets, whose channels a
 5. For model-training recipes, use the processing preset to prepare data and the documented `bfs train_labelfree` commands to train. Hyperparameters are CLI arguments, not processing-CSV keys.
 6. Complete the recipe's verification checklist on your outputs, including a held-out scene when tuning or training. Preserve baseline results before a deliberate rerun.
 7. Record BFS/model versions, inputs, effective parameters, elapsed time, reviewed overlays, error counts, and unresolved limitations. Export the board record when reporting completion.
+
+Since 2.36.0, segmentation defaults to `seg_tile_grid=anchored`, which changes the masks. The recipe presets carry no `seg_tile_grid` row, so they get the new default; loading a CSV that has segmentation rows but no `seg_tile_grid` row logs a warning saying so. Measured results recorded in a guide before that release were segmented with Cellpose's own tiling; set `seg_tile_grid=cellpose` in the project CSV to reproduce them.
 
 The guides are implemented workflows. Dataset-specific performance remains something to measure: successful execution, a populated table, or a high object count does not by itself establish biological accuracy. New plugin measurements have analytic regression tests; real-data validation still uses the evidence described in each recipe.
 

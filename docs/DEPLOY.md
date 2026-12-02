@@ -166,6 +166,10 @@ install/install.bat --dev --python 3.13
 | No GPU | `-NoGpu` | `--no-gpu` | `--no-gpu` | Skip GPU dependencies |
 | Dev tools | `-Dev` | `--dev` | `--dev` | Include pytest, ruff, mypy |
 | Non-interactive | `-NoPrompt` | `--no-prompt` | `--no-prompt` | Skip all prompts |
+| No CP3 env | `-NoCp3` | `--no-cp3` | `--no-cp3` | Skip the Cellpose 3 denoising environment |
+| Models bundle | `-ModelsPath <dir\|zip>` | `--models <dir>` | `--models-path <dir\|zip>` | Copy a bundled models folder in |
+| System Python | `-SystemPython` | `--system-python` | — | Use the system Python instead of downloading one |
+| Python path | `-PythonPath <exe>` | `--python-path <exe>` | — | Use a specific Python executable |
 
 ## Post-Installation
 

@@ -114,7 +114,7 @@ The config drives every unattended decision. Annotated example (JSON has no comm
   "skip_done": true,                       // drop issues already marked bfs-done/-processing
 
   "params_csv": "/allen/aics/.../configs/processing_parameters.csv",  // REQUIRED, tuned base config
-  "stages": "preprocess,segment,features,track,postprocess",
+  "stages": "preprocess,segment,features,track,plugins,postprocess",
   "output_root": "/data/project",          // outputs land in <output_root>/<barcode>/
   "target": "local",                       // 'local' (bfs batch) or 'beaker' (bfs beaker spec)
   "file_types": "nd2,czi",                 // FMS file types that count as positions

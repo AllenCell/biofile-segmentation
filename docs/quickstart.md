@@ -14,26 +14,46 @@ This guide shows the recommended BFS2 workflow: configure interactively in the G
 
 ### 1. Launch the GUI
 
-```bash
-# Installed launcher
-bfs2-ui
+- **Windows installer:** open **BFS2** from the Start Menu or the Desktop shortcut the
+  installer creates.
+- **Installed launcher:** run `bfs2-ui`.
+- **Manual checkout:** run `streamlit run BFS.py`.
 
-# Or from a manual checkout
-streamlit run BFS.py
-```
-
-The GUI opens in your browser at `http://localhost:8501`.
+`bfs2-ui` (and the shortcuts, which start it) opens BFS2 in its own app window, using
+Microsoft Edge or else Chrome/Chromium, and falls back to your default browser when
+neither is installed. It serves on `http://localhost:8501`, or on a free port when 8501
+is taken. Set `BFS2_UI_WINDOW=tab` to get an ordinary browser tab instead. The Windows
+shortcuts also start a minimized console window; closing it stops the app.
+`streamlit run BFS.py` opens a browser tab at `http://localhost:8501`.
 
 ### 2. Configure and save parameters
 
-In the GUI:
+Start by choosing a **Project Root** in the sidebar (*Change project*): every page reads
+and writes `{project}/configs/processing_parameters.csv` there. **Home** then shows the
+current project and links to **Load Data**, **Learn & Examples** and **Visualize**.
 
-1. **Load Data** — choose the raw file, scene(s), timepoint range, channels, and optional crop.
-2. **Preprocess** — configure black reference subtraction, z-attenuation / photobleaching correction, denoising, and label-free prediction as needed.
-3. **Segment** — choose Cellpose/Nellie options, ROI detection, nuclei/cell targets, merged-object handling, and mask output options.
-4. **Features / Classify / Track** — choose feature channels, measurement sets, classifier inputs, and tracking constraints.
-5. **Postprocess** — configure OME-Zarr conversion, manifests, network copy, and plugins.
-6. **Save Parameters** — write the configuration to:
+Prefer to describe your data in plain language? The **Ask Claude** panel on Home sets up
+the pages for you and tests the settings on a small subset; see
+[Ask Claude to set up your analysis](claude-assistant.md).
+
+The sidebar lists the pages in order:
+
+1. **Load Data** — choose the raw file (or a CSV of paths), scene(s), timepoint range, channels, voxel sizes and optional crop; **Save & Mark Complete** when done.
+2. **Preprocess** — black reference subtraction, z-attenuation / photobleaching correction, denoising, and label-free prediction as needed.
+3. **Segment** — Cellpose/Nellie options, ROI detection, nuclei/cell targets, merged-object handling, and mask output options.
+4. **Features / Classify / Track** — feature channels and measurement sets, classifier training and prediction, and tracking constraints and corrective passes.
+5. **Plugins / Postprocess** — workflow-specific plugins, OME-Zarr conversion, manifests and network copy.
+6. **Visualize** — napari viewer, Quick Preview, exports, publication figures and the [Data Viewer](data-viewer.md).
+7. **Pipeline** — choose the input and the steps to run (or a preset), then **Save & Run Pipeline**; the *Progress* tab shows stage status.
+
+Each stage page can also run its stage directly. Runs execute as background jobs: they
+survive a page reload or a closed tab, and the sidebar's *Background jobs* list names
+each one with an **Open <page>** button to the page that shows it. Every stage runs with the parameters saved in the project
+CSV.
+
+**Save Parameters** — the sidebar's *Parameters* section has **Save** (and **Load**,
+**Export**, and *Import Parameters CSV*); the Pipeline page has **Save Parameters**. Both
+write the configuration to:
 
 ```text
 {project}/configs/processing_parameters.csv
@@ -229,3 +249,5 @@ Reduce crop size, timepoint range, workers, batch size, or concurrent GPU slots 
 2. Read [CLI Usage](cli.md) for all batch, CSV-backed, and direct argument-driven commands.
 3. Read [Parameter Guide](BFS2_Parameter_Guide.md) for parameter tuning.
 4. Read [Plugin System](PLUGINS.md) for custom postprocessing.
+5. Try a [training and example guide](workflows/training/index.md): the GUI's **Learn & Examples** page lists them, and `bfs examples prepare <folder> --recipe <guide>` writes a small synthetic example project for each.
+6. Read [Ask Claude to set up your analysis](claude-assistant.md) to let the GUI assistant inspect your data and set up the pages.
