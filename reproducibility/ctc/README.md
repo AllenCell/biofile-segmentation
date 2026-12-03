@@ -37,7 +37,7 @@ The drivers are shell scripts. Call them as `bash <script>` from this folder: a 
 
 | Item | Tier 1: committed tables (CPU) | Tier 2: processed outputs on VAST | Tier 3: full reprocessing |
 |---|---|---|---|
-| Figure S7 | `bfs-figures supp-figure-7`, 14 s; with the comparison: `verification/s7/tier1.sh` | `verification/s7/tier2_checks.sh` (CPU, about 3 min) and the `supp_figure_7` stager on the main `1f79d49aa` harness run `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7` (with `handoff.csv`; its CTC image and mask hard links were not copied, they are the public CTC data). The S7 run of record is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_s7_main_20261111`. Figures #30 staged it from the workstation copy, and #33 made the stager write the dataset the figure reads | Harness `run_bfs.sh ctc` (CPU by design) on the public CTC data (`original_scripts/data__CTC_download*.sh`); HOCT with `run_hoct.sh`; Beaker `s7_ctc`. All 38 sequences are needed |
+| Figure S7 | `bfs-figures supp-figure-7`, 14 s; with the comparison: `verification/s7/tier1.sh` | `verification/s7/tier2_checks.sh` (CPU, about 3 min) and the `supp_figure_7` stager on the main `1f79d49aa` harness run `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7` (with `handoff.csv`; its CTC image and mask hard links were not copied, they are the public CTC data). The S7 run of record is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_s7_main_20261111`. Figures #30 staged it from the workstation copy, and #33 made the stager write the dataset the figure reads | Harness `run_bfs.sh ctc` (CPU by design) on the public CTC data (`original_scripts/data__CTC_download*.sh`); HOCT with `run_hoct.sh`; Beaker `s7_ctc`. All 38 sequences are needed |
 
 **Published bytes at `FIGREPO_COMMIT`.** A tier-1 rebuild of this guide's items must give these sha256
 (PDF, AI and TIF bytes hold with the Windows Arial files the [README](../README.md#environments-fonts-and-gpu)
@@ -50,7 +50,7 @@ lists; another Arial or sans font gives different bytes with the same content). 
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For S7: `s7_ctc` was collected on 2026-11-10 as described below; its post step exited 1. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For S7: `s7_ctc` was collected on 2026-11-10 as described below; its post step exited 1. Those results have not been compared in this guide yet.
 
 BFS main is `1f79d49aa`: v2.41.0 plus one docs-only commit. This section covers Figure S7. Evidence is in
 `EVIDENCE.md`, last section. Where a later section calls `df2b8ce56`, `f30b1d277` or `d41ef7154` "current main",
@@ -96,7 +96,7 @@ Figures #27 (merged as `a503df4`, 2026-11-11) republished S7 on BFS main. On fig
 
 ### The reruns on main, and what changed since `df2b8ce56`
 
-- **A second run on `1f79d49aa`** is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7`, `run_s7.py all`, 2026-11-11. It used the same
+- **A second run on `1f79d49aa`** is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7`, `run_s7.py all`, 2026-11-11. It used the same
   harness through `guard.py`, tracking in `/home/derekt/envs/bfs2-t114`, and all 38 sequences scored fresh with
   `~/miniforge3/envs/bfs2`.
   - **Against the `df2b8ce56` rerun of 2026-10-30:** 9,531 of 9,569 output files are byte-identical. The other 38
@@ -107,18 +107,18 @@ Figures #27 (merged as `a503df4`, 2026-11-11) republished S7 on BFS main. On fig
   (`e8d1c047…` on main), and so are `scripts/train_tracking_scorer.py` and the shipped
   `bfs2/tracking/models/tracking_scorer.json` (`7c8158a6…`).
 - **Beaker.** The regen queue's `s7_ctc` ran on image v2.40.0 (`af631657c`, 2026-11-10): the same four changes and
-  the same aggregates (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_s7_ctc_v2.40.0/post_s7_score_r2`).
+  the same aggregates (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_s7_ctc_v2.40.0/post_s7_score_r2`).
   Its first post stopped on a link-model path that the report could not resolve. The second post
   (`post_s7_score_r2`) exited 0.
 
 ### `D:\BFS_tracking_figure` has moved
 
-On 2026-11-09 the folder went to the VAST archive, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`,
+On 2026-11-09 the folder went to the VAST archive, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`,
 and D: no longer has it. The `/mnt/d/BFS_tracking_figure` paths of this guide are now given at that folder; the
 recorded tables still name the D: path. For this package that affects four things:
 
 - **TRIC.** The two Fluo-N3DL-TRIC rows of `datasets.csv` record `ctc_root_published` as
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout`, which is where they were run, and it stays that way. Set `TRIC_ROOT` to
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout`, which is where they were run, and it stays that way. Set `TRIC_ROOT` to
   a copy instead: `D:\BFS_regen_inputs_20261111\CTC\heldout` and
   `D:\BFS_repro_main_20261111\_inputs\BFS_tracking_figure\CTC\heldout` hold one each, every file equal to
   `data_manifest.sha256`. Or download Fluo-N3DL-TRIC again (step 1). A scorer that reads `ctc_root_published`, such
@@ -136,7 +136,7 @@ recorded tables still name the D: path. For this package that affects four thing
 ### Checks run here (2026-11-12, CPU)
 
 - **`verification/s7/tier2_main.sh`.** It checks the S7 now published against its run
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier2_main_1f79d49aa.out`):
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier2_main_1f79d49aa.out`):
   - the four source score files equal the figures repo copies and `source_audit.json`;
   - `build_tables.py` on them, with the published HOCT and TRIF scores, reproduces `paired_scores.csv` exactly and
     `metric_summary.csv` to 3e-16;
@@ -151,15 +151,15 @@ recorded tables still name the D: path. For this package that affects four thing
 
 | Route | Tier | Status on `1f79d49aa` | Evidence |
 |---|---|---|---|
-| S7 build from frozen tables (`bfs-figures supp-figure-7`, `verification/s7/tier1.sh <figrepo> <figrepo>/figures`) at figures `a503df4` or later | 1 | valid_static | Expected `dca4a478…`, the #27 build record (built at `ba49365` from a clean tree). Not rebuilt here: no rebuilds while a figure freeze is considered. At `958e372ae` the same script gives the previous S7, `9e30fe8c…` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier1.out`) |
-| Tables from the run's scores (`verification/s7/tier2_main.sh`) | 1 | verified_on_main | PASS, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier2_main_1f79d49aa.out` |
-| BFS tracking + scoring (`run_bfs.sh ctc`, `score.sh bfs ctc`, `build_tables.py`) | 2 (harness) | verified_on_main | Two runs on 2026-11-11 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_s7_main_20261111`, the published one; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7`). Both give the published tables. Set `TRIC_ROOT` to a copy (above) |
+| S7 build from frozen tables (`bfs-figures supp-figure-7`, `verification/s7/tier1.sh <figrepo> <figrepo>/figures`) at figures `a503df4` or later | 1 | valid_static | Expected `dca4a478…`, the #27 build record (built at `ba49365` from a clean tree). Not rebuilt here: no rebuilds while a figure freeze is considered. At `958e372ae` the same script gives the previous S7, `9e30fe8c…` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier1.out`) |
+| Tables from the run's scores (`verification/s7/tier2_main.sh`) | 1 | verified_on_main | PASS, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier2_main_1f79d49aa.out` |
+| BFS tracking + scoring (`run_bfs.sh ctc`, `score.sh bfs ctc`, `build_tables.py`) | 2 (harness) | verified_on_main | Two runs on 2026-11-11 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_s7_main_20261111`, the published one; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7`). Both give the published tables. Set `TRIC_ROOT` to a copy (above) |
 | Beaker `s7_ctc` | 2 | verified_on_main | Ran 2026-11-10 on image v2.40.0, with the same four changes and the same aggregates as main. A new plan fails: its `CTCD` input (`/mnt/d/BFS_tracking_figure/CTC/heldout`) moved |
 | HOCT column (`run_hoct.sh`, `score.sh hoct`) | 2 | valid_static | Not rerun; the published HOCT runs stay the record. HOCT does not depend on BFS |
 | LODO models (`train_tracking_scorer.py label`, `train`) | 2 | valid_static | `train` was byte-identical on 2026-10-27, and the script is unchanged on main. `SHA256SUMS` 13/13 |
 | GUI | 2 | not_available | No CTC mode in the app ([No GUI path](#no-gui-path)) |
 | `bfs batch` / Beaker `bfs batch` step | 2 | not_available | Every CTC number comes from the harness |
-| Staging a run folder for the figure (figures #29 `scripts/stage_s7_from_run.py`) | build | verified_on_main | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7/handoff.csv` names the 38 projects. #30 staged that run, and its `supp_figure_7.pdf` is main's `dca4a478…` (`5895d72`; the PR is open) |
+| Staging a run folder for the figure (figures #29 `scripts/stage_s7_from_run.py`) | build | verified_on_main | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7/handoff.csv` names the 38 projects. #30 staged that run, and its `supp_figure_7.pdf` is main's `dca4a478…` (`5895d72`; the PR is open) |
 
 **What remains.**
 
@@ -201,7 +201,7 @@ Expected at `FIGREPO_COMMIT`: `supp_figure_7.pdf` and `.ai` have sha256
 `dca4a4783286f9dbe04ed72c04fa3ec94987d5c8b47970bebb964ca07182758b` (the S7 published since figures #27). The S7 this
 section describes was `9e30fe8cbe21caca2329148aa28a932f9250e8910bdf52d135bfaf870c7f5d98` (a past check).
 The SVG differs only in its timestamp and matplotlib's random ids (293). Result 2026-10-27:
-**byte-identical**, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier1.out` (re-recorded after the `--extra images` change, with the
+**byte-identical**, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier1.out` (re-recorded after the `--extra images` change, with the
 checkout path written as `<figrepo>`; uv chose Python 3.13.14). The same font caveat as Figure 5 applies
 (`../fig5_lattice/README.md`, Tier 1). The build refuses to plot unless `source_audit.json` records
 38 completed sequences, `success` and `settings_match_previous`.
@@ -214,7 +214,7 @@ from this folder, through
   `/home/derekt/bfs_wt/ctc_s7_20261022`; any clean checkout of that commit is equivalent.
 - Python: `~/miniforge3/envs/bfs2`.
 - Settings: `CUDA_VISIBLE_DEVICES=''`, `PAR=4`, `TIMEOUT=21600`, `THREADS=3`.
-- Data: `DATA_ROOT=/mnt/f/BFS_tracking_figure/CTC` and `TRIC_ROOT=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout`.
+- Data: `DATA_ROOT=/mnt/f/BFS_tracking_figure/CTC` and `TRIC_ROOT=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout`.
 - Output: `OUT=/mnt/d/BFS_tracking_figure/supp7_validation_20261022`.
 - Driver: `run_bfs.sh` was last changed in `872929ce1` (2026-10-22 11:04), before the run's logs (14:15–14:31).
   Whether the working tree held uncommitted edits at run time is not recorded.
@@ -224,7 +224,7 @@ models are those of the published benchmark. The harness `scripts/benchmark_ctc_
 sha256 `e8d1c047…`, the value `source_audit.json` records.
 
 Scoring then went through the figures repo's `scripts/score_ctc_reusing_identical.py`, against the previous
-run `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/repro_main_d41/ctc_lodo_cpu` (main `d41ef7154`):
+run `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/repro_main_d41/ctc_lodo_cpu` (main `d41ef7154`):
 
 - A sequence whose result masks and `res_track.txt` were byte-identical to the previous run, and whose GT
   matched `data_manifest.sha256`, reused its score. That was 37 sequences.
@@ -236,7 +236,7 @@ checked, and no receipt records its sha256. The figures repo's copy, `scripts/sc
 (14:31:31). That it is the same file is **not known**. What the script was meant to produce was checked instead:
 
 - the 37 reused rows equal the previous run's rows exactly, once the scorer's own pandas round trip is applied
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/reuse_vs_previous.out`);
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/reuse_vs_previous.out`);
 - PSC 01, the one fresh score, re-scores exactly (check 3 below).
 
 `scripts/audit_ctc_validation.py` and `scripts/stage_current_ctc_review.py` then wrote the frozen tables.
@@ -248,9 +248,9 @@ layout: `sequence` is `01` there and `1` in the figures repo, and `metric_summar
 columns. Compare the two with `verification/s7/compare_s7_tables.py`.
 
 **Checks run 2026-10-27** (`PY=<bfs2 python> bash <BFS checkout>/reproducibility/ctc/verification/s7/tier2_checks.sh <figrepo> <new dir>`,
-output `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier2_checks.out`, about 3 min, CPU; and
+output `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/tier2_checks.out`, about 3 min, CPU; and
 `<bfs2 python> -I <BFS checkout>/reproducibility/ctc/verification/s7/reuse_vs_previous.py`, output
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/reuse_vs_previous.out`, seconds):
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/s7/reuse_vs_previous.out`, seconds):
 
 1. The four S7 source score CSVs on D: equal the figures repo copies and `source_audit.json`.
 2. `build_tables.py` on those scores plus the published HOCT and TRIF scores reproduces S7's
@@ -298,7 +298,7 @@ there.
 - **`build_tables.py` reproduces the published tables byte for byte.** Built from the published
   run folders, `ctc_paired_scores.csv`, `ctc_metric_summary.csv` and `trif_heldout_scores.csv` are
   byte-identical to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure/ctc_review_v2_2026-09-29/`
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/published_rebuild.txt`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/published_rebuild.txt`).
 - **The drivers issue the commands the published runs executed.** `verification/check_dryrun.sh`
   compares two things. First, the 38 BFS CTC commands from `run_bfs.sh --dry-run`, pointed at the
   published locations, against the published `regress.sh` with its job body printed instead of run:
@@ -308,12 +308,12 @@ there.
   that has no effect on an empty output folder.
 - **`score.sh` reproduces the published score files byte for byte.** It was run on the published
   BFS result folders (linked, not copied), and the four CTC `scores_*.csv` files and the
-  compact-scored TRIF `scores.csv` came out byte-identical (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/score_sh_end_to_end.txt`).
+  compact-scored TRIF `scores.csv` came out byte-identical (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/score_sh_end_to_end.txt`).
 - **The LODO models are rebuilt byte-identically.** Starting from the archived harvested
   candidates, `train_tracking_scorer.py label` reproduces `models/div.parquet`. From that table,
   `train` reproduces all 10 `lodo_<dataset>.json` files, `lodo_division.csv` and the shipped
   `bfs2/tracking/models/tracking_scorer.json` (sha256 `7c8158a6…`). See [Link models](#link-models-models).
-- **Current main** (d41ef7154, CPU, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/repro_main_d41/ctc_lodo_cpu`). Its
+- **Current main** (d41ef7154, CPU, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/repro_main_d41/ctc_lodo_cpu`). Its
   `res_track.txt` equals the GPU run `exp/labelfix_final` on 38/38 sequences, and every score
   matches. Against the published table, only PhC-C2DL-PSC 01 and 02 move. That is the intended
   label-order fix from #777 (a0f0147e6 and 7fb7d3412), merged after the figure was built. See
@@ -482,7 +482,7 @@ The definitions are in `ctc_review_v2_2026-09-29/METRICS.md`.
 To rebuild the published tables from the published run folders:
 
 ```bash
-F=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure D=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure   # the former F:\BFS_tracking_figure and D:\BFS_tracking_figure
+F=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure D=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure   # the former F:\BFS_tracking_figure and D:\BFS_tracking_figure
 python build_tables.py --bfs-dir $D/exp/combined_r6 --hoct-dir $F/final/hoct $F/dev2d/hoct $F/final_heldout/hoct_clean \
   --trif-bfs $D/trif_compact/out/bfs/scores.csv --trif-hoct $D/trif_compact/out/hoct/scores.csv \
   --out <new dir> --reference $F/ctc_review_v2_2026-09-29          # -> REFERENCE: IDENTICAL
@@ -500,7 +500,7 @@ Published (BFS `175cfb187`, TRIF BFS `dd9e9218`, HOCT 0.2.0 general_v1 with SCIP
 
 TRIF CLB, BFS against HOCT: 01 is 0.7818 vs 0.7386, and 02 is 0.9974 vs 0.9336.
 
-Main as of 2026-10-13 (d41ef7154) moves only PSC (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/main_d41ef7154_vs_published.txt`). On main
+Main as of 2026-10-13 (d41ef7154) moves only PSC (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/ctc/verification/main_d41ef7154_vs_published.txt`). On main
 `1f79d49aa` four sequences change; see [Status on BFS main 1f79d49aa](#status-on-bfs-main-1f79d49aa-2026-11-12).
 
 - **PSC 01:** CLB 0.922232 → 0.921821. Against HOCT's 0.9218 it becomes a four-decimal tie, but BFS
@@ -539,7 +539,7 @@ copies with `cd models && sha256sum -c SHA256SUMS`. Two files the list cannot ch
 
 | File | sha256 | Where |
 |---|---|---|
-| `links.parquet` | `25bddde8565b129c1fe50ce09889e7b7467d0343347ac0bd6e24003df4bad0f6` | not copied (183 MB): `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/r5_model/links.parquet` |
+| `links.parquet` | `25bddde8565b129c1fe50ce09889e7b7467d0343347ac0bd6e24003df4bad0f6` | not copied (183 MB): `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/r5_model/links.parquet` |
 | `tracking_scorer.json` (`default`) | `7c8158a6aea9c17c52d857f48a99c65ba3165e86f8b17e08bab897e925ea6ac6` | in the BFS tree: `bfs2/tracking/models/tracking_scorer.json` |
 
 **How the models were made** (2026-09-27, `exp/r5_base` → `exp/r5_model`):
@@ -551,7 +551,7 @@ copies with `cd models && sha256sum -c SHA256SUMS`. Two files the list cannot ch
 3. **train.** `train_tracking_scorer.py train --table div.parquet --out-dir lodo --ship tracking_scorer.json`.
 
 Steps 2 and 3 rebuild everything byte for byte. Both were checked on 2026-10-13, and `train` again on 2026-10-27
-with `~/miniforge3/envs/bfs2/bin/python` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/ctc_lodo_train.out`). **Run the commands
+with `~/miniforge3/envs/bfs2/bin/python` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/ctc_lodo_train.out`). **Run the commands
 below from the root of a checkout of this PR (branch `feat/reproducibility-workflow`), not from main.** `train`'s
 `--table reproducibility/ctc/models/div.parquet` exists only on this branch. `scripts/train_tracking_scorer.py`
 itself is the same file here and on main (`git diff origin/main -- scripts/train_tracking_scorer.py` is empty on
@@ -636,7 +636,7 @@ tables and for S7.
   - TRIF and HOCT were not rerun.
 - **The request on `df2b8ce56`.** `run_bfs` in `scripts/benchmark_ctc_tracking.py` still builds its request with
   `params_to_tracking_request`. The Track-page parity test passed on `df2b8ce56` too
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`).
 - **Raw inputs.** The CTC training datasets are public at `https://data.celltrackingchallenge.net/training-datasets/`
   (step 1). Nothing here needs `\\allen`.
 
@@ -655,7 +655,7 @@ tables and for S7.
   `params_to_tracking_request(params, masks_dir=…, output_dir=…)` followed by `bfs2.api.run_tracking`
   (`run_bfs` in `scripts/benchmark_ctc_tracking.py`, main `f30b1d277`). The Track page builds its request with the
   same adapter, and `tests/test_ui/test_track_page_request_parity.py` passed 12/12 on that commit
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_main.out`). Consider a Track-page run on a project with these two things:
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_main.out`). Consider a Track-page run on a project with these two things:
   - `segmented/` holding the hard-linked masks, named `ctc_S0_C0_T####_cp_masks.tif` as the harness names them;
   - a CSV with the defaults plus the rows above.
 
@@ -701,7 +701,7 @@ the harness, and the export and scoring would still need the harness.
   ends with a `<-  <original path>` column, which it reads as part of the file name, so all 18 fail to open. Check the 18 copies with
   `cd original_scripts && grep -v '^#' SHA256SUMS | awk '{print $1 "  " $2}' | sha256sum -c` (18 `OK`). The
   clean-shell re-check also hashed each original at its recorded path, and all 18 matched
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/ctc_original_scripts.out`, which shows the command).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/ctc_original_scripts.out`, which shows the command).
 - `verification/`: the published rebuild, the current-main diff and its tables, the dry-run outputs,
   `check_dryrun.sh` with its result, and the expanded original commands.
 - `verification/s7/`: the Figure S7 checks (`tier1.sh`, `tier2_checks.sh` and the scripts they call) and

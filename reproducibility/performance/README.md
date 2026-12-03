@@ -43,9 +43,9 @@ The provenance records `figures/provenance/supp_figure_{8,9,10}.json` say v10, v
 
 | Item | Tier 1: committed tables (CPU) | Tier 2: processed outputs on VAST | Tier 3: full reprocessing |
 |---|---|---|---|
-| Figure S8 | `bfs-figures supp-figure-8`, 32 s; with the comparison: `verification/run_all.sh` | `verification/run_all.sh` (CPU) and the `supp_figure_8` stager, from the harness records `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/BFS_tracking_figure/{scaling2,segscale,segooc,fresh_2026-10-22}` and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/WSL_home/ooctrack_dev` (full trees in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/`) | The benchmark harnesses below (no `bfs batch` route). By the user's decision of 2026-11-12 the spot checks stand and the archived runs are the record |
+| Figure S8 | `bfs-figures supp-figure-8`, 32 s; with the comparison: `verification/run_all.sh` | `verification/run_all.sh` (CPU) and the `supp_figure_8` stager, from the harness records `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/BFS_tracking_figure/{scaling2,segscale,segooc,fresh_2026-10-22}` and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/WSL_home/ooctrack_dev` (full trees in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/`) | The benchmark harnesses below (no `bfs batch` route). By the user's decision of 2026-11-12 the spot checks stand and the archived runs are the record |
 | Figure S9 | `bfs-figures supp-figure-9`, 19 s | as S8 (`supp_figure_8` stages S8 and S9) | as S8; the 1.06-Tvox H200 point is the record |
-| Figure S10 | `bfs-figures supp-figure-10`, 8 s | **No usable stager input**: `supp_figure_10` needs the S10 C arms, which have no run on main, and the Beaker deliveries have no `handoff.csv`. The October benchmark the published S10 and Figure 1D read is archived with its own comparison script, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022/compare_s10.py` (it writes `results/` and `COMPARISONS.md` beside itself, so run it on a local copy; not run from VAST yet), with the S10 C rerun in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s10`. `verification/rederive_s10.py` (CPU) re-derives only the historical August table (`data/performance/results_august_2026.csv`) from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20260826` (archived 2026-11-17); on the October folder it stops (no `logs/`) | BFS's `scripts/benchmark_performance.py` sweep (GPU); Beaker `s10a_F`, `s10ab_sweep`, `s10c_denoise`, `s10c_segment` |
+| Figure S10 | `bfs-figures supp-figure-10`, 8 s | **No usable stager input**: `supp_figure_10` needs the S10 C arms, which have no run on main, and the Beaker deliveries have no `handoff.csv`. The October benchmark the published S10 and Figure 1D read is archived with its own comparison script, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022/compare_s10.py` (it writes `results/` and `COMPARISONS.md` beside itself, so run it on a local copy; not run from VAST yet), with the S10 C rerun in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s10`. `verification/rederive_s10.py` (CPU) re-derives only the historical August table (`data/performance/results_august_2026.csv`) from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20260826` (archived 2026-11-17); on the October folder it stops (no `logs/`) | BFS's `scripts/benchmark_performance.py` sweep (GPU); Beaker `s10a_F`, `s10ab_sweep`, `s10c_denoise`, `s10c_segment` |
 | Table S4 | `bfs-figures build-supp-tables`, 1 s | from S8–S10 | from S8–S10 |
 | Figure S14 | see [supp_s12_s14](../supp_s12_s14/README.md#figure-s14-capacity-at-a-glance): it reads the S8/S9 tables | | |
 
@@ -66,7 +66,7 @@ lists; another Arial or sans font gives different bytes with the same content). 
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For S8–S10: `s10a_F`, `s10ab_sweep`, `s10c_denoise` and `s10c_segment` were collected, as described below. The `1f79d49aa` S10 A/B workstation rerun's result is not recorded here. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For S8–S10: `s10a_F`, `s10ab_sweep`, `s10c_denoise` and `s10c_segment` were collected, as described below. The `1f79d49aa` S10 A/B workstation rerun's result is not recorded here. Those results have not been compared in this guide yet.
 
 This section supersedes the "current main" claims further down. Those describe `f30b1d277` (2026-10-27) or
 `df2b8ce56` (2026-10-31) and are kept as the record of those dates.
@@ -80,13 +80,13 @@ This section supersedes the "current main" claims further down. Those describe `
 - **User decision, 2026-11-12: S8 and S9 stand as spot checks.** The archived runs remain the record, and neither
   figure is rerun on main.
 - **`D:\BFS_tracking_figure` has moved.** The whole tree is now at
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`. That is the move target named in
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`. That is the move target named in
   `D:\BFS_repro_main_20261111\_inputs\fetch.sh` (2026-11-11), and `dir D:\BFS_tracking_figure` found nothing on 2026-11-12.
   - The paths in this guide that started `/mnt/d/BFS_tracking_figure` or `D:\BFS_tracking_figure` are given at that
     folder now. A WSL route reads them from the VAST mount (`$BFS_REPRO_VAST_MOUNT`); the `1f79d49aa` S7 and Figure 5
     runs, made before the share was mounted, read local copies.
   - The 120 harness scripts recorded there still hash to `verification/run_scripts.sha256`, and so do the 2 on F:
-    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/harness_relocation_2026-11-12.out`).
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/harness_relocation_2026-11-12.out`).
   - The receipts and scripts have a second copy under
     `BFS_paper_2026\Fig6_S1_S8-S11_TableS4_organoid_and_scaling\` (the paper archive index of 2026-11-10). The S9
     job specs, tiled volumes and models, and the S8 tiled CTC/TRIF inputs, are only in the moved tree.
@@ -106,7 +106,7 @@ What each was built from:
   `dff9f7f9d` and `2f8bea617`.
 - **S9.** C0 at `71fa5d368`, out of core at `fb976f7e7` (WSL) and `7285986cf` (Windows), the control at
   `e29bda9bc`, and the 1.06-Tvox H200 point on Beaker at `4b66ae47c` (#851, on main).
-- **S10 A/B.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`: BFS `2f8bea617`, native Windows, the BFS2 2.37.0 venv on
+- **S10 A/B.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`: BFS `2f8bea617`, native Windows, the BFS2 2.37.0 venv on
   Python 3.13.
 - **S10 C.** The 2026-10-13 arms (`trt_reproducibility_2026-10-22`). Their code commit is not recorded.
 - **Table S4.** The S8–S10 tables.
@@ -138,7 +138,7 @@ on figures main: `data/performance/results.csv` is now the October table (the Au
   - **Timings.** Inference is 4.6–23.4% slower than published. This is a cluster GPU, so the timings are not
     comparable. Panel A's order is unchanged.
 - **The `1f79d49aa` sweep.** The driver is `/home/derekt/s10_driver_1f79d49aa/run_s10.sh`, writing to
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10`. Attempts 1–3 (2026-11-11) never passed the idle gate, or died in it, and ran no
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10`. Attempts 1–3 (2026-11-11) never passed the idle gate, or died in it, and ran no
   timed step (that folder's `launch_notes.txt`).
 - **S10 C on Beaker** (`D:\BFS_regen_beaker_20261108\posts\s10c_segment_1.out`).
   - Same saved engine, timing-cache replay and strict replay change 0 voxels in all 18 comparisons, as published.
@@ -188,7 +188,7 @@ and #903. None of the four can reach the S10 routes, so the Beaker v2.40.0 resul
 | S8 A–P, S9 | the benchmark harnesses of Tier 2 | not_available |
 | S8, S9, Table S4 | the 2026-10-30 spot-check scripts, `../regen_main/spot/bin/run_s{8,9,4}.sh` | broken_open |
 | S8, S9 | GUI, `bfs batch`, Beaker | not_available |
-| S10 A/B | the scripted sweep, `scripts/benchmark_performance.py` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s10/run_s10.sh`) | valid_static; verified on `df2b8ce56`, running on `1f79d49aa` |
+| S10 A/B | the scripted sweep, `scripts/benchmark_performance.py` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s10/run_s10.sh`) | valid_static; verified on `df2b8ce56`, running on `1f79d49aa` |
 | S10 A, B | `bfs batch` with the pinned August CSVs; the GUI steps | valid_static |
 | S10 A variant H | any | not_available |
 | S10 A/B | Beaker `s10a_F`, `s10ab_sweep` | valid_static; executed on v2.40.0 |
@@ -214,7 +214,7 @@ Why each status:
   - The job 4 and 5 inputs are deleted.
   - The S9 OOC code is on `archive/s9-ooc-{fb976f7e7,7285986cf,e29bda9bc}`; all three branches were still on
     GitHub on 2026-11-12, and none is on main.
-- **The spot-check scripts.** They read `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/` (`scaling2/CTC`, `scaling2/TRIF`,
+- **The spot-check scripts.** They read `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/` (`scaling2/CTC`, `scaling2/TRIF`,
   `segscale/volumes`, `segscale/models`, `segooc/specs`, `work/`), which has moved. They need those folders copied
   back, or their paths rewritten. The 2026-11-12 decision does not need them.
 - **The scripted S10 sweep.**
@@ -227,12 +227,12 @@ Why each status:
   `BFS2CLI.batch(params_csv, dataset_csv, stages, output_dir, gpu, …)`, so the command under "S10 A/B headless"
   routes.
   - Every pinned CSV has 4 columns, no bad enum value and no duplicate row
-    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/pins_registry_1f79d49aa.out`).
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/pins_registry_1f79d49aa.out`).
   - The S10 A/B CSVs and the October `base.csv` carry 40 rows that main does not register and that are not
     migration aliases. None is read from the CSV by `bfs batch` on `1f79d49aa` or on `2f8bea617`, so they are inert.
   - The S10 C CSVs have every key registered.
   - The pinned copies still equal their sources
-    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/SOURCES_check_2026-11-12.out`).
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/SOURCES_check_2026-11-12.out`).
   - Add `seg_tile_grid,cellpose` as before. S10 B needs `cp3_python`, and its ND2s are on `\\allen`; hashed copies
     are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s10/inputs/nd2`.
   - No GUI run was made.
@@ -245,7 +245,7 @@ Why each status:
 - **`verification/run_all.sh`.** It now takes `TRACKING_FIGURE=<a copy of the moved tree>`, and `verify_sources.py`
   takes `--map /mnt/d/BFS_tracking_figure=<copy>`.
   - A missing source now fails. Before this change it was printed but still ended in PASS
-    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/verify_sources_relocation_2026-11-12.out`).
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/verify_sources_relocation_2026-11-12.out`).
   - The `tracking_fresh` re-export still needs the tree at its old path, because `stage_fresh_queue_tracking.py`
     hard-codes it at `958e372ae`.
 
@@ -262,7 +262,7 @@ Why each status:
 ### What remains
 
 - **S10 A/B on `1f79d49aa`.** When attempt 4 finishes, compare its results with
-  `../regen_main/s10/compare.py --rerun-dir $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10/results --out-dir <new folder>`.
+  `../regen_main/s10/compare.py --rerun-dir $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10/results --out-dir <new folder>`.
   - That script's 19 "ran bfs2 from main_now" checks expect `/home/derekt/bfs_wt/main_now/bfs2/__init__.py`
     (`WT_BFS2`, line 62). They will fail for a run from `/mnt/c/dev/bfs_wt_main_1f79d49` unless that path is changed,
     as they did on Beaker.
@@ -280,9 +280,9 @@ Why each status:
 
 | Panel | What is plotted | Frozen table | Producing runs |
 |---|---|---|---|
-| S8 A–I | Wall time, host memory and GPU allocation against input Gvox/frame, with calibrated objects/frame on the top axis. There are three rows: CE 10 frames, CE 40 frames and TRIF 20 frames. 33 of 46 source attempts are drawn: 27 complete, 2 timeout incumbents and 4 limit attempts. | `performance_scaling_2026-10-05/raw/tracking/scaling_limits.csv`, plus `object_counts.json`, `receipts/<arm>/point.json`, `scaling_fits.csv` and `per_tile.csv` | The scaling2 ladder, plotted runs started 2026-09-30 to 10-01, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/scaling2/runs/<arm>` |
+| S8 A–I | Wall time, host memory and GPU allocation against input Gvox/frame, with calibrated objects/frame on the top axis. There are three rows: CE 10 frames, CE 40 frames and TRIF 20 frames. 33 of 46 source attempts are drawn: 27 complete, 2 timeout incumbents and 4 limit attempts. | `performance_scaling_2026-10-05/raw/tracking/scaling_limits.csv`, plus `object_counts.json`, `receipts/<arm>/point.json`, `scaling_fits.csv` and `per_tile.csv` | The scaling2 ladder, plotted runs started 2026-09-30 to 10-01, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/scaling2/runs/<arm>` |
 | S8 J, K | Masks-only CPU tracking, in RAM against out-of-core: runtime and peak RSS of five-frame tiled sequences at 2,400–2,464 objects/frame | `tracking_ooc_2026-10-22/points.csv`, rows `series=fixed_objects` | The ooctrack ladder, 2026-10-06, `/home/derekt/ooctrack_dev/ladder_runs/zoom{1..8}_{ram,ooc}` |
-| S8 L | Two three-frame demonstrations: 155.3 Gvox/frame on 4 CPU threads, and 1,001.1 Gvox/frame with GPU linking and a 16 GiB slab budget | `tracking_ooc_2026-10-22/points.csv` row `big155_ooc`; `tracking_fresh_2026-10-24/points.csv` row `tvox_ooc` | `ooctrack_dev/ladder_runs/big155_ooc` (10-06); `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/fresh_2026-10-22/job4/runs/tvox_ooc` (10-24) |
+| S8 L | Two three-frame demonstrations: 155.3 Gvox/frame on 4 CPU threads, and 1,001.1 Gvox/frame with GPU linking and a 16 GiB slab budget | `tracking_ooc_2026-10-22/points.csv` row `big155_ooc`; `tracking_fresh_2026-10-24/points.csv` row `tvox_ooc` | `ooctrack_dev/ladder_runs/big155_ooc` (10-06); `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/fresh_2026-10-22/job4/runs/tvox_ooc` (10-24) |
 | S8 M–O | GPU tracking of synthetic ten-frame series against objects/frame: wall time/frame, peak host RAM and whole-device GPU. Power-law fits use the five BFS points. There is one control (`ctl1000k_r7`) and one HOCT limit point. | `tracking_fresh_2026-10-24/ladder.csv`, `fits.csv` | `fresh_2026-10-22\job5\runs\<arm>` (10-23/24) |
 | S8 P | Exact CTC scores (TRA, LNK, BIO(0), OP_CLB(0)) of every completed ladder point | `ladder.csv` | Job 5's `score_point.sh` on the compacted CTC output |
 | S9 | Wall time, host memory and whole-device GPU against input Gvox, in three rows: `s1_ds2`, `s1_ds1` and `s3`. Only the variants C0, OOC (WSL) and OOC (Windows) are drawn: 29 points, of which C0 has 6 complete and 5 limit, OOC (WSL) 14 and OOC (Windows) 4. 78 audited attempts in total: 58 plot-eligible, 20 excluded. | `segmentation_scaling_2026-10-06_corrected/raw/segmentation/points.csv`. Each plotted WSL row is checked against `performance_scaling_2026-10-05/raw/segmentation/receipts/.../point.json`, and each Windows row against `segmentation_scaling_2026-10-0{6,8}_windows/raw/windows/<arm>/result.json` | segscale (C0, started 10-02/03) and segooc (OOC, 10-03/04) in WSL; native Windows OOC started 10-05/06 |
@@ -348,8 +348,8 @@ It writes its outputs to `$SCRATCH/out/`, never beside itself. The earlier versi
 
 ## Tiers 2 and 3: raw inputs → runs → frozen data
 
-> **Note (2026-11-12).** Every `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/…` path below is now under
-> `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/…`, because the tree was moved off D:.
+> **Note (2026-11-12).** Every `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/…` path below is now under
+> `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/…`, because the tree was moved off D:.
 > See [Status on BFS main 1f79d49aa](#status-on-bfs-main-1f79d49aa-2026-11-12).
 
 For the 2026-10-27 checks none of these measurements was rerun (no GPU was available, and timing reruns need an idle machine). What was checked:
@@ -378,7 +378,7 @@ The versions below are what the environments hold **today**, read from dist-info
 | S8 L (1 Tvox), S8 M–P, and the Table S4 rows of the 10-22/24 queue (jobs 2–6) | WSL conda `~/miniforge3/envs/bfs2-trt11` (`JOBS.md`) | Python 3.13.16 · torch 2.14.1+cu132 · tensorrt 11.1.0.106 · cupy-cuda13x 14.2.0 · cellpose 4.2.1.1 · numpy 2.5.4 · pandas 3.0.6 |
 | S8 J/K and L (big155), 10-06 CPU ladder | Not recorded in `runtime.json` or in the provenance receipts read here. | — |
 | S9 WSL C0 and OOC | WSL; the job specs name the trees (`/home/derekt/bfs_wt/segscale_base`, `/home/derekt/bfs_wt/segooc`). The python is not recorded in the receipts. | — |
-| S9 Windows OOC | `C:\dev\BFS2_2.34.0_3.13\BFS\.venv\Scripts\python.exe` (`win_queue.json`), running the `bfs2/` copy `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/work/segooc/windows/code/ooc_7285986cf` first on `sys.path` | Python 3.13.13 · bfs2 2.34.0 (not the code that ran) · torch 2.12.1+cu132 · tensorrt 10.16.1.11 · cellpose 4.2.1.1 |
+| S9 Windows OOC | `C:\dev\BFS2_2.34.0_3.13\BFS\.venv\Scripts\python.exe` (`win_queue.json`), running the `bfs2/` copy `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/work/segooc/windows/code/ooc_7285986cf` first on `sys.path` | Python 3.13.13 · bfs2 2.34.0 (not the code that ran) · torch 2.12.1+cu132 · tensorrt 10.16.1.11 · cellpose 4.2.1.1 |
 | S10 A/B | BFS2 2.31.2 installer venv `C:\dev\BFS2_2.31.2_3.14t\BFS\.venv` (paths in the logs) | Python 3.14.5 (free-threaded build per `RESULTS.md`) · bfs2 2.31.2 · torch 2.12.1+cu132 · tensorrt 10.16.1.11 · cellpose 4.2.1.1 |
 | S10 C | WSL. The log records PyTorch 2.14.1+cu132; the code commit is not recorded in `run.log`. | — |
 
@@ -394,7 +394,7 @@ The versions below are what the environments hold **today**, read from dist-info
 | S8 L 1 Tvox, Table S4 TRIF t32/t64 (job 3) | `dff9f7f9d` (PR #847 head; squash-merged as `60d2bcb7c`) | GitHub; remote ref; worktree `/home/derekt/bfs_wt/scaling3_fix847` (clean) |
 | S8 M–P, Table S4 identity gate (job 2) and zoom-4 rows (job 6) | `2f8bea617` (#842, on main) | main |
 | S9 C0 (WSL) | `71fa5d368` (receipt `code_sha` of every plotted C0 row that records one) | GitHub has the commit. Local branch `fix/tracking-uint32-labels`; worktree `/home/derekt/bfs_wt/segscale_base` (clean) |
-| S9 OOC (WSL) | `fb976f7e7` | GitHub branch **`archive/s9-ooc-fb976f7e7`** (present on 2026-10-27; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`). It had answered HTTP 422 earlier that day. Also the local branch `perf/segmentation-out-of-core` and `D:\…\segooc\windows\code\ooc_fb976f7e7` |
+| S9 OOC (WSL) | `fb976f7e7` | GitHub branch **`archive/s9-ooc-fb976f7e7`** (present on 2026-10-27; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`). It had answered HTTP 422 earlier that day. Also the local branch `perf/segmentation-out-of-core` and `D:\…\segooc\windows\code\ooc_fb976f7e7` |
 | S9 OOC (Windows), all 4 points incl. 353.522 Gvox | `7285986cf` | GitHub branch **`archive/s9-ooc-7285986cf`** (2026-10-27). Also the local branch `perf/segmentation-out-of-core` (worktree `/home/derekt/bfs_wt/segooc`, clean) and the copy `ooc_7285986cf` on D:. That copy's 372 non-cache files equal `git show 7285986cf:<path>`: 361 byte for byte, and 11 `.bat` files after CRLF→LF. |
 | S9 small-mask control (C0 Windows) | reused from `e29bda9bc` (`REUSED.txt`, `source_index.json`) | GitHub branch **`archive/s9-ooc-e29bda9bc`** (2026-10-27). Also the local branch `perf/segmentation-out-of-core` |
 | S10 A/B | BFS2 2.31.2 installer (`RESULTS.md`, log paths) | release 2.31.2 |
@@ -402,10 +402,10 @@ The versions below are what the environments hold **today**, read from dist-info
 
 ### S8 A–I: tiled CTC tracking ladder (scaling2)
 
-**Inputs** are generated under `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/scaling2/{CTC,TRIF}\`. `CTC\` alone is 482 GB, and all 19 datasets the plotted receipts name are still present:
+**Inputs** are generated under `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/scaling2/{CTC,TRIF}\`. `CTC\` alone is 482 GB, and all 19 datasets the plotted receipts name are still present:
 
 - **CE.** `make_scaled_ce2.py <n> <frames> [--suffix -f10]` tiles CTC training `Fluo-N3DH-CE` sequence 01 (`F:\BFS_tracking_figure\CTC\training\Fluo-N3DH-CE`) n×n. That gives `Fluo-N3DH-CE-x<n²>[-f10]`. Tile k adds k·(max label+1), labels become uint32 past 65,535, and the detections are the silver-truth masks (`--detections st`).
-- **TRIF.** `make_trif_ladder.py c8 c4 c2 x1 t2 t4 t8` crops or tiles `Fluo-N3DL-TRIF` sequence 02, frames T060–T079, from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/CTC/dev/Fluo-N3DL-TRIF`. The detections are the GT TRA markers (`--detections tra`).
+- **TRIF.** `make_trif_ladder.py c8 c4 c2 x1 t2 t4 t8` crops or tiles `Fluo-N3DL-TRIF` sequence 02, frames T060–T079, from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/CTC/dev/Fluo-N3DL-TRIF`. The detections are the GT TRA markers (`--detections tra`).
 - **Object counts.** Exact per-frame counts are in `object_counts.json`, and the build checks the table against them.
 
 **Commands.** Each receipt records its command (`point.json` `cmd`). For example, BFS CE x16 at 40 frames:
@@ -420,7 +420,7 @@ The versions below are what the environments hold **today**, read from dist-info
 # HOCT: python scripts/benchmark_ctc_tracking.py run ... --methods hoct --hoct-cmd <hoct env python> <hoct_cuda_first_cap.py>
 ```
 
-**Scripts.** The queue, gate, launcher and monitor (`ladder.py`, `gate2.py`, `runpoint.py`, `bench_mon2.py`) and the tables (`analyze.py`, `per_tile.py`, `build_readme.py`) are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/work/scaling2/`. They are in no repository; their sha256 are in `verification/run_scripts.sha256`. `analyze.py` writes `scaling_limits.csv` and `scaling_fits.csv`, and `per_tile.py` writes `per_tile.csv`. These were frozen on 10-05 into `performance_scaling_2026-10-05/raw/tracking/` together with all 51 receipts, 33 of which are plotted.
+**Scripts.** The queue, gate, launcher and monitor (`ladder.py`, `gate2.py`, `runpoint.py`, `bench_mon2.py`) and the tables (`analyze.py`, `per_tile.py`, `build_readme.py`) are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/work/scaling2/`. They are in no repository; their sha256 are in `verification/run_scripts.sha256`. `analyze.py` writes `scaling_limits.csv` and `scaling_fits.csv`, and `per_tile.py` writes `per_tile.csv`. These were frozen on 10-05 into `performance_scaling_2026-10-05/raw/tracking/` together with all 51 receipts, 33 of which are plotted.
 
 **Expected numbers** (`scaling2/README.md`, rechecked in `verification/legend_numbers.out`):
 
@@ -474,17 +474,17 @@ Scores for BFS syn1000k: TRA 0.99999, LNK 0.99988, BIO(0) 0.9460, OP_CLB(0) 0.97
 
 ### S9: segmentation scaling ladder
 
-**Inputs.** The ladders tile real stacks with `make_stacked.py` ("plain translation copies of the source crop, C order over (z, y, x) tiles"). The output is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/segscale/volumes/<name>.tif` (and `segooc\volumes\` for xy128–xy512), each with a `<name>.json` that records source, tiling, shape and voxels:
+**Inputs.** The ladders tile real stacks with `make_stacked.py` ("plain translation copies of the source crop, C order over (z, y, x) tiles"). The output is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/segscale/volumes/<name>.tif` (and `segooc\volumes\` for xy128–xy512), each with a `<name>.json` that records source, tiling, shape and voxels:
 
 - **`s1_ds1`, `s1_ds2`.** The source is lattice T0200: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0/stitched_with_metadata_S0_C1_T0200.tif`, 702×970×1014 uint16. For example, `lat_T0200_xy8` tiles it (1,2,4), giving 702×1940×4056 = 5.524 Gvox.
 - **`s3`.** The source is F3-H-S00 `h2b` + `caax`, tiled x1…xy32. The `h2b` volume's source (`F3-H-S00_h2b_x4.json`) is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/CAAX_FineTuning/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008161_20251118_Nikon1_25.23_40.6_S0/…_S0_C1_T0001.tif`.
 
 **Models.**
 
-- **WSL.** Model key `h2b_cpdino_wsl` (and `caax_cpdino_wsl` for s3), from `D:\…\segscale\models\`. `manifest.json` has no hashes for these two keys, so they were hashed here (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/models.out`):
+- **WSL.** Model key `h2b_cpdino_wsl` (and `caax_cpdino_wsl` for s3), from `D:\…\segscale\models\`. `manifest.json` has no hashes for these two keys, so they were hashed here (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/models.out`):
   - the H2B weights are `61402296…`, the same checkpoint as Figure 2's cpdino;
   - the CAAX weights are `b287c73d…`;
-  - the two WSL-built fp16 engines are 617,422,564 B (`cb86ba64…`) and 617,943,756 B (`824a13a8…`), hashed on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/engine_hashes.out`). The same file re-hashes the `h2b_cpdino_f2` engine: `4a54a844…`, equal to `manifest.json`.
+  - the two WSL-built fp16 engines are 617,422,564 B (`cb86ba64…`) and 617,943,756 B (`824a13a8…`), hashed on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/engine_hashes.out`). The same file re-hashes the `h2b_cpdino_f2` engine: `4a54a844…`, equal to `manifest.json`.
 - **Windows.** `h2b_cpdino_f2` = `H2B_3D_compare_cpdino`, weights sha256 `61402296…`, engine `4a54a844…`, the same weights and engine as Figure 2 (`manifest.json`).
 
 **Parameters** (job spec `params`, 780–781 keys, in `segscale/specs/*.json` and `segooc/specs/*.json`):
@@ -530,7 +530,7 @@ The xy8 OOC mask equals the reused C0 control (`dff46517…`).
 > `958e372`. Since bfs-paper-figures #15 (`a07d6f8`), S10 A/B, Table S4's throughput block and Figure 1D plot the
 > **October 22 run** instead.
 >
-> - **The October run.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`, BFS `2f8bea617`, native Windows. It is archived in the
+> - **The October run.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`, BFS `2f8bea617`, native Windows. It is archived in the
 >   figures repo as `data/performance/october_2026/`, and the August table stays there as `results_august_2026.csv`.
 > - **Its rerun on BFS main `df2b8ce56`.** The October run was rerun on main in WSL on 2026-10-30, with the same
 >   steps. Every inference time came out 3–23% shorter, and all 79 exact checks pass
@@ -602,7 +602,7 @@ The commands below targeted BFS main `df2b8ce56`, which was current on 2026-10-3
 **What ran on GPU this week**, all on `df2b8ce56` with `/home/derekt/envs/bfs2-t114`. The comparison with the
 archived runs is in
 [`../regen_main/MAIN_2_39_RERUNS.md`](../regen_main/MAIN_2_39_RERUNS.md#figures-s8-s9-table-s4-spot-checks), and the
-scripts are archived in [`../regen_main/s10/`](../regen_main/s10/) and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/spot/`.
+scripts are archived in [`../regen_main/s10/`](../regen_main/s10/) and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/spot/`.
 
 - **S10 A/B, the October sweep replayed.** `run_s10.sh`, which stages the October project with only its Windows
   paths rewritten (`prepare_project.py`). It then runs, behind a 120 s idle gate per step, warm-up, run 1 (A–G),
@@ -626,7 +626,7 @@ scripts are archived in [`../regen_main/s10/`](../regen_main/s10/) and `$BFS_REP
 **Raw inputs.**
 
 - **S10.** The ND2 `3500008816_20260624_B2_1.nd2` and its black reference `br_20260622.nd2` are FMS files, and both
-  are public on S3 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/s3_head_2026-10-31.out`). The rerun staged them
+  are public on S3 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/s3_head_2026-10-31.out`). The rerun staged them
   from `\\allen` and hashed them (`1d62ff83…`, `6af3118e…`). The runs read only their metadata, because the
   stage images already exist.
 - **S8 and Table S4.** The public CTC training data (`../ctc/README.md`, step 1), tiled locally on D:.
@@ -638,18 +638,18 @@ harnesses, whose resource monitor, idle gate and caps are not part of BFS.
 | Part | Produced by | How to run it again |
 |---|---|---|
 | S8 A–I | **Harness.** `scripts/benchmark_ctc_tracking.py run …` from the run's BFS tree, through `work/scaling2/runpoint.py` and `bench_mon2.py` | Each receipt's `point.json` `cmd` holds the full command (the example under "S8 A–I"). For one sequence's tracking, see the CTC guide's "Run it yourself" (`../ctc/README.md`). |
-| S8 J–L | **Harness.** `ooc_run.py` for J/K and big155. Its docstring gives the invocation: `MASKS=<dir> ARM=<name> [EXTRA='{json}'] python - < ooc_run.py`, from a worktree root. Job 4 for the 1 Tvox point: `jobs/60_job4_tvox.sh` | The 10-06 copy, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/work/ooctrack/ooc_run.py`, is byte-identical to the 10-22 queue's `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/work/fresh_queue/lib/ooc_run.py` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/ooc_run_hashes.out`). The other scripts' sha256 are in `verification/run_scripts.sha256`. Job 4's generated inputs are deleted. |
+| S8 J–L | **Harness.** `ooc_run.py` for J/K and big155. Its docstring gives the invocation: `MASKS=<dir> ARM=<name> [EXTRA='{json}'] python - < ooc_run.py`, from a worktree root. Job 4 for the 1 Tvox point: `jobs/60_job4_tvox.sh` | The 10-06 copy, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/work/ooctrack/ooc_run.py`, is byte-identical to the 10-22 queue's `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/work/fresh_queue/lib/ooc_run.py` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/ooc_run_hashes.out`). The other scripts' sha256 are in `verification/run_scripts.sha256`. Job 4's generated inputs are deleted. |
 | S8 M–P | **Harness.** Job 5: `work/million2/ladder_m.py`, `runpoint_m.py`, `score_point.sh` | As above. The synthetic images were deleted after scoring. The generator `gen_synth.py` and the kept `synth_<ds>.json` files describe them; regenerating them was not tried. |
-| S9 | **Harness.** `python work/segscale/runseg.py --arm NAME --spec SPEC.json --wt TREE [...]` (its usage line) for C0 and OOC in WSL; `win_queue.py plan` / `run`, then `win_ooc.py <win_queue.json> <arm>`, on Windows | The parameters are the job specs' `params` (780–781 keys, JSON), not CSVs: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/segscale/specs/`, `segooc\specs\`. No GUI equivalent exists, because the OOC and monitor paths are the measurement. |
+| S9 | **Harness.** `python work/segscale/runseg.py --arm NAME --spec SPEC.json --wt TREE [...]` (its usage line) for C0 and OOC in WSL; `win_queue.py plan` / `run`, then `win_ooc.py <win_queue.json> <arm>`, on Windows | The parameters are the job specs' `params` (780–781 keys, JSON), not CSVs: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/segscale/specs/`, `segooc\specs\`. No GUI equivalent exists, because the OOC and monitor paths are the measurement. |
 | S10 A (= Figure 1D) | `bfs batch <seg_V csv> <file list> --stages segment`, one variant at a time (log header: "Batch Processing Configuration … Stages: segment") | `paper_params/s10/seg_{A..H}_*.csv` with `paper_params/s10/file_list_20260825_115904.csv`. The list keeps 1 of its 379 rows (`selected=True`). |
 | S10 B | `bfs batch <den_V csv> <file list> --stages preprocess` | `paper_params/s10/den_{P,Q,R}_*.csv`, same list. These are the files in `F:\bfs_3.14t_ProcessingTest\configs\bench\` that the runs loaded (mtime 09:20, before the 09:21–09:34 runs). The archived `configs\den_*.csv` copies differ from them in one row, `denoise_skip_if_exists` (False there, True here). |
 | S10 C | `bfs batch --stages preprocess` (arms `repro_dntest/a…g`) and `--stages segment` (`repro_segtest/s1…s4`), 2026-10-13 | `paper_params/s10c/{dntest,segtest}_<arm>_{processing_parameters,file_list}.csv`. These are the arms' own `configs/` and `paths_csv/` files. Each CSV's mtime is 0–2 s before its run's first log line, as expected when `bfs batch` migrates the CSV as it loads it. |
 
-The pinned files have carriage returns removed (the repo stores `*.csv` with LF). `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/SOURCES.out` lists
+The pinned files have carriage returns removed (the repo stores `*.csv` with LF). `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/SOURCES.out` lists
 every source and both sha256. Run from this folder, `python3 ../common/pin_params.py paper_params/SOURCES.tsv --check`
 re-checks them against D: and F:. Every row passes `bfs tune analyze --stages <stages>` with 0 errors, on main
-`f30b1d277` (2026-10-27, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/tune_analyze.out`) and on `df2b8ce56` (2026-10-31,
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/tune_analyze_df2b8ce56.out`, same findings). The command is in `../fig1_platform/README.md`, "Run it
+`f30b1d277` (2026-10-27, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/tune_analyze.out`) and on `df2b8ce56` (2026-10-31,
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/paper_params/tune_analyze_df2b8ce56.out`, same findings). The command is in `../fig1_platform/README.md`, "Run it
 yourself". The
 S10 file list's ND2 is on `\\allen` and cannot be read from WSL here, so that metadata check is reported as
 unreadable. The S10C lists point at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/inputs/liberali_datasets/…` and were read.
@@ -696,7 +696,7 @@ logs. A GUI run's log was not compared with them, and timing comparisons hold on
 idle-gate protocol (below).
 
 **Why the GUI and `bfs batch` agree.** For tracking, `tests/test_ui/test_track_page_request_parity.py` passed 12/12
-on main (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_main.out`). For preprocessing, segmentation and tracking, the Figure 6 GUI and
+on main (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_main.out`). For preprocessing, segmentation and tracking, the Figure 6 GUI and
 headless runs of one CSV gave byte-identical outputs. That record is kept with the Figure 6 guide, in
 [`../fig6_liberali/`](../fig6_liberali/), which is written separately; it was not re-checked here.
 
@@ -729,7 +729,7 @@ model. `models/labelfree` is the image's copy (the job runs from `/app`). The fi
 emptied as these commands used to do, failed that way.
 
 Variant F ran on 2026-10-31 (workload `01M69B26BYCYRPWQPMKDXQ4PD6`, 2 min on an L40S;
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s10a_F/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s10a_F/commands.sh`)). For comparison with the headless rerun,
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s10a_F/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s10a_F/commands.sh`)). For comparison with the headless rerun,
 which replayed the October sweep with no tile-grid row, it used `--add seg_tile_grid=anchored` (main's default)
 instead of `cellpose`, and wrote `seg_roi_extend_dim_edges=True` out. Its inputs hash equal to the published S10
 inputs. Its masks match the headless rerun's: nuclei 181/181 matched (mean IoU 0.9989) and cells 198/198 (0.9991),
@@ -797,9 +797,9 @@ The archive gives no basis for a per-point tolerance tighter than the spreads ab
 
 ## Gaps
 
-- **The S9 OOC code is on archive branches, not on main.** `fb976f7e7`, `7285986cf` and `e29bda9bc` are the heads of GitHub branches `archive/s9-ooc-<sha>`, checked on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`). Earlier that day the commits API answered HTTP 422 for all three. None of them is an ancestor of `origin/main`.
-- **The run harnesses are in no repository.** That covers `work/scaling2`, `work/segscale`, `work/segooc`, `work/fresh_queue/{jobs,lib}` and `work/million2` on D:, and the HOCT launcher on F:. Their sha256 are recorded in `verification/run_scripts.sha256`, and the figures repo holds copies of only a few of them (`raw/protocols/`, `JOBS.md`). Reproducing tier 2 means copying them from D:. Since November 2026 that means copying them from the moved tree on VAST, where all 122 still hash to the record (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/harness_relocation_2026-11-12.out`).
-- **`D:\BFS_tracking_figure` moved to VAST (November 2026).** Every S8/S9 source, receipt, spec, model and tiled input on D: is now under `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`, which WSL did not mount on 2026-11-12. `verify_sources.py --map` and `run_all.sh TRACKING_FIGURE=` read it from the VAST mount. The `tracking_fresh_2026-10-24` re-export and the 2026-10-30 spot-check scripts still name the D: path.
+- **The S9 OOC code is on archive branches, not on main.** `fb976f7e7`, `7285986cf` and `e29bda9bc` are the heads of GitHub branches `archive/s9-ooc-<sha>`, checked on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`). Earlier that day the commits API answered HTTP 422 for all three. None of them is an ancestor of `origin/main`.
+- **The run harnesses are in no repository.** That covers `work/scaling2`, `work/segscale`, `work/segooc`, `work/fresh_queue/{jobs,lib}` and `work/million2` on D:, and the HOCT launcher on F:. Their sha256 are recorded in `verification/run_scripts.sha256`, and the figures repo holds copies of only a few of them (`raw/protocols/`, `JOBS.md`). Reproducing tier 2 means copying them from D:. Since November 2026 that means copying them from the moved tree on VAST, where all 122 still hash to the record (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/harness_relocation_2026-11-12.out`).
+- **`D:\BFS_tracking_figure` moved to VAST (November 2026).** Every S8/S9 source, receipt, spec, model and tiled input on D: is now under `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`, which WSL did not mount on 2026-11-12. `verify_sources.py --map` and `run_all.sh TRACKING_FIGURE=` read it from the VAST mount. The `tracking_fresh_2026-10-24` re-export and the 2026-10-30 spot-check scripts still name the D: path.
 - **Generated inputs deleted.** Job 4's 1 Tvox frames and job 5's synthetic images and masks are gone; only the generator metadata survives. Regeneration needs the generator scripts and roughly 26 GB (job 4) and 150 GB (job 5) of disk, per `JOBS.md`. The scaling2 CTC/TRIF inputs and the segscale/segooc volumes are still on D:.
 - **No package versions were recorded at run time** for the WSL runs. The table above gives today's versions.
 - **No timing was repeated,** so the run-to-run spread is unknown.
@@ -807,6 +807,6 @@ The archive gives no basis for a per-point tolerance tighter than the spreads ab
   - P2 has no archived log.
   - The `wall_s` column ("full CLI invocation") cannot be re-derived from the logs.
   - The table predates the timing-cache repair (#834), as its legend says.
-  - The two input TIFFs are now hashed: C4 `57914aa8…` and C5 `fd68346a…` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/s10_inputs.out`), the values the Figure 1 guide records. Both are dated 2026-08-26 06:11, before the run. The raw ND2 they were cropped from was not hashed here. The 2026-10-30 rerun on main staged and hashed it (`1d62ff83…`, see the note at the top of S10 A/B).
+  - The two input TIFFs are now hashed: C4 `57914aa8…` and C5 `fd68346a…` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/performance/verification/s10_inputs.out`), the values the Figure 1 guide records. Both are dated 2026-08-26 06:11, before the run. The raw ND2 they were cropped from was not hashed here. The 2026-10-30 rerun on main staged and hashed it (`1d62ff83…`, see the note at the top of S10 A/B).
 - **S10C.** The code commit of the 10-13 runs is not recorded.
 - **Not reproduced.** No GPU measurement was rerun for the 2026-10-27 version of this guide. The reruns since then, on `df2b8ce56`, on Beaker v2.40.0 and on `1f79d49aa`, are listed in [Status on BFS main 1f79d49aa](#status-on-bfs-main-1f79d49aa-2026-11-12).

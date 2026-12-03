@@ -7,8 +7,8 @@ ID of the run that was reviewed:
 
 | Tracker | Reviewed run (`tracking_data.json` sha256, also in `review_run.json`) |
 |---|---|
-| BFS | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0` (`e89811f9…0aa67`, code 96dde40f8; 372 tracks) |
-| HOCT | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/stitched_with_metadata_S0` (`6a761e3c…74a`; hoct 0.2.0, then the bead filter; 516 tracks) |
+| BFS | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0` (`e89811f9…0aa67`, code 96dde40f8; 372 tracks) |
+| HOCT | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/stitched_with_metadata_S0` (`6a761e3c…74a`; hoct 0.2.0, then the bead filter; 516 tracks) |
 
 Case ids: `T<daughter birth>:parent<P>:children<A>,<B>` (division candidate; its `timepoint`
 column is the mother frame, birth − 1), `T<t>:unlinked<X>` (a later track start with no parent),

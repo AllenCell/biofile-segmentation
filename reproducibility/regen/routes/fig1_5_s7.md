@@ -39,7 +39,7 @@ its original run tracked, with the same source CSV, the same overrides and the s
 
 - [`tables3_cases.sh`](../jobs/fig1_5_s7/tables3_cases.sh) is the `--script`.
 - [`tables3_cases.py`](../jobs/fig1_5_s7/tables3_cases.py) is uploaded as an input. It is
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/tables3/bin/track_worker.py` with every path made a job
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/tables3/bin/track_worker.py` with every path made a job
   input.
 - The workstation's single image upload, 51.23 GB, serves all five cases.
 - The published rule E masks (`F:\Lattice_20260626_AICS61_H2B_2.34_3.13\testing\ruleE_bridgefix_merged`, which the
@@ -171,7 +171,7 @@ the published project:
 
 ## Checked without submitting anything (2026-11-08/09)
 
-Every record is in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig1_5_s7/dryrun/`.
+Every record is in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig1_5_s7/dryrun/`.
 
 | Check | Result | Record |
 |---|---|---|

@@ -112,7 +112,7 @@ The harnesses (`fig2/scripts/regen_case.py`, `fig3/tools/republish_case.py`, `fi
 published workers, `run_matched_benchmark.py`, `s3s5/shift_one.py`) are vendored byte for byte in
 [`../jobs/fig2_4/v5/`](../jobs/fig2_4/v5/), with [`v5/SHA256SUMS`](../jobs/fig2_4/v5/SHA256SUMS) mapping every copy
 to its original. They, their case tables, the published receipts and the published `project.json` files name
-workstation paths: `/mnt/f/...`, `/mnt/c/...`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/...`, and `F:/...` through their own
+workstation paths: `/mnt/f/...`, `/mnt/c/...`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/...`, and `F:/...` through their own
 `local()`. So:
 
 1. **Uploads.** [`make_lists.py`](../jobs/fig2_4/make_lists.py) lists every file a route's cases read
@@ -219,8 +219,8 @@ All of this ran on 2026-11-08/09. No Beaker job was submitted, and nothing was u
 
 - **Dry run.** `regen.py plan-all` over this file alone (`--routes` a folder holding only `fig2_4.yaml`, a scratch
   `--state-dir`) passes 12/12 on v2.40.0. Every upload exists, and every CSV value is a `/data` or node-scratch
-  path. The output is in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/routes/plan_all_fig2_4_v2.40.0.out`.
-- **`--upload-tree`.** [`../../common/selftest_upload_tree.py`](../../common/selftest_upload_tree.py) passes 16/16.
+  path. The output is in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/routes/plan_all_fig2_4_v2.40.0.out`.
+- **`--upload-tree`.** [`../../common/selftest_upload_tree.py`](../../common/selftest_upload_tree.py) passes 21/21.
   `job.sh` is byte-identical without the option. The existing self-tests pass on the changed `beaker_run.py`:
   `selftest_cleanup.py` 118/118, `selftest_outputs.py` 23/23 (without `--vast`) and `selftest_regen.py`.
 - **The job script in the v2.40.0 image, on the CPU** (podman, no GPU: the workstation's CDI spec is stale). It ran

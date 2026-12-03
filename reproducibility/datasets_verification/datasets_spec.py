@@ -2064,7 +2064,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="yes",
         why="required: read by Fig 5; Fig 1C; S12; Table S3; copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5. The 465 files not on VAST by sha256 (logs, RUN_INFO, performance_reports, compare, bin, tree_8ec5ffe75). The other 2,155 files (T3_*\\segmented, T3_*\\tracked, configs, paths_csv, most of compare\\) are byte-identical copies elsewhere on VAST (republish_v5\\tables3); find them by sha256 in 00_index\\SHA256SUMS.",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5. The 465 files not on VAST by sha256 (logs, RUN_INFO, performance_reports, compare, bin, tree_8ec5ffe75). The other 2,155 files (T3_*\\segmented, T3_*\\tracked, configs, paths_csv, most of compare\\) are byte-identical copies elsewhere on VAST (republish_v5\\tables3); find them by sha256 in 00_index\\SHA256SUMS.",
     ),
     dict(
         dataset_id="vast2_perf_benchmark_20261022",
@@ -2082,7 +2082,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="yes",
         why="required: read by Fig 1D; S10; copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022. The 288 files not on VAST by sha256, including project\\.trt_cache (2 TensorRT plans, 623 MB) and project\\preprocessed. The other 15 files (709 MB: denoised inputs, SensorQC, detected_crops.csv) are byte-identical to republish_v5\\s10/s1 copies on VAST.",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022. The 288 files not on VAST by sha256, including project\\.trt_cache (2 TensorRT plans, 623 MB) and project\\preprocessed. The other 15 files (709 MB: denoised inputs, SensorQC, detected_crops.csv) are byte-identical to republish_v5\\s10/s1 copies on VAST.",
     ),
     dict(
         dataset_id="vast2_bfs_movies",
@@ -2154,7 +2154,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="yes",
         why="recommended: read by Fig 6 v23; copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/fig6. Measured 279,256 B; the gaps row's 279,184 B is the size of figure_6_11_10_tracking_fix.pdf in the same folder (within 20%, copied). The 5 earlier PDFs in D:\\fig6 were not copied.",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/fig6. Measured 279,256 B; the gaps row's 279,184 B is the size of figure_6_11_10_tracking_fix.pdf in the same folder (within 20%, copied). The 5 earlier PDFs in D:\\fig6 were not copied.",
     ),
     dict(
         dataset_id="vast2_s1_megaseg_workstation_checks",
@@ -2172,7 +2172,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="yes",
         why="required: read by S1 regeneration check; copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_s1_megaseg_v2.40.0/workstation_checks. workstation_checks\\s1_compare\\ (compare_stdout.txt, SHA256SUMS, compare\\compare.json|compare.out|differences.tsv); the first copy failed with robocopy exit 16. Its own SHA256SUMS covers the other 4 files. Not in 00_index (reproduction_runs is indexed per run folder).",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_s1_megaseg_v2.40.0/workstation_checks. workstation_checks\\s1_compare\\ (compare_stdout.txt, SHA256SUMS, compare\\compare.json|compare.out|differences.tsv); the first copy failed with robocopy exit 16. Its own SHA256SUMS covers the other 4 files. Not in 00_index (reproduction_runs is indexed per run folder).",
     ),
     dict(
         dataset_id="vast2_regen_posts_fig6_s7",
@@ -2190,7 +2190,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="no",
         why="optional: read by Fig 6 / S7 regeneration checks; copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_fig6_hoct_v2.40.0/s11_compare_view ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_s7_ctc_v2.40.0/post_s7_score/scratch ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_s7_ctc_v2.40.0/post_s7_score_r2/scratch. 13 real files of fig6_hoct s11_compare_view (its 2,435 symlinks into the local _staging run folders were not copied) and the scratch\\ folders of post_s7_score (3) and post_s7_score_r2 (24): the only _posts files not on VAST by path or name+size. A new SHA256SUMS was written in each of the three new folders, in the format of the post folders. Not in 00_index (reproduction_runs is indexed per run folder).",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_fig6_hoct_v2.40.0/s11_compare_view ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_s7_ctc_v2.40.0/post_s7_score/scratch ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_s7_ctc_v2.40.0/post_s7_score_r2/scratch. 13 real files of fig6_hoct s11_compare_view (its 2,435 symlinks into the local _staging run folders were not copied) and the scratch\\ folders of post_s7_score (3) and post_s7_score_r2 (24): the only _posts files not on VAST by path or name+size. A new SHA256SUMS was written in each of the three new folders, in the format of the post folders. Not in 00_index (reproduction_runs is indexed per run folder).",
     ),
     dict(
         dataset_id="vast2_repro_main_20261111_s7",
@@ -2208,7 +2208,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="no",
         why="optional: read by S7 evidence (#841); copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7. Whole folder except the CTC hard links (same exclusions as row 1). Measured 21,605 files / 727,306,517 B = gaps estimate. 21,304 files are byte-identical elsewhere on VAST; 301 are not.",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7. Whole folder except the CTC hard links (same exclusions as row 1). Measured 21,605 files / 727,306,517 B = gaps estimate. 21,304 files are byte-identical elsewhere on VAST; 301 are not.",
     ),
     dict(
         dataset_id="vast2_repro_main_20261111_s1_s10_s10c",
@@ -2226,7 +2226,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="no",
         why="optional: read by S1 / S10 / S10C evidence (#841); copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s1 ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10 ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10c. The files not on VAST by sha256: s1 1,636 files 14.20 GB (incl. trt_cache 1.33 GB), s10 447 files 7.55 GB (incl. stale_workdirs 4.37 GB, trt_cache + trt_cache_den2 1.27 GB), s10c 244 files 3.38 GB; 33 symlinks in s10 not copied.",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s1 ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10 ; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/s10c. The files not on VAST by sha256: s1 1,636 files 14.20 GB (incl. trt_cache 1.33 GB), s10 447 files 7.55 GB (incl. stale_workdirs 4.37 GB, trt_cache + trt_cache_den2 1.27 GB), s10c 244 files 3.38 GB; 33 symlinks in s10 not copied.",
     ),
     dict(
         dataset_id="vast2_hoct_env_tar",
@@ -2244,7 +2244,7 @@ DATASETS += [
         source=VAST2_SOURCE,
         copy_needed="no",
         why="optional: read by Fig 6/S10/S11 Beaker HOCT route; copied to VAST on 2026-11-16 (size and count are the copy's, not a drive walk)",
-        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/hoct_env. hoct_env.tar (sha256 dbf4082c818920c1..., matching the .sha256 beside it) + hoct_env.tar.sha256.",
+        notes="On VAST at $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/hoct_env. hoct_env.tar (sha256 dbf4082c818920c1..., matching the .sha256 beside it) + hoct_env.tar.sha256.",
     ),
     dict(
         dataset_id="vast2_liberali_regen_lag1_v9_lag1",
@@ -2267,9 +2267,9 @@ DATASETS += [
     dict(
         dataset_id="vast2_reproduction_guide_records_pr841",
         kind="vast",
-        path="$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf",
-        windows_path="\\\\allen\\aics\\bfs\\BFS_paper_2026\\reproduction_guide_records\\BFS_PR841_4074fbfcf",
-        wsl_path="$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf",
+        path="$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf",
+        windows_path="\\\\allen\\aics\\bfs\\BFS_paper_2026_not_released\\reproduction_guide_records\\BFS_PR841_4074fbfcf",
+        wsl_path="$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf",
         host="VAST (\\\\allen\\aics\\bfs)",
         size_bytes="35609053",
         file_count="1441",

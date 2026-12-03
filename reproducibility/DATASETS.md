@@ -30,9 +30,9 @@ the HOCT environment and the earlier Figure 7 feature tables. Every copied file 
 are appended to `00_index/path_map.tsv` and `00_index/SHA256SUMS`. A recorded workstation path is resolved to its
 archive path with `python3 -I reproducibility/common/repro_settings.py vast '<path>'`.
 
-The records this folder's checks wrote (the drive listings in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/filelists/`,
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md` and the recorded `*.out` files) are on VAST too, at
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/`.
+The records this folder's checks wrote (the drive listings in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/filelists/`,
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md` and the recorded `*.out` files) are on VAST too, at
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/`.
 
 **The second pass in `datasets.csv`.** On 2026-11-16, 14 rows were added to [`datasets.csv`](datasets.csv) by hand,
 with ids that begin `vast2_`: one per copied folder or file that had no row (the S7 run of record, the 2026-11-11
@@ -100,7 +100,7 @@ guides depended on, with its size, its hash or file list, the record that names 
 copied to VAST. It had 189 rows when it was built, 203 after the 2026-11-16 second pass and 206 after the 2026-11-17 third pass. How each value was obtained is in
 [`datasets_verification/EVIDENCE.md`](datasets_verification/EVIDENCE.md), and the check that every path in every
 record and guide maps to a row is
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`.
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`.
 Its `windows_path` and `wsl_path` columns name the workstation folders; `00_index/path_map.tsv` maps them to the
 archive.
 
@@ -109,7 +109,7 @@ Four were added with `refresh_rows.py`. `E_bfs_projects_3500008816` was sized fr
 ([`fig7_mitotic/verification/walk_fig7_roots.py`](fig7_mitotic/verification/walk_fig7_roots.py)), because WSL does
 not mount E: here, so it has no inode listing. `raw_nd2_plate_3500008816_20260624` covers 379 network files, and
 its size is the sum from
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/nd2_stat.out`.
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/nd2_stat.out`.
 
 Sizes were taken on 2026-10-27. Rows whose `status` begins "in progress" were still being written by other
 workflows then (the Figure 6 regenerated runs and `D:\BFS_repro_main_20261027`).
@@ -119,7 +119,7 @@ workflows then (the Figure 6 regenerated runs and `D:\BFS_repro_main_20261027`).
 The table was not rebuilt for these changes; the archive's index covers them.
 
 1. **`D:\BFS_tracking_figure` moved to VAST on 2026-11-09.** The whole tree is now
-   `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`, and `/mnt/d/BFS_tracking_figure` no
+   `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`, and `/mnt/d/BFS_tracking_figure` no
    longer exists. On 2026-11-12 a Windows `Test-Path` found its `paper_params\`, `regen_test\`, `exp\`, `CTC\`,
    `scaling2`, `segscale`, `segooc`, `fresh_2026-10-22` and `lattice_hoct` there. The guides re-hashed only
    selected files at the new location, and each status section says which. 28 rows still give the D: path with
@@ -151,17 +151,17 @@ The table was not rebuilt for these changes; the archive's index covers them.
    `scripts/fig6_reference/` ([Figure 6 status](fig6_liberali/README.md#status-on-bfs-main-1f79d49aa-2026-11-12)).
 4. **Run folders made after 2026-10-27 have no rows.** Where each is now:
    - `D:\BFS_repro_main_20261111`, the reruns on main `1f79d49aa`:
-     `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/{fig5,s7}`
-     and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/{s1,s10,s10c}`
+     `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/{fig5,s7}`
+     and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/{s1,s10,s10c}`
      (files byte-identical to another archived copy were not repeated);
    - `D:\BFS_regen_beaker_20261108`, the regen queue's state and staging: not archived; its deliveries and its
-     status page are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs`;
+     status page are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs`;
    - `D:\BFS_regen_inputs_20261108` and `D:\BFS_regen_inputs_20261111`, the queue's input copies: not archived (each
      is a copy of archived inputs); the HOCT environment `hoct_env.tar` from the first is in
-     `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/hoct_env`;
+     `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/hoct_env`;
    - `D:\BFS_regen_checks_20261108`, which held the S1 Beaker comparison whose first copy failed with robocopy exit
      16: since 2026-11-16 in
-     `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_s1_megaseg_v2.40.0/workstation_checks/`.
+     `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_s1_megaseg_v2.40.0/workstation_checks/`.
 
 ## How the copy was driven (record)
 
@@ -180,7 +180,7 @@ mirror of each drive.
    2.60 TB.
 3. **Symlinks are WSL symlinks with absolute `/mnt/d/...` targets** (count in `symlinks`). The Figure 6 run
    folders reach five other folders only through them; those folders are rows of their own and are copied too
-   (coverage.md, "Symlink targets" (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`)). On VAST the links
+   (coverage.md, "Symlink targets" (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`)). On VAST the links
    will not resolve unless the same mount layout is recreated, so either keep them and recreate the layout,
    or copy with `rsync -aL` (dereference), which turns each link into a full copy of its target.
 4. **Rows with `copy_needed = no`** are already safe: on `\\allen` or in Allen FMS S3, already on VAST
@@ -203,7 +203,7 @@ mirror of each drive.
 | **all** | 98 | 13.54 | 6.70 |
 
 Network and cloud rows (`copy_needed = no`) are not in these totals. TB = 10^12 bytes; exact bytes are in
-[`totals.tsv`](datasets_verification/totals.tsv) (coverage.md (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`)
+[`totals.tsv`](datasets_verification/totals.tsv) (coverage.md (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`)
 has the totals from before the Figure 7 rows).
 
 "Hard links once" counts each hard-linked inode once across all copy roots of a drive, using the inode
@@ -293,11 +293,11 @@ figures repository.
    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/dev/BFS_cell_fragment_harmonization/BFS/review`) are git-ignored in that checkout. Both are copy roots.
 7. **WSL home data.** `/home/derekt/ooctrack_dev` (S8 J–L) lives inside the WSL virtual disk, not on a
    Windows drive; copy it from WSL.
-8. **Links that will dangle anyway.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/fresh_2026-10-22/job2` (cited by no guide) links
+8. **Links that will dangle anyway.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/fresh_2026-10-22/job2` (cited by no guide) links
    into `/home/derekt/million_dev` (37 GB in WSL home, not listed); `job4/tvox/big` and three
    `ooctrack_dev/ladder/z*/big` targets were deleted after their runs, as the performance guide says; and
    `D_work` and `F_seg_boundary_alignment` hold virtual-environment links into `/home/derekt/miniforge3` and
-   the uv Python install (coverage.md, "Symlink targets" (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`)).
+   the uv Python install (coverage.md, "Symlink targets" (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/coverage.md`)).
 
 ## Columns
 

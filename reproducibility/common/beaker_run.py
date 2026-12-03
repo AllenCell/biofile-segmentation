@@ -38,7 +38,7 @@ node's own disk, runs every `bfs batch <csv> <file list> --stages <s> --output-d
 with the TensorRT caches in <scratch>/trt_cache, writes SHA256SUMS, copies the project to out/ and deletes the
 scratch. A failed job copies only its logs and configs. `collect` then downloads out/project, checks SHA256SUMS,
 adds RUN_INFO.json and REGEN_REPORT.md (with the Beaker workload and job links), delivers the folder with repro_out.py
-(--dest local: $BFS_REPRO_LOCAL_ROOT/<dest name>; --dest vast: \\\\allen\\aics\\bfs\\BFS_paper_2026\\reproduction_runs\\
+(--dest local: $BFS_REPRO_LOCAL_ROOT/<dest name>; --dest vast: \\\\allen\\aics\\bfs\\BFS_paper_2026_not_released\\reproduction_runs\\
 <dest name>; the local copy it went through is kept until `repro_out.py remove-local`), re-reads every delivered
 file and checks its sha256 against the job's SHA256SUMS, records that in beaker_run.json ("delivery"), and only
 then deletes the run from the workspace storage. If the download, the delivery or the check fails, nothing is
@@ -725,7 +725,8 @@ def plan(a) -> int:
 def tree_paths(lst: Path, aliases: list[tuple[str, str]]) -> tuple[str, list[str], list[str]]:
     """What an --upload-tree list names, as (its folder under inputs/, the paths to read here, each one's path under
     that folder). A list names either paths relative to the VAST archive (folder `vast`: read from
-    $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/<path>) or absolute paths (folder `tree`: <path> itself), never both;
+    $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/<path>, or the same path in BFS_paper_2026_not_released; a folder split between
+    the two is refused) or absolute paths (folder `tree`: <path> itself), never both;
     every path normalized, none inside another listed path."""
     lines = [x.strip() for x in lst.read_text(encoding="utf-8").splitlines()]
     lines = [x for x in lines if x and not x.startswith("#")]
@@ -746,6 +747,12 @@ def tree_paths(lst: Path, aliases: list[tuple[str, str]]) -> tuple[str, list[str
         if k.startswith(prev + "/"):
             raise SystemExit(f"--upload-tree {lst}: {k} lies inside {prev}, which is listed too")
     if relative:
+        split = [k for k in keys if repro_settings.split_folder(k)]
+        if split:
+            raise SystemExit(
+                f"--upload-tree {lst}: {', '.join(split)} holds files in both BFS_paper_2026 and "
+                "BFS_paper_2026_not_released, so neither copy is the whole folder: list the files it needs"
+            )
         return "vast", [str(repro_settings.vast(k)) for k in keys], keys
     return "tree", ["/" + k for k in keys], keys
 

@@ -325,10 +325,11 @@ def audit(e: Env) -> None:
     repro_out.LOCAL_ROOT = t / "local_root"
     vm = t / "vast_mount"
     vm.mkdir()
+    (vm / "BFS_paper_2026").mkdir()  # repro_out takes the share as mounted when it holds BFS_paper_2026
     repro_out.VAST_MOUNT = str(vm)
     real_ismount = os.path.ismount
     os.path.ismount = lambda x: str(x) == str(vm) or real_ismount(x)
-    vast = vm / "BFS_paper_2026/reproduction_runs"
+    vast = vm / "BFS_paper_2026_not_released/reproduction_runs"
 
     def ns(stage: Path) -> _ap.Namespace:
         return _ap.Namespace(stage=str(stage), keep_storage=False, wait=0, abandon="")

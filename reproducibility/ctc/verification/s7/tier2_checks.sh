@@ -20,7 +20,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) PKG=$(cd "$HERE/../.." && pwd)
 FIG=$(cd "$1" && pwd) S=$2 PY=${PY:-python3}
 . "$PKG/../common/repro_settings.sh"
-D=$VAST_ARCHIVE/CTC_Tracking_Data/BFS_tracking_figure
+D=$VAST_NOT_RELEASED/CTC_Tracking_Data/BFS_tracking_figure
 FV=$VAST_ARCHIVE/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure
 F=${F_TRACKING_FIGURE:-/mnt/f/BFS_tracking_figure}
 C=$FIG/data/ctc_review_2026-10-22_current

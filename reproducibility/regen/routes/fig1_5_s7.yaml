@@ -33,9 +33,9 @@ vars:
   # the bfs2 tree at 8ec5ffe75 the T3_5 control tracks with: the archived copy of the 2026-11-11 run, identical to the
   # run of record's republish_v5/tables3/tree_8ec5ffe75 (diff -r, 2026-11-16) but for the empty bfs2/scripts/__init__.py
   # the archive does not hold
-  TREE8: ${G15}/published_run_records/BFS_repro_main_20261111/fig5/tree_8ec5ffe75
+  TREE8: ${VAST_NOT_RELEASED}/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5/tree_8ec5ffe75
   CTCF: ${DATA_ROOT}
-  CTCD: ${VAST_ARCHIVE}/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout
+  CTCD: ${VAST_NOT_RELEASED}/CTC_Tracking_Data/BFS_tracking_figure/CTC/heldout
   CAAXD: ${G24}/inputs/CAAX_FineTuning/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop
   CROPS: preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop
   SC: 3500008161_20251118_Nikon1_25.23_40.6

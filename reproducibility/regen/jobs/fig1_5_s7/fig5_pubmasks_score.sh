@@ -22,7 +22,7 @@ F5=$(cd "$HERE/../../../fig5_lattice" && pwd)
 . "$HERE/../../../common/repro_settings.sh"
 PY=${FIG5_PY:-}; [ -n "$PY" ] || PY=$(repro_python BFS2) || exit 2   # py-ctcmetrics 1.3.3 (for --official)
 # D:\BFS_tracking_figure\exp\pr777_lattice and ...\lattice_hoct\beadfilt\hoct, archived
-REVIEWED=${FIG5_REVIEWED_RUN:-$VAST_ARCHIVE/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0}
+REVIEWED=${FIG5_REVIEWED_RUN:-$VAST_NOT_RELEASED/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0}
 HOCT=${FIG5_HOCT_RUN:-$VAST_ARCHIVE/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure/lattice_hoct/beadfilt/hoct}
 RUN="$CASE/tracked/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked"
 mkdir -p "$OUT" "$SCR"

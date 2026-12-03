@@ -25,13 +25,13 @@ vars:
   F6M: ${G6}/models/BFS_repro_main_20261027/republish_v5/s11/models/liberali_cpsam_v5_epoch_0070
   ZARR: ${G6}/inputs/liberali_datasets/W1-P11/roi00/fused.ome.zarr
   # made by ../jobs/fig6_s10_s11/make_hoct_env_tar.sh from $BFS_REPRO_ENV_HOCT (the image has no HOCT)
-  HOCT_TAR: ${G6}/scripts_and_settings/hoct_env/hoct_env.tar
+  HOCT_TAR: ${VAST_NOT_RELEASED}/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/hoct_env/hoct_env.tar
   # HOCT's default model, from the URL its registry names (hoct/_models.py; hoct_arms.sh checks the registry's sha256)
   HOCT_MODEL: https://github.com/royerlab/hoct/releases/download/weights-v1/general_v1.pt
   S11DN: '{local:fig6_ft_dn}'
   S11RAW: '{local:fig6_ft_raw}'
   S10C_DN: '{local:s10c_denoise}'
-  OCT: ${G15}/published_run_records/BFS2_perf_benchmark_20261022/project
+  OCT: ${VAST_NOT_RELEASED}/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022/project
   # the raw and black-reference ND2s of S10, as archived with republish_v5/s10 (opened for metadata only)
   S10ND2: ${G15}/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s10/inputs/nd2
   S10C_IN: ${G6}/inputs/BFS2_Projects/Project_Liberali_Organoid/sweeps/dncyto4_b1/preprocessed/FixedOffsetCorrected_Denoised_Crop/fused.ome_S0

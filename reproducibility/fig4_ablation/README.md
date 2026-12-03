@@ -90,7 +90,7 @@ lists; another Arial or sans font gives different bytes with the same content). 
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figures 4 and S6: every `fig4_rep_*` route was collected, `fig4_rep_F3_dino_fix` included, but both post steps of `fig4_rep_F3_sam_atten` (`post.py fig4` and `post.py final`) exited 1, so the chain was not assembled, scored or drawn. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figures 4 and S6: every `fig4_rep_*` route was collected, `fig4_rep_F3_dino_fix` included, but both post steps of `fig4_rep_F3_sam_atten` (`post.py fig4` and `post.py final`) exited 1, so the chain was not assembled, scored or drawn. Those results have not been compared in this guide yet.
 
 BFS main `1f79d49aa` is v2.41.0 (`b41d11e6e`) plus two docs and dependency-sync commits:
 `git diff v2.41.0 1f79d49aa -- bfs2` is empty. Every check in this section ran on the CPU on 2026-11-12. Those
@@ -114,7 +114,7 @@ figures repo with `git show`, or F: and D:. The scripts and their outputs are in
   `data/figure4_overlays/` at `b9e05d5` are byte-identical to
   `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/fig4/stage/` (`published_vs_republish.out`).
 - **The archived harness is unchanged.** The 14 files in
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/` equal their recorded sha256 and their
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/` equal their recorded sha256 and their
   originals on D: (`republish_v5_sums.out`).
 
 Mean AP@0.5 over 25 scenes, PR #8 → published now (`ap50_means.out`). Both are recomputed from their
@@ -189,11 +189,11 @@ on the v2.40.0 Beaker image ran main's segmentation code (above).
 | Segmentation, GUI | 2 | valid_static: the **Nuclei/Cell/Segmentation Input Source** controls are at `segment.py` lines 531–554 | — |
 | Beaker validation `fig4_F3L_cpsam_br_atten` (`../regen/routes/validation.yaml`) | 2 | valid_static. It ran on v2.40.0 on 2026-11-09 (177 min, workload `01M705R78H39A2Y8JWYMYYZT3G`) and was delivered and verified to VAST `2026-11-08_fig4_F3L_cpsam_br_atten_v2.40.0`. The queue recorded no comparison, and its `REGEN_REPORT.md` was not read here (VAST is not mounted in WSL). On the `df2b8ce56` image it matched 11,331 of 11,336 cells | `REGEN_QUEUE.md` |
 | Beaker regeneration chain `fig4_rep_*` (`../regen/routes/fig2_4.yaml`) | 2 | broken_open: running on v2.40.0. One of its 48 lines failed, and the route that repeats it is not on this branch (next table) | `REGEN_QUEUE.md` |
-| Job runner `republish_v5\fig4\bin\run_line.sh` (the run of record) | 2 | not_available on `1f79d49aa`, by design. It refuses any tree but `/home/derekt/bfs_wt/main_v5` at `defadd9e6`. Its `3d_flows` code is main's (above) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/run_line.sh` |
+| Job runner `republish_v5\fig4\bin\run_line.sh` (the run of record) | 2 | not_available on `1f79d49aa`, by design. It refuses any tree but `/home/derekt/bfs_wt/main_v5` at `defadd9e6`. Its `3d_flows` code is main's (above) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/run_line.sh` |
 | The PR #8 route (`run_final_benchmark.py supervise`, `ef0a2c2`, TensorRT 10 plans) | 2 | not_available on main. The code is only on branch `archive/fig2-4-ef0a2c2b`, and TensorRT 11 cannot load TensorRT 10 plans | step 0 |
 | Plain run folder → figures (`stage_fig4_from_run.py` + `rebuild_from_run.py`, figures PR #29) | 2 → build | valid_static. When checked it was on the open PR #29 branch (`db44e24`), not on figures main; #29 merged on 2026-11-12 as `3cc50a8`. Its combined check rebuilt all three byte-identical from symlinks to the real outputs; no `bfs batch` run of Figure 4 has fed it. It needs four `preprocess` rows (all four chains), 32 `segment` rows, the replacement-scene rows, and 8 `F3-H-full-field` rows with `seg_roi_enable=False` | `scripts/stage_fig4_from_run.py` docstring |
 
-The `fig4_rep` chain on 2026-11-12 (from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`):
+The `fig4_rep` chain on 2026-11-12 (from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`):
 
 | Route | State |
 |---|---|
@@ -240,7 +240,7 @@ The `fig4_rep` chain on 2026-11-12 (from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/r
   checked against the published job CSVs on F: instead: `pins_vs_job_csvs.out`, 10/10, and
   `pin_sources_present.out`, 11/11 for the other pins and lists. The regen_test report it held (step 2,
   "Bit-exact") is not reachable here. Figures PR #29 says Figure 5's sources moved to VAST
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/`) that day. Whether `paper_params\` and
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/`) that day. Whether `paper_params\` and
   `regen_test\` went with them was not checked.
 
 ## Tier 1: rebuild the three PDFs from the frozen data (no F:, no GPU)
@@ -272,12 +272,12 @@ on 2026-11-12 (`5d7e8ded…`, `5699871d…`, `b3283672…`; [status](#status-on-
 not run then: no figure was built while the S10 benchmark ran.
 
 **Expected result: all three PDFs (and `.ai`) are byte-identical to the published files.** Checked here on 2026-10-27 (a past check, at bfs-paper-figures `958e372`):
-- **Plain checkout.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/run.out`: three times `BYTE-IDENTICAL`.
+- **Plain checkout.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/run.out`: three times `BYTE-IDENTICAL`.
 - **Acquisition mounts hidden.** D:, E:, F:, `/mnt/allen` and `/mnt/vast_models` were replaced by empty tmpfs, and
   the outputs were again identical: `verification/tier1/hidden_drives.sh` / `.out`.
 - **The figures repo's own checker.** `scripts/verify_figure4_overlays.py` rebuilds Fig 4 and the montage in an
   isolated copy with F: opens blocked by an audit hook, and runs the layout checker. Result: PASS, 0 layout
-  failures. Its record is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/figure4-overlay-verification_2026-10-27.json`. Run it from the
+  failures. Its record is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/figure4-overlay-verification_2026-10-27.json`. Run it from the
   figures checkout after the builds above, because it compares with the newest `results/<date>/` build:
   `uv run --frozen --extra images python scripts/verify_figure4_overlays.py`.
   - **It overwrites a tracked file.** The script writes its report to `docs/figure4-overlay-verification.json` in
@@ -301,7 +301,7 @@ and published SVGs are identical for all three figures (`run.out`). This is also
 
 **Why `--extra images` is required.** `ablation_overlays.py` imports `nuclear_orthogonal.py`, which imports
 `skimage` at module level. After a plain `uv sync --frozen` all three commands fail with
-`ModuleNotFoundError: No module named 'skimage'` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/plain_sync_missing_skimage.out`). The
+`ModuleNotFoundError: No module named 'skimage'` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/plain_sync_missing_skimage.out`). The
 figures repo README says this extra is needed "only by the workflows that read masks or intensity volumes", which
 is not true for these three.
 
@@ -353,10 +353,10 @@ Full paths and hashes are in `data/figure4_overlays/metadata.json`.
     `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/dev/BFS_cell_fragment_harmonization/BFS`, a clean worktree on branch `feat/cell-fragment-harmonization` @
     **ef0a2c2b37f9** (`v2.33.0-40-gef0a2c2`).
   - This commit is **not in origin/main**, and no remote-tracking ref of that clone contains it (re-checked
-    2026-10-27, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/runs_2026-10-27/g2.out`; that clone has not fetched since). It is public, though: it
+    2026-10-27, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/runs_2026-10-27/g2.out`; that clone has not fetched since). It is public, though: it
     is the head of branch **`archive/fig2-4-ef0a2c2b`** of `derekthirstrup/BFS`, pushed 2026-10-27
     (`git fetch origin archive/fig2-4-ef0a2c2b`); the clone these guides were checked in has fetched it as
-    `origin/archive/fig2-4-ef0a2c2b` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/rerun_2026-10-27/ef0a2c2_public.out`).
+    `origin/archive/fig2-4-ef0a2c2b` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/rerun_2026-10-27/ef0a2c2_public.out`).
     The clone `C:\dev\BFS_gui_workstation_handoff\BFS` is an alternate source.
   - Hashes of `bfs2/segmentation/orchestrator.py`, `trt_compile.py` and `scripts/caax_parameter_sweep.py` equal
     `provenance/source_hashes.json`, and the workers re-checked them per job.
@@ -436,7 +436,7 @@ overlay examples, during the re-stage in step 5.
 
 ### 2. Segmentation (per model × compartment; identical for all four stages)
 
-Pinned CSVs: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig4/` (20 files, indexed in `paper_params\INDEX.json` since
+Pinned CSVs: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig4/` (20 files, indexed in `paper_params\INDEX.json` since
 2026-10-16; the previous index is kept as `INDEX.before_fig4_20261016.json`). The ten `*_cellpose.csv` pins and their
 index entries (`INDEX_fig4.json`) are also committed here in `paper_params/`. `verification/pin.py` regenerates all
 20 from the 800 job CSVs, and on 2026-10-27 the result was byte-identical to D: and to the committed copies.
@@ -595,7 +595,7 @@ CUDA_VISIBLE_DEVICES="" uv run --frozen python scripts/stage_figure4_overlays.py
 ```
 
 **Re-run here on 2026-10-27: the four `.npz` files and `metadata.json` came out byte-identical to the committed
-ones**, and all 54 arrays per scene had equal dtype and values (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/restage_overlays.out`, 183 s,
+ones**, and all 54 arrays per scene had equal dtype and values (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/restage_overlays.out`, 183 s,
 5 GB peak RSS). Every source hash assertion passed, including the 16 stage images and 20 masks of the four examples.
 
 ### 6. Figure build
@@ -607,7 +607,7 @@ intended; it was not run here.
 ## Expected outputs and numbers
 
 Mean AP@0.5 over 25 scenes, from `stack_scores.csv`. These equal `model_summary.csv` to 1e-16, and were
-recomputed again on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/runs_2026-10-27/a6.out`; `recomputed_ap50_means.csv` byte-identical).
+recomputed again on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/runs_2026-10-27/a6.out`; `recomputed_ap50_means.csv` byte-identical).
 
 | Cohort | Model | raw | br | br_atten | restored |
 |---|---|---|---|---|---|
@@ -646,13 +646,13 @@ recomputed again on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproducti
 
 | Statement | Status | Evidence |
 |---|---|---|
-| `figure_4.pdf`, `figure_4_montage.pdf`, `supp_figure_6.pdf` rebuild from the committed data | **byte-identical** at PR #8 head (`fa28318d…`, `c13b1418…`, `e8401df4…`), also with every acquisition mount hidden; 0 differing pixels at 150 dpi for Fig 4 | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/run.out`, `hidden_drives.out`, `render_diff_fig4_old_vs_new.out` (re-run 2026-10-27) |
-| The three `.svg` files | **not byte-identical** (build timestamp + random ids); **identical after normalising those two** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/run.out` |
+| `figure_4.pdf`, `figure_4_montage.pdf`, `supp_figure_6.pdf` rebuild from the committed data | **byte-identical** at PR #8 head (`fa28318d…`, `c13b1418…`, `e8401df4…`), also with every acquisition mount hidden; 0 differing pixels at 150 dpi for Fig 4 | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/run.out`, `hidden_drives.out`, `render_diff_fig4_old_vs_new.out` (re-run 2026-10-27) |
+| The three `.svg` files | **not byte-identical** (build timestamp + random ids); **identical after normalising those two** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/run.out` |
 | Committed tables == run tables on F: | **byte-identical** (5 CSV + `reference_object_scores.csv.gz`) | `runs_2026-10-27/a6.out`, `a8.out` |
 | `model_summary.csv` and `miss_volume_by_depth.csv` from `stack_scores` / `reference_object_scores` | equal to ≤ 1.4e-14, with counts exact | `runs_2026-10-27/a6.out` |
 | 801 mask files (800 predictions + the original F3-H-S10 reference) hash as recorded | **all 801 match** `mask_manifest.csv` / `stack_scores.csv` | `runs_2026-10-27/a6.out` |
 | Scores re-computed from the archived masks | 31 cases: the 27 of `rescore_sample.csv` (4 shown scenes × 2 models × raw/br/br_atten, 2 F3-H-S10 corrections, F2-H-S21 br) plus the 4 restored-CPSAM cases drawn in the overlays (`rescore_shown_restored.csv`). **Identical TP/FP/FN at all 10 thresholds**, identical object counts; AP floats differ ≤ 1.1e-16 (CSV float round trip) | `runs_2026-10-27/rescore.out`, `rescore_shown_restored.out` |
-| Overlay archives from the F: images and masks | **byte-identical** (4 `.npz` + `metadata.json`) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/restage_overlays.out` |
+| Overlay archives from the F: images and masks | **byte-identical** (4 `.npz` + `metadata.json`) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/tier1/restage_overlays.out` |
 | Segmentation pins from the 800 job CSVs | **byte-identical** to D: (20) and to `paper_params/` (10 + `INDEX_fig4.json`) | `runs_2026-10-27/pin.out` + comparison in EVIDENCE |
 | Fig 4 **masks** regenerated from the images | **never done** for any br/br_atten mask or any CPSAM mask (as of 2026-10-27); the only regenerated masks are the 5 restored-cpdino references in the next row. **Later:** the republish of 2026-10-29/30 regenerated all 800 on main `defadd9e6` with new engines, so not bit-exact by design; those are the masks published now ([status](#status-on-bfs-main-1f79d49aa-2026-11-12)) | regen_test; nothing in the F4 run folder claims a mask regeneration |
 | Restored-cpdino reference masks, 5 of 100 | **bitwise** with BFS main b223645cc + the original engines on native Windows (F2-H-S22, F2-H-S23, F2-L-S08, F3-H-S14, F3-L-S03). These are exactly the Fig 4 reference paths. The tested masks are cpdino/restored only. | `D:\BFS_tracking_figure\regen_test\REPORT.md` (no longer on the workstation, 2026-11-12) |
@@ -731,7 +731,7 @@ This is the record of 2026-10-31. For `1f79d49aa`, see
   ```
 
   - The v5 harness, including the assembly, the staging and the diagnosed-empty-prediction registry, is archived in
-    `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/` with its `fig4.jobs`.
+    `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/` with its `fig4.jobs`.
   - The results are in [`../regen_main/README.md`](../regen_main/README.md#results-of-the-republish-run).
 - **Rows main needs** (on `df2b8ce56`, and still on `1f79d49aa`). The pins carry `seg_tile_grid=cellpose`; the
   registry default is `anchored`. They also need `seg_roi_extend_dim_edges=False` (default True): without it, #825
@@ -789,15 +789,15 @@ The commands below ran on 2026-10-31/11-01 (workloads `01M69EWNZQ1P11C769DW8CWKM
 23 stacks: cells 11,336 against 11,334 with 11,331 matched and Dice ≥ 0.99959, nuclei 10,809 of 10,834 matched;
 S14/S24 with the ROI off: cells 604 of 605 and nuclei 556/556 matched. The 25-stack run alone gives S14 with the ROI
 on, which comes back empty. Exact commands and comparisons:
-`../regen_main/beaker/fig4_F3L_cpsam_br_atten/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig4_F3L_cpsam_br_atten/commands.sh`),
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s14_s24_roi_off/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s14_s24_roi_off/commands.sh`).
+`../regen_main/beaker/fig4_F3L_cpsam_br_atten/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig4_F3L_cpsam_br_atten/commands.sh`),
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s14_s24_roi_off/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/s14_s24_roi_off/commands.sh`).
 
 ```bash
 cd <BFS checkout>; B="python reproducibility/common/beaker_run.py"; PP=reproducibility/fig4_ablation/paper_params
 T=reproducibility/fig2_h2b/verification/run_it_yourself
 P313="$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/Project_3.13_single tp_3.15%_488_40.7%_640/preprocessed"
 # bfs batch refuses the two-column pin, so convert it first, from a BFS main checkout (it supplies Stage/Description;
-# on 1f79d49aa the copy equals the recorded one in Parameter, Value and Stage: $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/main_1f79d49aa/four_columns_arms.out):
+# on 1f79d49aa the copy equals the recorded one in Parameter, Value and Stage: $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/main_1f79d49aa/four_columns_arms.out):
 python -I $T/four_columns.py $PP/F4_CAAX_cpsam_cellpose.csv <work>/F4_CAAX_cpsam_cellpose_4col.csv \
     seg_roi_extend_dim_edges=False
 # CPSAM on the br_atten stage of F3-L, from the archived stage images (21 GB uploaded):
@@ -819,12 +819,12 @@ source and list the headless route names.
 
 On 2026-10-31 the same script against a clean checkout of `df2b8ce56` with `/home/derekt/envs/bfs2-t114/bin/python`
 gave the same findings (`check_df2b8ce56.out`; only timestamps and paths differ). The `four_columns.py` copies are
-checked in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/four_columns_check_df2b8ce56.out`.
+checked in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/four_columns_check_df2b8ce56.out`.
 
 **Step 1 of `check.sh` changed on 2026-11-12.** Its sources for the 10 segmentation pins were on
 `D:\BFS_tracking_figure`, which is gone. It now compares those pins with the published job CSVs on F:
 (`pins_vs_job_csvs.py`) and the other 11 files as before. Both recorded outputs above ran the earlier step 1.
-On `1f79d49aa` only step 1 was repeated (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/main_1f79d49aa/pins_vs_job_csvs.out` and
+On `1f79d49aa` only step 1 was repeated (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/main_1f79d49aa/pins_vs_job_csvs.out` and
 `pin_sources_present.out`). The 87 `tune analyze` runs were not: they call `python -m bfs2.cli`, and nothing of
 that kind runs while the S10 benchmark does. The static checks in the status section stand in for them.
 

@@ -19,7 +19,7 @@ Every route runs on the latest release (v2.40.0, `derekt/bfs2-gpu-v2-40-0`). Tha
 
 About 9.7 GPU hours in all.
 
-- **Upload sizes** are from `regen.py plan-all` on v2.40.0 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/routes/fig7_s1_plan_all_v2.40.0.out`).
+- **Upload sizes** are from `regen.py plan-all` on v2.40.0 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/routes/fig7_s1_plan_all_v2.40.0.out`).
 - **Workspace peak** is the inputs plus one copy of the outputs.
 - **Node scratch peak:** the Figure 7 jobs read their inputs in place from `/data`, so the node holds only the table,
   its logs and `SHA256SUMS`. That is well inside the about 239 GB free.
@@ -122,7 +122,7 @@ robocopy.exe '\\allen\aics\bfs\BFS_paper_2026\Fig7_mitotic_phase_classifier\inpu
     both versions; only the export differs.
   - The rebuilt `data/`, the step-4 tables and a `SUMMARY.txt` are filed.
 - [`post_checks.sh`](../jobs/fig7_s1/post_checks.sh) runs each check with `OUT` set to a new folder under
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/`. That is never inside the run's own staging copy, whose `SHA256SUMS`
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/`. That is never inside the run's own staging copy, whose `SHA256SUMS`
   `repro_out.py remove-local` checks. The folder is then delivered with `repro_out.py deliver --verify-hash`, which
   refuses a target that already holds files, whatever the check found. The post's exit status is the check's.
 
@@ -130,7 +130,7 @@ robocopy.exe '\\allen\aics\bfs\BFS_paper_2026\Fig7_mitotic_phase_classifier\inpu
 
 The validation routes `s1_run1` → `s1_run3` → `s1_segment` run BFS's three S1 stages on Beaker: preprocessing
 run 1, the label-free run 3 and the label-free segmentation. The workstation rerun
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s1/bin/run_s1.sh`, `republish_v5/s1`) has two more steps that
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s1/bin/run_s1.sh`, `republish_v5/s1`) has two more steps that
 S1 reads, and no route ran them:
 
 | S1 step (run_s1.sh) | Route |
@@ -165,18 +165,18 @@ delivered projects. It writes `compare.out`, `differences.tsv` and `compare.json
 ## What was tested (2026-11-08, and 2026-11-10 for the switched post; nothing was submitted, uploaded or written to VAST)
 
 - **Plans:** `regen.py plan-all --only <the five routes>` on v2.40.0 passes **5/5**
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/routes/fig7_s1_plan_all_v2.40.0.out`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/routes/fig7_s1_plan_all_v2.40.0.out`).
   - beaker-py parses every spec, and no rewritten CSV names a workstation path.
   - Every upload exists here: each Figure 7 subset is 526 of 526 files.
   - `s1_megaseg` was planned with `--var S1RUN=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s1/project`, because a
     dry run delivers nothing.
 - **The upload filter:** [`selftest_upload_subset.py`](../jobs/fig7_s1/selftest_upload_subset.py)
-  (`.out` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/selftest_upload_subset.out`)). It runs the real `aws s3 sync --exclude '*' --include …`
+  (`.out` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/selftest_upload_subset.out`)). It runs the real `aws s3 sync --exclude '*' --include …`
   with `--dryrun` against a prefix that does not exist, so nothing is uploaded.
   - It selects exactly the listed files: of the test folder, and the 526 of Raw_Crop's 1,137.
   - The list reader refuses `..`, absolute paths, glob characters and duplicates.
 - **The job scripts, end to end on this workstation:** [`local_job_test.sh`](../jobs/fig7_s1/local_job_test.sh)
-  (record: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/local_job_test.out`). It runs the generated `job.sh` and route
+  (record: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/local_job_test.out`). It runs the generated `job.sh` and route
   script against a stand-in `/data`, with BFS at `f0dec5b6e` (the image's commit) on one local GPU.
   - **Figure 7, scene 284, raw:** 569 rows. **Denoised:** 601 rows. Both have the published keys and column order.
     `compare_tables.py --scenes-of-new` gives EQUAL WITHIN TOLERANCE for both. Every non-Zernike value is within
@@ -185,7 +185,7 @@ delivered projects. It writes `compare.out`, `differences.tsv` and `compare.json
   - **S1 MegaSeg** on the workstation rerun's denoised C1 T0001: the mask is byte-identical to the rerun's
     (`c0381365…`, 972,216 voxels).
 - **The post steps,** against the published outputs, with VAST replaced by a local Windows folder through
-  `BFS_REPRO_VAST_ROOT` (the same robocopy and PowerShell hash path). Record: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/post_selftest.out`.
+  `BFS_REPRO_VAST_ROOT` (the same robocopy and PowerShell hash path). Record: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/post_selftest.out`.
   - `fig7_post_table.sh` on the published raw table gives BYTE-IDENTICAL, and is filed.
   - A second post into the same folder is refused.
   - The one-scene test table gives STRUCTURE DIFFERS, exits 2, and is still filed.
@@ -203,7 +203,7 @@ delivered projects. It writes `compare.out`, `differences.tsv` and `compare.json
     - step 5: 16 tables are identical and 1 is equal within 1e-12, the leaf-3 out-of-fold probabilities (415
       values by at most 4.4e-16).
 - **`{local:<route>}` and `plan-all --only`:** [`selftest_regen_refs.py`](../jobs/fig7_s1/selftest_regen_refs.py)
-  (`.out` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/selftest_regen_refs.out`)), 8/8.
+  (`.out` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig7_s1/selftest_regen_refs.out`)), 8/8.
 - **Existing self-tests:** `selftest_regen.py` passes 33/33 and `../../common/selftest_cleanup.py` passes
   118/118, the same checks as before. `beaker_run.py`'s `job_script` is unchanged, so `job.sh` stays byte-identical without the new
   options.

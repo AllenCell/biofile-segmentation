@@ -1,6 +1,6 @@
 # Figure 6 (Liberali mouse organoid): from the raw OME-Zarr to the final figure
 
-> **Files named here by name only.** The scripts, logs and tables this page names without a folder that are no longer in `reproducibility/fig6_liberali/` (for example `fig6_manuscript_text.md`, `hash.log`) are on VAST, in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig6_liberali/`.
+> **Files named here by name only.** The scripts, logs and tables this page names without a folder that are no longer in `reproducibility/fig6_liberali/` (for example `fig6_manuscript_text.md`, `hash.log`) are on VAST, in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig6_liberali/`.
 
 Figure 6 is a 2 × 2 comparison on one single-cell-derived mouse organoid (Liberali lab, W1-P11 roi00,
 T1–T600, 2 µm planes at 0.26 µm pixels):
@@ -131,7 +131,7 @@ Methods name v23's commits.
   there; the preprocessed images are linked to `regen`; each arm has `segmentation_receipts/` and a `README.txt`.
   Build: `<PROJ>\figure_preprocessing_ablation\v9_main_lag1`. Its `config.py` points every arm at
   `regen_main_lag1` and its `11_revision_deliverables.py` names the three commits; the rest is v22's code. The
-  PDF is also at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/fig6/figure_6_11_11_final_v23.pdf` (sha256 `04b07bd1…`, = the build's `figure/fig.pdf`).
+  PDF is also at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/fig6/figure_6_11_11_final_v23.pdf` (sha256 `04b07bd1…`, = the build's `figure/fig.pdf`).
   `regen_lag1`, `v9_lag1` and `figure_6_11_10_final_v22.pdf` are kept as v22's record.
 - **Expected hashes.**
   - Masks before and after tracking: `expected/ft_masks_{raw,denoised}_main_T0001-0600.sha256`.
@@ -162,7 +162,7 @@ Methods name v23's commits.
 
 | Item | Tier 1: committed tables (CPU) | Tier 2: processed outputs on VAST | Tier 3: full reprocessing |
 |---|---|---|---|
-| Figure 6 | `bfs-figures figure-6`, 18 s (checks the frozen snapshot's `receipt.json`, then draws) | **No stager path for v23**: the `figure_6` stager reads the run records `run/run_arm.sh` has written since 2026-11-12, which the v23 arms predate. Use [Step 4](#step-4-score-and-draw-the-figure): `figure_pipeline/run_all.py` (CPU, about 30 min) on the four arms in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS2_Projects/Project_Liberali_Organoid/sweeps/finetune/regen_main_lag1` (masks also in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s11`), with the build in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/BFS2_Projects/Project_Liberali_Organoid/figure_preprocessing_ablation/v9_main_lag1`, then [Step 5](#step-5-freeze-into-bfs-paper-figures) `stage_snapshot.py` | Raw OME-Zarr `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/inputs/liberali_datasets/W1-P11` (not public). Steps 1–3 below (`run/run_arm.sh`, GUI or headless) or Beaker `fig6_window`, `fig6_ft_dn`, `fig6_ft_raw`, `fig6_hoct` (all collected by 2026-11-16). Those routes reproduce the 2026-10-31 rerun, not v23 (no `track_reclaim_lag_frames`); the HOCT environment is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/hoct_env/hoct_env.tar` |
+| Figure 6 | `bfs-figures figure-6`, 18 s (checks the frozen snapshot's `receipt.json`, then draws) | **No stager path for v23**: the `figure_6` stager reads the run records `run/run_arm.sh` has written since 2026-11-12, which the v23 arms predate. Use [Step 4](#step-4-score-and-draw-the-figure): `figure_pipeline/run_all.py` (CPU, about 30 min) on the four arms in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS2_Projects/Project_Liberali_Organoid/sweeps/finetune/regen_main_lag1` (masks also in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s11`), with the build in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/BFS2_Projects/Project_Liberali_Organoid/figure_preprocessing_ablation/v9_main_lag1`, then [Step 5](#step-5-freeze-into-bfs-paper-figures) `stage_snapshot.py` | Raw OME-Zarr `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/inputs/liberali_datasets/W1-P11` (not public). Steps 1–3 below (`run/run_arm.sh`, GUI or headless) or Beaker `fig6_window`, `fig6_ft_dn`, `fig6_ft_raw`, `fig6_hoct` (all collected by 2026-11-16). Those routes reproduce the 2026-10-31 rerun, not v23 (no `track_reclaim_lag_frames`); the HOCT environment is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/hoct_env/hoct_env.tar` |
 
 **Published bytes at `FIGREPO_COMMIT`.** A tier-1 rebuild of this guide's items must give these sha256
 (PDF, AI and TIF bytes hold with the Windows Arial files the [README](../README.md#environments-fonts-and-gpu)
@@ -175,7 +175,7 @@ lists; another Arial or sans font gives different bytes with the same content). 
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figure 6: `fig6_window`, `fig6_ft_dn`, `fig6_ft_raw` and `fig6_hoct` were all collected. They reproduce the 2026-10-31 rerun, not v23. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figure 6: `fig6_window`, `fig6_ft_dn`, `fig6_ft_raw` and `fig6_hoct` were all collected. They reproduce the 2026-10-31 rerun, not v23. Those results have not been compared in this guide yet.
 
 BFS main is `1f79d49aa` (v2.41.0). Nothing was run on the GPU for this section: Figure 6 has no run on
 `1f79d49aa`, and the checks below are CPU checks made on 2026-11-12.
@@ -252,12 +252,12 @@ A rerun on `1f79d49aa` with v23's plans should therefore give v23's masks and tr
     v23's as-run CSVs (`regen_main_lag1\fig6_ft_*\configs`).
   - The ten `projects/*.csv` pass the same checks.
 - **Beaker `fig6_ft_dn`** (image v2.40.0, L40S, 2026-11-09/10; local copy
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_fig6_ft_dn_v2.40.0`), its `SHA256SUMS` against `expected/`:
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_fig6_ft_dn_v2.40.0`), its `SHA256SUMS` against `expected/`:
   - the raw crop: 1,200/1,200 byte-identical to the published arm;
   - the denoised images and the masks: 0/1,200 each, as expected with plans built fresh on another GPU.
 
   Its object-level comparison is `fig6_hoct`'s post step, which has not run.
-- **Manifests.** `run/as_run/SHA256SUMS`, and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s11_lag1/SHA256SUMS` (both the copies and their
+- **Manifests.** `run/as_run/SHA256SUMS`, and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s11_lag1/SHA256SUMS` (both the copies and their
   sources), match.
 - **Text.** `manuscript_text.py` was rerun on `v9_main_lag1`. See the route table.
 
@@ -266,7 +266,7 @@ A rerun on `1f79d49aa` with v23's plans should therefore give v23's masks and tr
 | Import the frozen snapshot (Step 5: `bfs-figures figure-6`, `publish-figures figure-6-draft`) | 1 | valid_static | The commands are on bfs-paper-figures `b9e05d5`, and #28 used them. Not run today: the figures may be frozen for submission. |
 | Stage from a run folder (bfs-paper-figures PR #29: `scripts/stage_fig6_from_run.py`, then `rebuild_from_run.py`) | 1 | valid_static | Branch only when checked (head `db44e24`; #29 merged on 2026-11-12 as `3cc50a8`), with the v23 layout. Its combined check rebuilt Figure 6 pixel-identical. It needs each BFS arm's `resources.json`, `started_preprocess_segment.txt`, `run_track.log`, `DONE_track` and `code_base_tracking.txt`, and HOCT's `RES/res_track.txt`, `frame_map.txt`, `resources.json` and `DONE_hoct`. |
 | Headless from raw (Steps 1–3: `prepare_project.py`, `run_arm.sh`) | 2 | fixed | Until today, `run_arm.sh` wrote none of `started_preprocess_segment.txt`, `code_base_preprocess_segment.txt` or `code_base_tracking.txt`, which Step 4 and the #29 stager read. It writes them now (tested with a stubbed `bfs batch`). `bfs batch` and its `--stages` / `--output-dir` route through `CSVParityBFS2CLI` at `1f79d49aa`. Main has no `reproducibility/` folder, and this branch's bfs2 lacks #903, so run from a main checkout with this branch's scripts (Step 1's note). Not run on `1f79d49aa`. From raw, main rebuilds both TensorRT plans (it ignores the bundle's v4 plans), so compare scores, not bytes. |
-| v23's bytes: segment the published preprocessed images, then re-track (`../regen_main/s11/`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s11_lag1/bin/retrack.py`) | 2 | valid_static | Ran on `df2b8ce56` / `f75a19f2c` (v23). It needs the v5 plan `2a1535d2…` in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/*/*/BFS_repro_main_20261027/republish_v5/s11/models/` (`SHA256SUMS` there). |
+| v23's bytes: segment the published preprocessed images, then re-track (`../regen_main/s11/`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/s11_lag1/bin/retrack.py`) | 2 | valid_static | Ran on `df2b8ce56` / `f75a19f2c` (v23). It needs the v5 plan `2a1535d2…` in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/*/*/BFS_repro_main_20261027/republish_v5/s11/models/` (`SHA256SUMS` there). |
 | GUI (Step 2) | 2 | valid_static | Every button and box the steps name exists on main. It ran only on `172e3ef74` (the window). |
 | Beaker, the guide's command (`../common/beaker_run.py plan`, then `run`) | 2 | valid_static | Every flag exists. `--image latest` resolves the newest release, and whether a v2.41.0 image exists was not checked. `--image derekt/bfs2-gpu-main-df2b8ce56` repeats the 2026-11-01 run. |
 | Regen routes `fig6_window`, `fig6_ft_dn` (`../regen/routes/validation.yaml`), `fig6_ft_raw`, `fig6_hoct` (`fig6_s10_s11.yaml`) | 2 | broken_open (for v23) | `fig6_window` and `fig6_ft_dn` are collected (v2.40.0); `fig6_ft_raw` and `fig6_hoct` are pending. They are a route to the S11 rerun, not to v23. See the notes below the table. |
@@ -293,7 +293,7 @@ Notes on the regen routes:
 - **Regen routes for v23.** They need `run/fig6_bfs_*.csv` (or v23's as-run CSVs), comparisons against
   `regen_main_lag1` and v23's build, and the run records. The regen owners have to make that change.
 - **The data bundle.** It does not list v23's data: the `regen_main_lag1` arms, the `v9_main_lag1` build, the v5
-  plan and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/fig6/figure_6_11_11_final_v23.pdf`.
+  plan and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/scripts_and_settings/fig6/figure_6_11_11_final_v23.pdf`.
 - **Restaging and rebuilding.** Neither was done here, because of the possible figure freeze.
 
 ## What you need
@@ -399,7 +399,7 @@ python -m bfs2.cli batch <proj>/configs/processing_parameters.csv <proj>/paths_c
 
 Tested on the window T95–T115 (`gui_parity/`): the GUI run and the headless run of the same CSV gave
 **identical outputs**, 84 preprocessed images, 42 segmentation and corrected masks, 21 tracked masks and the same
-14 tracks (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig6_liberali/gui_parity/cmp_window_headless_vs_gui.txt`, made by `run/cmp_runs.py`). Saving from the GUI rewrites
+14 tracks (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig6_liberali/gui_parity/cmp_window_headless_vs_gui.txt`, made by `run/cmp_runs.py`). Saving from the GUI rewrites
 21 CSV rows (detected voxel sizes and channel names, the project paths, `stages_completed`, boolean spelling);
 none of them changes a result. Screenshots of each step and the Playwright driver are in `gui_parity/`.
 
@@ -424,7 +424,7 @@ with the workstation's. The window T95–T115 is the
 Beaker test case ([`../common/BEAKER.md`](../common/BEAKER.md#what-was-tested)). It ran on Beaker on 2026-10-28
 (workload `01M61TBE1SWC9RA92PNMR2YQTS`, an L40S, image of `568fced4e`): the raw crop is byte-identical to the
 headless run, and the denoised images, masks and tracks differ only at boundary pixels, with the same objects and
-track ids in every frame (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_window_test.out`).
+track ids in every frame (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_window_test.out`).
 
 On the `df2b8ce56` image both ran ([`../regen_main/beaker/`](../regen_main/beaker/README.md)):
 
@@ -442,7 +442,7 @@ of that date. "Current main" in them means `df2b8ce56`. For `1f79d49aa`, see
 
 | Stage | GUI | Headless (`bfs batch`) | Beaker |
 |---|---|---|---|
-| Preprocess (crop, denoise) | **executed on GPU** (2026-10-27, `172e3ef74`, window T95–T115 of the denoised arm only; `gui_parity/`) | **executed on GPU** (2026-10-27/28, `172e3ef74`, both full arms: the published run). Not rerun on `df2b8ce56` | **executed on GPU** (window T95–T115: 2026-10-28 on the image of `568fced4e`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_window_test.out`, and 2026-10-31 on the image of `df2b8ce56`; the full denoised arm `fig6_ft_dn`: 2026-11-01 on the `df2b8ce56` image, [`../regen_main/beaker/`](../regen_main/beaker/README.md)). The raw arm was not run on Beaker. |
+| Preprocess (crop, denoise) | **executed on GPU** (2026-10-27, `172e3ef74`, window T95–T115 of the denoised arm only; `gui_parity/`) | **executed on GPU** (2026-10-27/28, `172e3ef74`, both full arms: the published run). Not rerun on `df2b8ce56` | **executed on GPU** (window T95–T115: 2026-10-28 on the image of `568fced4e`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_window_test.out`, and 2026-10-31 on the image of `df2b8ce56`; the full denoised arm `fig6_ft_dn`: 2026-11-01 on the `df2b8ce56` image, [`../regen_main/beaker/`](../regen_main/beaker/README.md)). The raw arm was not run on Beaker. |
 | Segment (with the mitotic correction) | **executed on GPU** (2026-10-27, `172e3ef74`, the window only) | **executed on GPU** (2026-10-27/28, `172e3ef74`, both arms; and 2026-10-30/31 on `df2b8ce56`, both arms, `republish_v5\s11\`) | **executed on GPU** (the window, as above; the full denoised arm, 2026-11-01: 25,815 of 25,836 masks matched against headless on `df2b8ce56`) |
 | Track (BFS) | **executed on GPU** (2026-10-27, `172e3ef74`, the window only) | **executed on GPU** (2026-10-27/28, `172e3ef74`; and 2026-10-31 on `df2b8ce56`, both arms) | **executed on GPU** (the window, as above; the full denoised arm, 2026-11-01: 384 tracks against 382, 99.36% of matched objects on their track's majority mapping) |
 | HOCT | not available (HOCT is not in the app) | not available (HOCT CLI, `run_arm.sh` step 3; it ran on the `df2b8ce56` masks on 2026-10-31) | not available (not part of the Beaker route) |
