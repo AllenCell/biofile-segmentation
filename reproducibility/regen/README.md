@@ -61,7 +61,7 @@ the route is failed with that workload's id rather than submitted twice.
    (`CUDA_VISIBLE_DEVICES` empty), output in `<state>/posts/`. A failing post command is noted; it does not undo the
    delivery.
 5. **Report**: `REGEN_QUEUE.md` (and a copy of the state) is rewritten after every step, in `<state>/queue_md/` and on
-   VAST at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/<queue date>_regen_queue/`. It links every route's run
+   VAST at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/<queue date>_regen_queue/`. It links every route's run
    folder, its `REGEN_REPORT.md` and its Beaker workload, with its status. Each delivered run folder carries its own
    `REGEN_REPORT.md` (Beaker workload and job links), `RUN_INFO.json` and `SHA256SUMS`.
 
@@ -171,7 +171,7 @@ routes:
   copy yet fails before uploading anything (and one whose copy `repro_out.py remove-local` deleted fails its plan
   check, `upload not found here`); a post that cannot resolve it is recorded as not run. `plan-all` delivers
   nothing, so give such a value through a `vars` entry and override it there with `--var` (for example the local
-  regeneration's folder); `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/plan_all_full_v2.40.0.out` shows the overrides used.
+  regeneration's folder); `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/plan_all_full_v2.40.0.out` shows the overrides used.
 - Routes that share a `--run` must name the first of them in `same_run_as`; the last one collected cleans the folder.
 - Queue order: `validation.yaml`'s routes first, then the other files by name, each in file order, with every route
   after its `after` and `same_run_as` routes; a group file therefore never moves a validation route.
@@ -183,7 +183,7 @@ routes:
 
 [`routes/validation.yaml`](routes/validation.yaml) holds the routes tested on Beaker on 2026-10-31/11-01
 ([`../regen_main/beaker/README.md`](../regen_main/beaker/README.md)), as
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.sh` plans them, without Figure 5 from raw (not run
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.sh` plans them, without Figure 5 from raw (not run
 on Beaker; the workstation run is used) and without the S8/S9 scaling benchmarks (their archived records are kept).
 Each change from the dry-run script comes from the guide's current command or the tested record, and is written at
 the top of the file:
@@ -217,16 +217,16 @@ reach it, or run it with `--only fig3_F3L_pre` at a quiet time.
 
 ## What was tested (2026-11-08, nothing submitted)
 
-- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/plan_all_v2.40.0.out`: `regen.py plan-all` on release v2.40.0
+- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/plan_all_v2.40.0.out`: `regen.py plan-all` on release v2.40.0
   (`derekt/bfs2-gpu-v2-40-0`): **13/13 routes pass** — beaker-py parses every spec, no rewritten CSV names a
   workstation path, every input exists here (the `\\allen` inputs through the symlink tree over the downloaded FMS
   copies; the S1 ND2's URL answers with its 75,098,226,688 bytes).
-- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/selftest_regen.out`: [`selftest_regen.py`](selftest_regen.py), the queue logic with every
+- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/selftest_regen.out`: [`selftest_regen.py`](selftest_regen.py), the queue logic with every
   Beaker, storage and VAST call replaced (route-file validation, order, failure isolation, `--keep-storage` for
   shared run folders, storage deferral, retry, resume of an in-flight route, `--max-routes`; since the 2026-11-08
   audit, 33 checks: the GPU slot before every submission, an existing run folder, the local-disk deferral, a
   retry that resumes a submitted job's collect, an unexpected error in one route).
-- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_cleanup.out`: when `beaker_run.py` deletes a run folder
+- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_cleanup.out`: when `beaker_run.py` deletes a run folder
   (118 checks; [`../common/BEAKER.md`](../common/BEAKER.md#what-was-tested)).
 
 Not tested: a route on the cluster through the driver (the first `run` will be), the VAST copy of

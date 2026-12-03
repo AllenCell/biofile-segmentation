@@ -100,7 +100,7 @@ subsets. The files used here are `arial.ttf` (sha256 `5f9f2d81…`) and `arialbd
 Avenir the strict style is meant to refuse the build. A machine with different Arial files may give different PDF
 bytes. This was not tested.
 
-**Expected outputs** (all reproduced here, see `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/tier1.out`):
+**Expected outputs** (all reproduced here, see `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/tier1.out`):
 
 | File | sha256 | Rebuild |
 |---|---|---|
@@ -138,7 +138,7 @@ restored C0 TIFF, the restored-cpdino reference `cell.tif` and the 8 prediction 
 restored). The review crops record the same paths in `source_paths`.
 
 - **All 72 masks** (8 references + 64 predictions) have the sha256 that Figure 3's `stack_scores.csv` records for
-  them (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/masks_vs_figure3.out`). F3-H-S07 and F3-L-S00 come from `F:\BFS_CAAX_z_smoothing_20260919\…\a3.09_p-6_normal_z2_xy0\`,
+  them (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/masks_vs_figure3.out`). F3-H-S07 and F3-L-S00 come from `F:\BFS_CAAX_z_smoothing_20260919\…\a3.09_p-6_normal_z2_xy0\`,
   and the other 6 stacks from `F:\BFS_final_figures_20260921\jobs\…\a3.09_p-6_normal\`. Figure 3 uses the same paths.
 - The 16 C0 images are 117–1,013 MB each. Their size and full sha256 are in the same output.
 - For the code, models and environment that made these masks, see `../fig3_caax/README.md`. It records commit
@@ -167,7 +167,7 @@ Use `verification/tier2_population.py`, or point `FULL_TABLES` at a copy.
 
 | Step | What | Where / code | Re-checked here |
 |---|---|---|---|
-| a | Native crops. Round 1 has 24 cell planes, each with 24 radial guides at 15° (576 guides). Round 2 has 32 planes at 50–90 µm depth with 24 guides each (768 guides) | `scripts/build_perimeter_review.py`, `scripts/build_perimeter_round2.py` → `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/BFS_membrane_perimeter_review_20261023/{manifest.json, crops\}` (24 crops) and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/BFS_membrane_perimeter_round2_20261023/{manifest.json, crops\}` (32 crops). Manifests: round 1 `584eb8fd…` (= `reviews/perimeter-validation-2026-10-23/manifest.json`), round 2 `ba867bff…` (= the decompressed `reviews/perimeter-round2-validation-2026-10-23/manifest.json.gz`) | **All 56 crops pass all three checks:** file sha256 = manifest, each array's sha256 = `roi_array_sha256`, and each array equals the source TIFF cut at `origin_voxel` (raw and restored image, reference, CPSAM and cpdino raw/restored) (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/crops_vs_sources.out`) |
+| a | Native crops. Round 1 has 24 cell planes, each with 24 radial guides at 15° (576 guides). Round 2 has 32 planes at 50–90 µm depth with 24 guides each (768 guides) | `scripts/build_perimeter_review.py`, `scripts/build_perimeter_round2.py` → `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/BFS_membrane_perimeter_review_20261023/{manifest.json, crops\}` (24 crops) and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/BFS_membrane_perimeter_round2_20261023/{manifest.json, crops\}` (32 crops). Manifests: round 1 `584eb8fd…` (= `reviews/perimeter-validation-2026-10-23/manifest.json`), round 2 `ba867bff…` (= the decompressed `reviews/perimeter-round2-validation-2026-10-23/manifest.json.gz`) | **All 56 crops pass all three checks:** file sha256 = manifest, each array's sha256 = `roi_array_sha256`, and each array equals the source TIFF cut at `origin_voxel` (raw and restored image, reference, CPSAM and cpdino raw/restored) (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/crops_vs_sources.out`) |
 | b | **Human annotation** (the human input) | Viewer `START_PERIMETER_REVIEW.cmd` → `view_membrane_review.py`, run with `C:\dev\BFS2_2.34.0_3.13\BFS\.venv`. One shared point per guide serves raw and restored and both models | See *Human inputs* below |
 | c | Mask-to-human radial crossing error per edge, model and input (target label must own the ray origin and exit once); per-edge raw membrane CNR along the normal from adjacent human points | `scripts/score_perimeter_human.py` (round 2 → `reviews/perimeter-round2-human-2026-10-23/`). Round 1 was scored earlier by `score_perimeter_review.py` plus a coverage step → `reviews/perimeter-validation-2026-10-23/{mask_measurements_with_coverage,cnr_orientation_diagnostic}.csv` | **Round 2: all 3 CSVs and `receipt.json` byte-identical.** Round 1 rescored with the round-2 scorer: all 2,304 mask rows agree to ≤ 4.4e-16 µm on the 17 shared columns. CNR values and the 546 measured statuses are identical. The 30 guides whose neighbours are unlocated are blank in the committed file and `unavailable` now. |
 | d | Staging: pair raw and restored on the same edge; cell, stack and CNR-bin summaries; drop the human-flagged fragmented cell MB15_F3-H-S07_ref336 from the conditional view; extract the 8 examples by depth stratum | `scripts/stage_perimeter_human_review.py` → `data/perimeter_human_2026-10-23/` | **Re-run in a scratch copy of the repo layout: all 11 files byte-identical**, and `examples.npz` holds identical arrays. |
@@ -287,7 +287,7 @@ sheet, `verification/round_counts.py` (`round_counts.out`).
 
 | Step | Status | Evidence |
 |---|---|---|
-| S5 and review PDFs (bundle and per page, 8 files) | **Byte-identical** to the published files | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/tier1.out` |
+| S5 and review PDFs (bundle and per page, 8 files) | **Byte-identical** to the published files | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/supp_s5_cell_boundary/verification/tier1.out` |
 | S5 and review SVGs (6 files) | Bytes differ (date, random ids). **Text-identical after normalisation** | `tier1.out`, `svg_equal.py` |
 | Population reduction (`reference_objects.csv.gz`, `curves.csv`, `summary.csv`, `provenance.json`) | **Byte-identical** from the archived per-object CSVs | `tier2_population.out` |
 | Membrane-shell CNR | **Byte-identical** | `tier2_membrane_cnr.out` |
@@ -416,7 +416,7 @@ The list below was written for the published documents. For the regeneration:
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For S5 and the perimeter review: `fig3_rep_s5` was collected (its post step exited 1), and so was `s5_s18_h200`, the three F3-L-S18 items rerun on an H200 (a route only in the queue session's tree). Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For S5 and the perimeter review: `fig3_rep_s5` was collected (its post step exited 1), and so was `s5_s18_h200`, the three F3-L-S18 items rerun on an H200 (a route only in the queue session's tree). Those results have not been compared in this guide yet.
 
 BFS main is `1f79d49aa` (v2.41.0). **Neither document was rerun on it.** Both stay as published from the
 `defadd9e6` regeneration above. The route table of 2026-10-31 (under *Run it yourself*) stays as the record of that
@@ -484,7 +484,7 @@ Not on the published route. It reads the frozen preprocessed stacks, the 3-D flo
 
 ### The Beaker run (2026-11-10 to 11-12)
 
-The state is in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md` and `regen_state.json`.
+The state is in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md` and `regen_state.json`.
 
 - **The masks.** `fig3_rep_H` and `fig3_rep_L_dino` were collected. `fig3_rep_L_cpsam` and `fig3_rep_L_cpsam_v2` are
   filed as failed, but each job ran its 50 items clean and ended with status 0. The queue's `go` step then exited 1

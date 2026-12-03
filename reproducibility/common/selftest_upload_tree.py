@@ -10,7 +10,10 @@ Run from the root of a BFS checkout with a Python that has beaker-py. It checks 
    the VAST archive), an unnormalized path, a path inside another listed path, and an --upload named `tree`;
 3. `run` (against the stand-in `aws` of selftest_outputs.py, mapping the bucket onto a fake /data) uploads every
    listed file, including names with spaces and `%`, to inputs/tree<its path>, and only those;
-4. `run` refuses a list whose path has disappeared, before it writes anything remote.
+4. `run` refuses a list whose path has disappeared, before it writes anything remote;
+5. on a fake split VAST mount, a list of archive-relative paths resolves each file to the root that holds it, resolves
+   a folder of repro_settings.COMPLETE_IN_NOT_RELEASED to BFS_paper_2026_not_released, and is refused when it names a
+   folder that holds files in both roots.
 """
 
 import argparse
@@ -120,6 +123,52 @@ def main() -> int:
         refused = "not found here" in str(e)
     check(refused, "run refuses a list whose path is gone, before any upload")
     (t / "moved.tif").rename(f1)
+
+    # 5. archive-relative lists on a split mount (BFS_paper_2026 = released files, the rest in _not_released)
+    mount = t / "vast"
+    rs = beaker_run.repro_settings
+    rel_root, nr_root = mount / rs.ARCHIVE_NAME, mount / rs.NOT_RELEASED_NAME
+    complete = rs.COMPLETE_IN_NOT_RELEASED[0]
+    for root, path in [
+        (rel_root, "FigX/split/released.txt"),
+        (nr_root, "FigX/split/kept.txt"),
+        (rel_root, "FigX/only_released/a.txt"),
+        (nr_root, "FigX/only_kept/b.txt"),
+        (rel_root, f"{complete}/c.txt"),
+        (nr_root, f"{complete}/c.txt"),
+        (nr_root, f"{complete}/d.txt"),
+    ]:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(path + "\n")
+    os.environ["BFS_REPRO_VAST_MOUNT"] = str(mount)
+
+    def tree(name: str, text: str):
+        f = t / f"rel_{name}.txt"
+        f.write_text(text)
+        try:
+            return beaker_run.tree_paths(f, [])
+        except SystemExit as e:
+            return str(e)
+
+    got = tree("files", "FigX/split/released.txt\nFigX/split/kept.txt\n")
+    want = [str(nr_root / "FigX/split/kept.txt"), str(rel_root / "FigX/split/released.txt")]
+    check(not isinstance(got, str) and got[1] == want, "files of a split folder resolve to the root that holds each")
+    got = tree("whole", "FigX/only_released\nFigX/only_kept\n")
+    check(
+        not isinstance(got, str) and got[1] == [str(nr_root / "FigX/only_kept"), str(rel_root / "FigX/only_released")],
+        "a folder in one root only resolves to that root",
+    )
+    got = tree("complete", f"{complete}\n")
+    check(
+        not isinstance(got, str) and got[0] == "vast" and got[1] == [str(nr_root / complete)],
+        "a folder complete in BFS_paper_2026_not_released resolves there, though both roots hold it",
+    )
+    got = tree("split", "FigX/split\n")
+    check(
+        isinstance(got, str) and "holds files in both" in got and "FigX/split" in got,
+        "plan refuses a folder split between the two roots",
+    )
+    check(isinstance(tree("split_parent", "FigX\n"), str), "plan refuses a parent of a split folder")
 
     ok = sum(1 for good, _ in RESULTS if good)
     print(f"{ok}/{len(RESULTS)} checks pass")

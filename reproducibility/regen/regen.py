@@ -85,10 +85,11 @@ def say(*parts) -> None:
 
 
 def builtin_vars() -> dict[str, str]:
-    """The variables every route file has: each setting of repro_settings.env, and VAST_ARCHIVE."""
+    """The variables every route file has: each setting of repro_settings.env, VAST_ARCHIVE and VAST_NOT_RELEASED."""
     out = {k: v for k, (v, _src) in repro_settings.settings().items()}
     mount = out["BFS_REPRO_VAST_MOUNT"].rstrip("/")
     out["VAST_ARCHIVE"] = f"{mount}/{repro_settings.ARCHIVE_NAME}" if mount else ""
+    out["VAST_NOT_RELEASED"] = f"{mount}/{repro_settings.NOT_RELEASED_NAME}" if mount else ""
     return out
 
 

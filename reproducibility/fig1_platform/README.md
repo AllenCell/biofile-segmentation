@@ -9,7 +9,7 @@
 | B | Oblique 3D maximum projections of one field through four saved preprocessing stages, H2B (C1, upper) and CAAX (C0, lower) | `data/platform_examples/restoration_{,caax_}{raw,blackref,depth,denoised}_volume.npz` (8) + `metadata.json` | Low-irradiance Figure 2 scene **F2-L-S21** (`3500008568_20260501_25_5_S21`, T0001), stage TIFFs in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/*/*/single_tp_3500008568_20260501_25_5/preprocessed/` |
 | C, fluorescence | Native XY plane z = 100 (50 µm) and 3D views: H2B + CAAX, nuclear and cell instances | `nikon_platform_xy.npz`, `nikon_{h2b,caax}_volume.npz`, `nikon_{nuclei,cells}_3d.npz`, `nikon_platform.json` | High-irradiance Figure 2 acquisition, scene S0 (`3500008161_20251118_Nikon1_25.23_40.6_S0`), project `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/*/*/CAAX_FineTuning` |
 | C, classification | Native XY plane z = 76 (38 µm) and 3D nuclei coloured by predicted phenotype | `nikon_classifier_xy.npz`, `nikon_classifier_h2b_volume.npz`, `nikon_classifier_nuclei_3d.npz`, `nikon_classifier_phenotypes.csv`, `nikon_classifier.json` | Same acquisition, scene S8; random-forest predictions in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/CAAX_FineTuning/classification/predictions.csv` |
-| C, tracking | Lineage forest neighbourhood of the Figure 5 BFS run, family of track 11, division 11 → 147/148 at T104/T105 and three native-plane crops | `data/lattice_tracking_2026-10-06/rejoin_fix_full_2026-10-22/{candidate_tracking_data.json.gz,exclusion_transfer.csv}`, `platform_division.{npz,json}` | The plotted Figure 5 tracking run (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2`), documented in `../fig5_lattice/README.md` step 3 |
+| C, tracking | Lineage forest neighbourhood of the Figure 5 BFS run, family of track 11, division 11 → 147/148 at T104/T105 and three native-plane crops | `data/lattice_tracking_2026-10-06/rejoin_fix_full_2026-10-22/{candidate_tracking_data.json.gz,exclusion_transfer.csv}`, `platform_division.{npz,json}` | The plotted Figure 5 tracking run (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2`), documented in `../fig5_lattice/README.md` step 3 |
 | D | Nuclei + cell inference speedup of 8 configurations over variant A (v53) | `data/performance/results.csv` (12 rows; the 8 `segment` rows are drawn) | Single-stack benchmark, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20260826` (2026-08-26). Since figures #15 (2026-10-30) panel D draws the October 22 control instead: 7 configurations, 11 rows ([status](#status-on-bfs-main-1f79d49aa-2026-11-12)) |
 
 The checks below were made against the earlier private figures repository, `derekthirstrup/bfs-paper-figures`, PR #8,
@@ -58,7 +58,7 @@ lists; another Arial or sans font gives different bytes with the same content). 
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figure 1: `fig1_panel_b` and `fig1c_segment` were collected, `fig1c_classify` was collected but its post step exited 1, `tableS3_cases` (panel C tracking) was collected but both its post steps exited 1, and the S10 routes behind panel D were collected. The `1f79d49aa` S10 A/B workstation rerun's result is not recorded here. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figure 1: `fig1_panel_b` and `fig1c_segment` were collected, `fig1c_classify` was collected but its post step exited 1, `tableS3_cases` (panel C tracking) was collected but both its post steps exited 1, and the S10 routes behind panel D were collected. The `1f79d49aa` S10 A/B workstation rerun's result is not recorded here. Those results have not been compared in this guide yet.
 
 Current BFS main is `1f79d49aa` (v2.41.0). The rest of this guide was written against figures PR #8 `958e372`
 (2026-10-27) and BFS main `df2b8ce56` (2026-10-31). Where they disagree, this section is current. Its checks are in
@@ -72,7 +72,7 @@ staged or published no figure.
 - **What changed since v53 (`595f5056…`).** Only `data/performance/results.csv` (`0fa215a0…` → `4282e4f6…`),
   from figures #15 (`a07d6f8`, 2026-10-30). The other 24 inputs are byte-identical.
 - **Panel D now** draws the seven segmentation configurations A–G of the October 22 control:
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`, BFS `2f8bea617`, native Windows. The legend's folds are 28.4 (A/F), 3.18 (E/F
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`, BFS `2f8bea617`, native Windows. The legend's folds are 28.4 (A/F), 3.18 (E/F
   inference) and 2.46 (E/F wall). Variant H is gone, because `seg_compile_model` was removed.
 - **Other builds.** Versions 58–65, built at eight figures commits (`c7eb03e` to `5526b2c`), all wrote
   `8dec0673…`. So did version 66 in figures #30 (2026-11-12 02:38 UTC, `a7faaed`), built on the Figure 5 tracking
@@ -81,9 +81,9 @@ staged or published no figure.
 | Panel | Published version built from | Reruns on main, and what they gave | What remains |
 |---|---|---|---|
 | A | Constants `STAGES` in `platform_panels.py` | Nothing to run | Main now has an eighth stage, `profiling`, between classify and track (#877, `4019cf7cf`). Panel A does not show it. This is figure content, for the authors |
-| B | The 8 S21 stage TIFFs of `run_20260624_163345_98844736`. The run's provenance record names BFS 2.22.3 @ `c5351fe1` ([Figure 2 guide](../fig2_h2b/README.md)) | Beaker `fig1_panel_b`, image `bfs2-gpu-v2-40-0` (v2.40.0), 2026-11-09, pin `F2-L_main.csv`. **6 of 8 byte-identical**: raw, black reference and z-attenuation in both channels. Both denoised files differ. Figure 2's `fig2_F2L_pre` gave the same 8 hashes (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/beaker_v2.40.0_panel_b.out`). Not run on `1f79d49aa` | The denoise backend needs a decision (below). Re-staging from a rerun is refused (below) |
-| C, fluorescence and classification | S0/S8 crops of `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/*/*/CAAX_FineTuning`, masks from BFS 2.30.1 (2026-08-09), features and classification from 2.31.0 (2026-08-25) | Beaker `fig1c_segment` then `fig1c_classify` (attempt 2) on v2.40.0. Masks, published → rerun: S0 nuclei 310 → 303 (300 matched, mean IoU 0.966), S0 cells 332 → 329 (323, 0.950), S8 nuclei 354 → 353 (350, 0.980), S8 cells 385 → 386 (383, 0.973). Same predicted class on 319 of 323 matched S0 cells (98.8%) and 376 of 383 S8 cells (98.2%) (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/beaker_v2.40.0_panel_c.out`) | On main the published phenotypes cannot be reproduced even on identical masks, because of #893 (below) |
-| C, tracking | The Figure 5 run of 2026-10-22 (`8ec5ffe75`) | Three runs write the same `candidate_tracking_data.json.gz`, `920d2ed8…` (published `166c8b40…`): `1f79d49aa` (2026-11-11, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5/T3_1_rejoin_fix_main`), `df2b8ce56` (10-30) and Beaker v2.40.0 (11-10). `exclusion_transfer.csv` is identical in all three. **The division example is unchanged.** The selection replays to 11 → 147/148 with the same frames, planes, crops and centroids, and the run's T0104/T0105 tracked masks are byte-identical to the ones the crops were cut from (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/division_replay.out`). Figures #30 restages this tracking and rebuilds Figure 1 with the same PDF | Merging #30 is a publication decision (a figure freeze is under discussion) |
+| B | The 8 S21 stage TIFFs of `run_20260624_163345_98844736`. The run's provenance record names BFS 2.22.3 @ `c5351fe1` ([Figure 2 guide](../fig2_h2b/README.md)) | Beaker `fig1_panel_b`, image `bfs2-gpu-v2-40-0` (v2.40.0), 2026-11-09, pin `F2-L_main.csv`. **6 of 8 byte-identical**: raw, black reference and z-attenuation in both channels. Both denoised files differ. Figure 2's `fig2_F2L_pre` gave the same 8 hashes (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/beaker_v2.40.0_panel_b.out`). Not run on `1f79d49aa` | The denoise backend needs a decision (below). Re-staging from a rerun is refused (below) |
+| C, fluorescence and classification | S0/S8 crops of `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/*/*/CAAX_FineTuning`, masks from BFS 2.30.1 (2026-08-09), features and classification from 2.31.0 (2026-08-25) | Beaker `fig1c_segment` then `fig1c_classify` (attempt 2) on v2.40.0. Masks, published → rerun: S0 nuclei 310 → 303 (300 matched, mean IoU 0.966), S0 cells 332 → 329 (323, 0.950), S8 nuclei 354 → 353 (350, 0.980), S8 cells 385 → 386 (383, 0.973). Same predicted class on 319 of 323 matched S0 cells (98.8%) and 376 of 383 S8 cells (98.2%) (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/beaker_v2.40.0_panel_c.out`) | On main the published phenotypes cannot be reproduced even on identical masks, because of #893 (below) |
+| C, tracking | The Figure 5 run of 2026-10-22 (`8ec5ffe75`) | Three runs write the same `candidate_tracking_data.json.gz`, `920d2ed8…` (published `166c8b40…`): `1f79d49aa` (2026-11-11, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5/T3_1_rejoin_fix_main`), `df2b8ce56` (10-30) and Beaker v2.40.0 (11-10). `exclusion_transfer.csv` is identical in all three. **The division example is unchanged.** The selection replays to 11 → 147/148 with the same frames, planes, crops and centroids, and the run's T0104/T0105 tracked masks are byte-identical to the ones the crops were cut from (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/division_replay.out`). Figures #30 restages this tracking and rebuilds Figure 1 with the same PDF | Merging #30 is a publication decision (a figure freeze is under discussion) |
 | D | The October 22 control on `2f8bea617` | **`df2b8ce56`** (10-30): all 79 exact checks pass, every inference time is 3–23% shorter, B's speedup goes from 1.72 to 2.16, and the other speedups move by ≤ 2.3% ([S10 rerun](../regen_main/MAIN_2_39_RERUNS.md#figure-s10-ab)). **Beaker v2.40.0** `s10ab_sweep` (L40S, 11-11): inference 8.6–13.9% slower for A–G, and S10 panel A's order is the same (`D:\BFS_regen_beaker_20261108\posts\s10ab_sweep_1.out`). Its 19 failed checks are all the per-step check "ran bfs2 from main_now", which names the workstation tree and cannot pass in the image. **`1f79d49aa`**: attempt 4 of the A/B rerun is running on the workstation now | The `1f79d49aa` result. Re-staging needs the S10C arms (below) |
 
 **Commits since `df2b8ce56`, and whether they can change a Figure 1 route.** Between v2.40.0 (`af631657c`, the
@@ -91,15 +91,15 @@ Beaker image) and `1f79d49aa`, `bfs2/` changed only in #897, #900, #902 and #903
 
 | Commit | Can it change Figure 1? | Why |
 |---|---|---|
-| #893 `398230989`, exact 3-D GPU ConvexArea/Solidity/FilledArea | **Yes: panel C phenotypes** | The published feature table has the pre-#893 values: `cp_Solidity` equals `cp_Extent` for 7,253 of 7,253 nuclei and 7,809 of 7,809 cells. 8 of the classifier's 300 inputs are columns #893 corrected, and no row restores the old values (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/features_893_check.out`). v2.40.0 contains #893, so the Beaker phenotype agreement above includes it. `df2b8ce56` predates it |
+| #893 `398230989`, exact 3-D GPU ConvexArea/Solidity/FilledArea | **Yes: panel C phenotypes** | The published feature table has the pre-#893 values: `cp_Solidity` equals `cp_Extent` for 7,253 of 7,253 nuclei and 7,809 of 7,809 cells. 8 of the classifier's 300 inputs are columns #893 corrected, and no row restores the old values (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/features_893_check.out`). v2.40.0 contains #893, so the Beaker phenotype agreement above includes it. `df2b8ce56` predates it |
 | #900 `10021906b`, z-attenuation debris clamp | Panel B, but only with the paper pin | The clamp runs only when `zatt_debris_mask` and `zatt_debris_clamp_fit_end` are both on. `F2-L_main.csv` sets both off. The paper pin has neither row, so `bfs batch` migrates in the registry defaults (`True`, `True`), and that route can change again |
 | #902 `c19af91cd`, `selfcal_reference_tp` | No | Its default is blank, and it only applies to `denoise_method=selfcal`. Panel B uses `constant` |
 | #903 `f75a19f2c`, `track_reclaim_lag_frames` | No | Its default is 0. The Figure 1C tracking is the same on v2.40.0 and on `1f79d49aa` |
-| #879 `983639877`, #882 `b1f202f0a`, 2-D images | No | Panel C uses `3d_flows`, and its request builds with `use_3d=True` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/route_check.out`) |
+| #879 `983639877`, #882 `b1f202f0a`, 2-D images | No | Panel C uses `3d_flows`, and its request builds with `use_3d=True` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/route_check.out`) |
 | #877 `4019cf7cf`, profiling stage, embeddings | Panel A content only | `emb_enabled` defaults to `False`. Every route passes `--stages` explicitly |
 | #872 `fe77caf1f`, CP3 GPU pinning; #873 `a591df14a`, RAM budgets; #880 `b7631c8e3`, TIFF crop box; #894 `978553873`, 3.14t guard; #897 `3de5d04b2`, classifier benchmark | Not expected to | They change device choice, scheduling, TIFF-folder inputs (panel B reads an ND2 and panel C reads existing crops), 3.14t installs, or a command no route calls. v2.40.0 contains all but #897 |
 
-**Parameter keys on `1f79d49aa`** (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/route_check.out`).
+**Parameter keys on `1f79d49aa`** (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/route_check.out`).
 
 - **Format.** All four CSVs the routes feed to `bfs batch` (the two panel B pins and the two panel C CSVs) have the
   four columns in every row, so none needs `four_columns.py`.
@@ -123,7 +123,7 @@ Beaker image) and `1f79d49aa`, `bfs2/` changed only in #897, #900, #902 and #903
 | Rebuild on the `1f79d49aa` Figure 5 tracking (figures #30) | 1 | verified_on_main: v66 = `8dec0673…` | #30 provenance; `division_replay.out` |
 | Panel B, `bfs batch --stages preprocess` with `F2-L_main.csv` (Run it yourself) | 2 | fixed: the command had named the paper pin, which main migrates to the debris clamp. Valid_static on `1f79d49aa`: 4 columns, preprocess request builds, and #900/#902 are not reached | `route_check.out`; `beaker_v2.40.0_panel_b.out` |
 | Panel B, GUI | 2 | valid_static. Every label exists; no GUI session was run | `route_check.out` |
-| Panel B, Beaker `fig1_panel_b` | 2 | Ran on v2.40.0, not on a `1f79d49aa` image: 6/8 byte-identical | queue row in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md` |
+| Panel B, Beaker `fig1_panel_b` | 2 | Ran on v2.40.0, not on a `1f79d49aa` image: 6/8 byte-identical | queue row in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md` |
 | Panel B, re-stage the 8 volumes from a rerun | stager | not_available. `scripts/stage_figure1_restoration.py` refuses any source whose sha256 differs from the approved recipe (`b700db30…`), and both denoised sources change on every rerun. No figures #29 stager covers these entries: `stage_s1_from_run.py` keeps them as published | figures repo scripts |
 | Panel C, `bfs batch --stages segment` / GUI | 2 | valid_static: the CSV loads and builds a `3d_flows` request. Add `seg_tile_grid,cellpose` | `route_check.out` |
 | Panel C, `--stages features,classify` / GUI | 2 | valid_static, but it does not reproduce the published phenotypes on main (#893) | `features_893_check.out` |
@@ -138,9 +138,9 @@ Beaker image) and `1f79d49aa`, `bfs2/` changed only in #897, #900, #902 and #903
 | The 6 `metadata.json` entries no figure draws: `fluorescence_channels`, `nuclei`, `cells`, `label_free_brightfield`, `label_free_nuclei`, `label_free_cells` | — | not_available. Figure 1 reads `metadata.json` but draws only its 8 `restoration_*` entries. These 6 are drawn only by the review script `scripts/review_figure1_dual_channel.py` (`multiscale_detail`). `scripts/stage_figure1_examples.py` builds them from two named run receipts, `provenance_run_20260809_184915_ed95be99.json` (S0 at z = 30, with the cell mask from a training evaluation folder) and `provenance_run_20260828_070953_ec97a823.json` (the S10 scene's label-free virtual channels), and it refuses any other input. `stage_s1_from_run.py` keeps all 14 non-S1 entries (these 6 and the 8 `restoration_*`) as published | figures repo `origin/main` |
 
 **Moved data.** `D:\BFS_tracking_figure` is no longer on D:. It was moved to
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure` (`D:\BFS_repro_main_20261111\_inputs\fetch.sh`).
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure` (`D:\BFS_repro_main_20261111\_inputs\fetch.sh`).
 `platform_division.json` and this guide name the 10-22 run's masks at the old path. Both masks are at the new path
-with their recorded sha256 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/sources_exist.out`). Every other source
+with their recorded sha256 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/sources_exist.out`). Every other source
 of Figure 1's staging metadata is where it was recorded.
 
 **Also learned since 2026-10-31.**
@@ -152,7 +152,7 @@ of Figure 1's staging metadata is where it was recorded.
   ([preprocessing results](../regen_main/preprocessing/RESULTS.md), §B–C). S08 was not among the compared scenes.
 - **Discrepancy 4 is explained.** `predictions.csv` has one row per cell label, and the published cell masks hold 332
   (S0) and 385 (S8) labels. Under `nuclei_by_cell` a nucleus takes its cell's id, so 22 S0 cells and 31 S8 cells have
-  no nucleus (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig1_5_s7/dryrun/fig1c_compare_selfcheck.out`).
+  no nucleus (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen/jobs/fig1_5_s7/dryrun/fig1c_compare_selfcheck.out`).
 
 **What remains, and who decides.**
 
@@ -205,7 +205,7 @@ copies only `src/` and the recorded data inputs to a temporary folder and rebuil
 | `figure_1.svg` | `c8dbdcd8…` | `5a12cb2a…` (differs every build) | identical after removing `<dc:date>` and renumbering matplotlib's random `p…`/`m…`/`image…` ids. The SVG is not a journal file. |
 | isolated rebuild (`verify_crm_reproduction.py`) | — | `595f5056…` | **byte-identical**, F:/D: reads blocked |
 
-Build time 83–107 s wall, peak RSS 3.7 GB (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/build.log`).
+Build time 83–107 s wall, peak RSS 3.7 GB (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/build.log`).
 
 **What byte identity depends on.** The fonts are the Windows Arial files that `bfs_figures.settings.style`
 registers from `/mnt/c/Windows/Fonts` (arial/arialbd/ariali/arialbi.ttf, sha256 `5f9f2d81…`, `3680a1bb…`,
@@ -239,7 +239,7 @@ source and compared array-for-array (`verification/tier2/`), and every archived 
      `BROffsetCorrected_AttenuationCorrected_Denoised_Crop`, each `<scene>\<scene>_C{0,1}_T0001.tif`.
    - Native shape 221 × 807 × 917, spacing 0.5 / 0.1625 / 0.1625 µm.
    - The raw and denoised C1 files (`85c9f2eb…`, `0087138b…`) are the same files Figure 2 scores for F2-L-S21
-     (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/a12.out`).
+     (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/a12.out`).
    - The staging metadata also hashes `configs\processing_parameters.csv` (`8c8c0f2e…`). That file was modified
      after the run (Figure 2 guide), so it is not proof of the run's settings.
 3. **Staging.** `scripts/stage_figure1_restoration.py` (figures repo) reads the approved recipe
@@ -333,8 +333,8 @@ two daughters, each with ≥ 5 observations. That is parent 11 → 147/148, the 
 divisions qualify. It then crops 256 × 256 px around the three centroids from:
 - the lattice images
   `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0/…_C1_T010{4,5}.tif`;
-- the run's tracked masks `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2/tracked/stitched_with_metadata_S0/…_T010{4,5}_tracked.tif`.
-  `D:\BFS_tracking_figure` has since moved to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`.
+- the run's tracked masks `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2/tracked/stitched_with_metadata_S0/…_T010{4,5}_tracked.tif`.
+  `D:\BFS_tracking_figure` has since moved to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`.
   Both masks are there with their recorded sha256 (checked 2026-11-12).
 
 The planes are z 103, 94 and 103.
@@ -345,7 +345,7 @@ present in its crop.
 ### Panel D: throughput benchmark
 
 > **Note (2026-11-12).** This section describes the August run that v53 drew. The published panel D (v58 and
-> later) draws the October 22 control (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`, BFS `2f8bea617`). Its record and checks are
+> later) draws the October 22 control (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022`, BFS `2f8bea617`). Its record and checks are
 > in the [performance guide](../performance/README.md) and
 > [`regen_main/MAIN_2_39_RERUNS.md`](../regen_main/MAIN_2_39_RERUNS.md#figure-s10-ab).
 
@@ -422,7 +422,7 @@ Current main does not contain it yet.
 > **Superseded (2026-11-12).** This table is the state on 2026-10-31, when `df2b8ce56` was main. For main
 > `1f79d49aa`, see [Status on BFS main 1f79d49aa](#status-on-bfs-main-1f79d49aa-2026-11-12). Since then panel C has
 > run on Beaker v2.40.0 (`fig1c_segment`, `fig1c_classify`). The commands below were checked against `1f79d49aa` on
-> 2026-11-12 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/route_check.out`). The panel B command now uses the main pin
+> 2026-11-12 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/main_1f79d49aa/route_check.out`). The panel B command now uses the main pin
 > `F2-L_main.csv`.
 
 The commands below target current BFS main `df2b8ce56`. Each cell says what has actually been done with that route.
@@ -442,12 +442,12 @@ The commands below target current BFS main `df2b8ce56`. Each cell says what has 
 - **Nothing of panel C ran on a GPU this week.** Panel C's tracking example comes from the Figure 5 run, which
   was rerun on `df2b8ce56`. Panel D draws the S10 sweep, also rerun there
   ([`../regen_main/MAIN_2_39_RERUNS.md`](../regen_main/MAIN_2_39_RERUNS.md#summary)).
-- **The check.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze_df2b8ce56.out` has the same findings as the 2026-10-27 run on `f30b1d277`
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze.out`); only the header line differs.
+- **The check.** `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze_df2b8ce56.out` has the same findings as the 2026-10-27 run on `f30b1d277`
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze.out`); only the header line differs.
 - **Raw inputs.**
   - Panel C: the Figure 2 high-power ND2 is public on S3, and the pinned list names it there.
   - Panel D: the S10 ND2 `3500008816_20260624_B2_1.nd2` is public on S3 too
-    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/s3_head_2026-10-31.out`).
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/s3_head_2026-10-31.out`).
   - Panel B: its ND2 (`\\allen\aics\lumenoid\…`) and black reference `br_20260428.nd2` are FMS files with public
     S3 copies too, found by an FMS file-name search on 2026-11-01; the URLs are in the
     [Figure 2 guide](../fig2_h2b/README.md#route-status-on-bfs-main-df2b8ce56-v2390-2026-10-31) (Raw inputs). The
@@ -455,21 +455,21 @@ The commands below target current BFS main `df2b8ce56`. Each cell says what has 
 
 Every BFS stage that produced Figure 1 data, with the parameter CSV to run it again on current main. The CSVs and
 file lists are pinned in `paper_params/`, with carriage returns removed (the repo stores `*.csv` with LF endings,
-and BFS reads both). `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/SOURCES.out` gives each file's source path, the sha256 of the source bytes and
+and BFS reads both). `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/SOURCES.out` gives each file's source path, the sha256 of the source bytes and
 the sha256 of the pinned copy. Run from this folder, `python3 ../common/pin_params.py paper_params/SOURCES.tsv --check` re-checks them
 against F:.
 
 | Panel | BFS stage(s) | Pinned CSV | File list | What the CSV is |
 |---|---|---|---|---|
-| B | preprocess | `paper_params/panel_b/processing_parameters_20260624_163345.csv` | `paper_params/panel_b/file_list_20260624_163324.csv` | The snapshot BFS wrote at 16:33:45 on 2026-06-24, the second `run_20260624_163345_98844736` started. It agrees with every setting the run's log prints: the file list, GPU devices `0,1` with 4 slots, 4 parallel scenes, the four stages, the `exp`/`auto` z and time models, the image-mode black reference `br_20260428.nd2`, and the denoise input `br_attenuationcorrected` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier2/t2_params.out`). The log does not print the denoise model, TensorRT, bf16, percentiles or crop percentage, so those rows are not checked. |
+| B | preprocess | `paper_params/panel_b/processing_parameters_20260624_163345.csv` | `paper_params/panel_b/file_list_20260624_163324.csv` | The snapshot BFS wrote at 16:33:45 on 2026-06-24, the second `run_20260624_163345_98844736` started. It agrees with every setting the run's log prints: the file list, GPU devices `0,1` with 4 slots, 4 parallel scenes, the four stages, the `exp`/`auto` z and time models, the image-mode black reference `br_20260428.nd2`, and the denoise input `br_attenuationcorrected` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier2/t2_params.out`). The log does not print the denoise model, TensorRT, bf16, percentiles or crop percentage, so those rows are not checked. |
 | C, fluorescence and classification | segment | `paper_params/panel_c/processing_parameters_backup_pre_segmeasure_175354.csv` | `paper_params/panel_c/file_list_20260325_181524_cloud_nd2path.csv` | **Not the runs' own CSV: none was written at either segmentation run.** The closest is this backup, written at 17:53:54, between the S8 run (16:40–17:00) and the S0 run (18:49–18:53). 92 of the 97 request fields that have a same-named row agree with the receipts. The other 5 are `project_root`, `gpu_devices` (`0,1` against the list `[0, 1]`), `seg_fragment_max_pct` (10 against the fraction 0.1), `seg_nuclei_niter` (1000 against 0) and `gpu_slots_per_device` (8 against 2). The backup taken at 16:37:10, before the model paths were changed, agrees on only 90 (`t2_params.out`). The CSV's own `file_list_csv` names another project (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/*/*/Labelfree_8816_3D_BoundingBox/…`). The pinned list is the project's own 25-scene list, last modified 2026-08-09 10:34. Which list the runs loaded is not recorded. |
 | C | features, classify | `paper_params/panel_c/processing_parameters_20260825_073725.csv` | same list | The snapshot written at 07:37:25 on 2026-08-25, the second the feature run started. Its channels (`488,640`) and input source equal the `FeatureRequest` receipt. |
 | C, tracking | track | see [`../fig5_lattice/README.md`, "Run it yourself"](../fig5_lattice/README.md#run-it-yourself-gui-and-headless) | | The Figure 5 run. |
 | D | segment | `../performance/paper_params/s10/seg_<V>_*.csv` | `../performance/paper_params/s10/file_list_20260825_115904.csv` | Figure 1D draws the S10A rows. Each variant was one `bfs batch --stages segment` run. See [`../performance/README.md`](../performance/README.md#run-it-yourself-gui-and-headless). |
 
 **Validation.** Each CSV and file list was checked with `bfs tune analyze --stages <stages>`, on CPU: against main
-`f30b1d277` on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze.out`), and again against `df2b8ce56` on 2026-10-31
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze_df2b8ce56.out`, same findings):
+`f30b1d277` on 2026-10-27 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze.out`), and again against `df2b8ce56` on 2026-10-31
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/paper_params/tune_analyze_df2b8ce56.out`, same findings):
 
 ```bash
 cd <BFS main checkout>      # bfs2 must import from here; the script refuses otherwise
@@ -548,7 +548,7 @@ Panel C works the same way, with these differences:
 
 - **Tracking.** `tests/test_ui/test_track_page_request_parity.py` drives the Track page and requires every
   `TrackingRequest` field to equal the `bfs batch` adapter's. It passed 12/12 on main `f30b1d277`
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_main.out`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_main.out`).
 - **Preprocessing, segmentation and tracking.** The Figure 6 work ran one CSV through a real GUI session and through
   `bfs batch`, and the outputs were byte-identical. It is recorded with the Figure 6 guide, in
   [`../fig6_liberali/`](../fig6_liberali/), which is written separately; it was not re-checked here.
@@ -570,10 +570,10 @@ here; `plan` stops if it does not. The routes that ran on 2026-11-09/10 used `bf
 ([status](#status-on-bfs-main-1f79d49aa-2026-11-12)).
 `plan` is a dry run. `run`, `status`, `fetch` and `clean` follow it as in [`../common/BEAKER.md`](../common/BEAKER.md#steps).
 The panel B command ran on 2026-11-01 as the Figure 2 F2-L route, whose CSV and file list have the same content
-(workload `01M6C1DQGDH1F5402ATV7JCH43`, 16 min; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/commands.sh`)).
+(workload `01M6C1DQGDH1F5402ATV7JCH43`, 16 min; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/commands.sh`)).
 Panel C had not run on Beaker by then; it ran on v2.40.0 on 2026-11-10/11 (status section). The routes that ran up to
 2026-11-01 are in [`../regen_main/beaker/`](../regen_main/beaker/README.md); the later ones are in
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`.
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`.
 
 ```bash
 cd <BFS checkout>; B="python reproducibility/common/beaker_run.py"; PP=reproducibility/fig1_platform/paper_params
@@ -596,7 +596,7 @@ guide).
 
 | Step | Status | Evidence |
 |---|---|---|
-| Figure PDF/AI from frozen data | **Byte-identical** (`595f5056…`), also in an isolated copy with F:/D: blocked | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/compare.out`, `crm_report.json` |
+| Figure PDF/AI from frozen data | **Byte-identical** (`595f5056…`), also in an isolated copy with F:/D: blocked | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/compare.out`, `crm_report.json` |
 | SVG | Differs every build (date, random ids); identical after normalisation | `compare.out` |
 | Panel B volumes from stage TIFFs | **Array-identical**, 8/8 | `tier2/t2_reextract.out` |
 | Panel C planes, volumes, meshes, phenotype rows | **Array-identical** | `t2_reextract.out`, `t2_meshes.out` |
@@ -639,7 +639,7 @@ Added 2026-11-12 (the rows above are the 2026-10-27 checks of v53):
 6. **`scripts/verify_figure1_reproduction.py` (figures repo) is stale.** It copies only `data/platform_examples` and
    `data/performance/results.csv` into its isolated folder, but the current Figure 1 also reads the Figure 5 tracking
    tables. It therefore fails with `FileNotFoundError: …/candidate_tracking_data.json.gz`
-   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/verify_figure1_reproduction.out`). Its comparison target is also the 2026-09-23 review
+   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/verify_figure1_reproduction.out`). Its comparison target is also the 2026-09-23 review
    layout, not the current page. The figures README's other check, `scripts/verify_crm_reproduction.py`, copies
    every recorded input and passes. Use that one.
 

@@ -13,7 +13,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # The published commands name the workstation folders, and the dry runs below are compared with them as text, so
 # F and D are those recorded spellings (never read). The logs are read from DV, FV and FL.
 F=/mnt/f/BFS_tracking_figure D=/mnt/d/BFS_tracking_figure
-DV=$VAST_ARCHIVE/CTC_Tracking_Data/BFS_tracking_figure
+DV=$VAST_NOT_RELEASED/CTC_Tracking_Data/BFS_tracking_figure
 FV=$VAST_ARCHIVE/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure
 FL=${F_TRACKING_FIGURE:-$F}
 T=$(mktemp -d)

@@ -139,10 +139,10 @@ The data come from **two projects**:
 | `segmented\BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows`: C0 cell and C1 nuclear masks | The July segmentation project, `D:\Users\<redacted>\BFS_outputs\8816\3500008816` on another workstation | 2026-07-29 08:57 – 08-06 00:21 | The VAST archive (`...\Fig7_mitotic_phase_classifier\inputs\bfs_projects\3500008816\segmented\`) and the backup `\\allen\aics\lumenoid\bfs_workflow_outputs\3500008816_nikon_mitotic_classifier\3500008816\segmented\`. The working copy was on E:, which failed in November 2026 |
 | The July project's own denoised stage, which the masks were made from | the same | 2026-07-28 13:47 – 08-05 17:09 | The same lumenoid backup, `...\3500008816\preprocessed\` (was also on E:) |
 
-These ranges are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/stage_dates.out`. Every stage has both
+These ranges are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/stage_dates.out`. Every stage has both
 channels for all 263 scenes, and every stack has its mask's shape, 155–305 planes
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/stack_inventory.out`). The same holds for the F: denoised stage
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/shape_check_F_denoised.out`).
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/stack_inventory.out`). The same holds for the F: denoised stage
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/shape_check_F_denoised.out`).
 
 ## The chain, step by step
 
@@ -157,8 +157,8 @@ for the label-free project, and the July project's
 
 **The label-free project subtracts the image, not a constant.** Raw minus `BROffsetCorrected` varies per pixel
 (85–154, mean 100.3) and is the same in every z plane of a given pixel. That is a 2D dark-frame subtraction. It holds in
-an offset scene too (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/br_pixels.out`), and every scene's `BR_info.txt` names
-`br_20260622.nd2` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/br_info.out`).
+an offset scene too (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/br_pixels.out`), and every scene's `BR_info.txt` names
+`br_20260622.nd2` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/br_info.out`).
 
 ### 2. Segmentation
 
@@ -213,7 +213,7 @@ That is the block as it ran on 2026-11-06/07. Two of its paths are gone (checked
   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig7_mitotic_phase_classifier/inputs/bfs_projects/3500008816/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/`),
   and `D:\BFS_regen_inputs_20261108\fig7\segmented\BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows\`
   is a local copy of it. That copy matches [`mask_manifest.tsv`](verification/runs/mask_manifest.tsv), 526 of 526
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/main_status_checks_20261112.out`, section 5).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/main_status_checks_20261112.out`, section 5).
 - **The checkout.** `C:\dev\BFS2_feat_8816_rerun` has been removed. Use any checkout at `978553873`, or at main
   `1f79d49aa`, and set both `PYTHONPATH` and `BFS_CHECKOUT` to it.
 
@@ -244,14 +244,14 @@ What the 2026-11-06/07 runs showed:
   `features/_scene_tmp_NNNN.csv` and `_feature_parts/`. The first attempt failed on exactly that.
 - **Runtimes.** The three stages took 7,276 + 6,529 + 4,962 s (108,295 objects each) while another run shared
   the GPU. The denoised stage took 8,748 s (117,288 objects), alone on its GPU, on 2026-11-07
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/features_run_three.out`,
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/features_run_denoised_F.out`; full logs `.log.gz`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/features_run_three.out`,
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/features_run_denoised_F.out`; full logs `.log.gz`).
 - **Why the denoised table has 8,993 more rows.** The denoised stage measures the nuclei and the cell masks and
   joins them on object id, so every cell with no nucleus of its id has a row in which all 659 nuclei columns are
   empty. The other three stages measure the nuclei mask only and have no such rows. Every one of their 108,295
   rows is in the denoised table, where a nucleus and a cell sharing an id have centres a median 1.8 µm apart
   ([`no_nucleus_rows.py`](verification/no_nucleus_rows.py) →
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/no_nucleus_rows.out`).
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/no_nucleus_rows.out`).
 - **The `processing_parameters_*.csv` that BFS copies into each `features/` folder is not the run's CSV.**
   `batch_processor` walks up from the *resolved* mask folder to the first `configs/`, and copies the newest
   timestamped CSV it finds there. Here that was the E: project's CSV. The CSVs that actually ran are the two
@@ -264,7 +264,7 @@ What the 2026-11-06/07 runs showed:
   `HAS_CP_MEASURE` True on both `978553873` and `1f79d49aa`. These tables were made with the Windows venv above. Each
   has every CellProfiler column, none of them empty: 635 `cp_` columns in the three nuclei-only tables, 1,270 in
   the denoised one, including the Haralick texture columns that mahotas computes
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/cp_columns.out`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/cp_columns.out`).
 
 The tables are in `D:\classifier annotations_8816_nikon_mitotic\features\`. The superseded ones were moved into
 subfolders of it:
@@ -293,10 +293,10 @@ that are not real changes.
 - **The 57 offset scenes.** In the old black-reference table their intensities equal the raw table exactly
   (raw − old BR = 0.00), while every other scene sits 100.3 below raw. So the images that run read had never been
   black-reference subtracted in those scenes. The new table subtracts the image in all 263
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/raw_minus_br.out`, [`scene_diffs.py`](verification/scene_diffs.py)). All 57
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/raw_minus_br.out`, [`scene_diffs.py`](verification/scene_diffs.py)). All 57
   are scenes named without a leading number (`3500008816_20260624_<well>_<n>_S0`).
 - **The August denoise against the July one.** Both tables use the same masks, so they differ only where the two
-  denoised stacks do (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/compare_denoised_F_vs_july_denoise.out`,
+  denoised stacks do (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/compare_denoised_F_vs_july_denoise.out`,
   [`denoise_F_vs_july.py`](verification/denoise_F_vs_july.py)). Per scene, take the ratio new/old of an object's mean
   intensity and its interquartile range over the scene's objects:
   - in the 206 other scenes the median IQR is 0.01% in both channels;
@@ -353,7 +353,7 @@ PY="$PY" bash scripts/build_figure7_data.sh "$ROOT" "$ROOT/annotations/mitotic_a
 is labelled other than anaphase or telophase, or has a sister that is not annotated with the same class. All 67
 pass. It names its output by the time it runs, so a rerun writes a new export instead of overwriting one. Its CSV
 equals `mitotic_annotations_20261108_230541.csv` byte for byte; only the JSON's `saved_at` differs
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/merge_sister_candidates.out`).
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/merge_sister_candidates.out`).
 
 `merge_sister_review.py` reads the review page's export, one row per candidate and per sister, and applies it:
 - a `bad_mask` call removes the row;
@@ -365,7 +365,7 @@ It refuses a sheet that misses a propagated row, names an object the export does
 is neither a template class nor `bad_mask`, and it too never overwrites an export. A rerun on copies matches
 `mitotic_annotations_20261110_150913.csv` in every column but `timestamp`. The script stamps the time of the merge
 on the 59 rows it marks, so those differ
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/merge_sister_review.out`).
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/merge_sister_review.out`).
 
 `build_figure7_data.sh` writes `data/mitotic_ablation_leaf{3,1}_<name>_<date>/` (about 30 min each):
 - the per-stage forests, cross-validated over scene-grouped folds (`compare_mitotic_ablation.py`);
@@ -384,7 +384,7 @@ the `features_rerun` build 1,847 of 1,902. Each drops the same 55: the 39 marked
 `mitotic_annotations_review.csv`, and 16 apoptotic cells with no nucleus object. Those 16 are ids of the cell mask
 only, so in the denoised table every nuclei column is empty and the other three tables have no row for them. In 16
 of the 17 such annotations (one is a bad mask), no nucleus centre lies inside the cell's bounding box
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/no_nucleus_rows.out`). The build log reports them as
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/no_nucleus_rows.out`). The build log reports them as
 `16 gold objects have no nucleus in any feature table`. Since `ab80d2a` the classifier script drops rows with no
 nuclei values when it loads a table. Before that, the join over the four stages dropped the same 16 and reported
 them as "not in every variant" of the denoised stage, so the tables are the same.
@@ -392,12 +392,12 @@ them as "not in every variant" of the denoised stage, so the tables are the same
 Every random step is seeded: the folds use `random_state` = repeat, the forests 0 and the bootstraps 0.
 [`verification/tier2/classifiers.sh`](verification/tier2/classifiers.sh) rebuilds a version from the committed
 scripts in a scratch folder and compares every table with the committed one:
-- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_sisters_reviewed.out`, rebuilt from a fresh clone of
+- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_sisters_reviewed.out`, rebuilt from a fresh clone of
   `338bd72` on 2026-11-10 (38 min, beside tier 1);
-- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_sisters.out`, rebuilt from a fresh clone of `944577e` on
+- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_sisters.out`, rebuilt from a fresh clone of `944577e` on
   2026-11-09 (31 min);
-- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_features_rerun.out` and
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_rerun_july_denoise.out`, rebuilt from a fresh clone of
+- `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_features_rerun.out` and
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/tier2_rerun_july_denoise.out`, rebuilt from a fresh clone of
   `ab80d2a` on 2026-11-08 (31 min each, side by side).
 
 The earlier three stand at `338bd72`: no build script changed since they ran, and neither did the one
@@ -433,11 +433,11 @@ syncs the environment, builds the figure, and compares every version's PDF and `
 
 The hashes in `expected.sha256` come from a build in the PR #13 worktree. A fresh clone of `338bd72` from GitHub
 rebuilt all 18 versions and the headline byte for byte, in 461 s
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/tier1/run.out`). The 16 versions that predate the review have the
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/tier1/run.out`). The 16 versions that predate the review have the
 same hashes as at `944577e`. The headline equals the published `figures/figure_7.pdf` on that branch. It also
 equals the one on figures main: on 2026-11-12, `figure_7.pdf` and `.ai` at `29ccf43`, `0287ef5`, `b9e05d5` and
 `db44e24` (PR #29's head, merged as `3cc50a8`) are all `c21613f1…`
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/main_status_checks_20261112.out`, section 4).
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/main_status_checks_20261112.out`, section 4).
 
 **At figures main.** `338bd72` stays the checkout above, and it is reachable from main. A build at main
 (`0287ef5` or later) has been checked for the headline only:
@@ -498,7 +498,7 @@ there each row names its own project. The stager has not been run here, on these
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figure 7: `fig7_feat_raw` (attempt 3), `fig7_feat_br`, `fig7_feat_zatt` and `fig7_feat_den` were collected on the `-cpfix` image; `fig7_feat_den`'s second post step, which runs steps 4–5 at bfs-paper-figures `338bd72`, exited 1. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figure 7: `fig7_feat_raw` (attempt 3), `fig7_feat_br`, `fig7_feat_zatt` and `fig7_feat_den` were collected on the `-cpfix` image; `fig7_feat_den`'s second post step, which runs steps 4–5 at bfs-paper-figures `338bd72`, exited 1. Those results have not been compared in this guide yet.
 
 This section covers one display item, Figure 7.
 
@@ -515,7 +515,7 @@ This section covers one display item, Figure 7.
 **Reruns on main: none.** No feature run, classifier build or figure build has run on `1f79d49aa`; a timed GPU
 benchmark held the workstation. These CPU checks ran instead
 ([`verification/main_status_checks.sh`](verification/main_status_checks.sh) →
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/main_status_checks_20261112.out`):
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/main_status_checks_20261112.out`):
 1. **No feature code changed.** Nothing under `bfs2/features`, `bfs2/io` or the Features page changed between
    `978553873` and `1f79d49aa`. In the adapter, `api.py` and `types/requests.py`, the only change is the tracking
    key `track_reclaim_lag_frames` (#903).
@@ -590,7 +590,7 @@ preprocessing rerun, which no route does.
 2. **The masks of the 57 offset scenes were segmented on a denoise of non-subtracted input.** Per nucleus, the July
    and August denoised stacks agree with correlation 0.99999999 in other scenes. In the offset scenes they agree
    only to 0.9999, and their ratio spreads by 0.3–1.2% (IQR)
-   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/denoise_groups.out`), so the July project also skipped the subtraction
+   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/denoise_groups.out`), so the July project also skipped the subtraction
    there before denoising.
    - **What was fixed.** The headline measures the denoised stage on the August denoise.
    - **What was kept.** The masks are kept, because re-segmenting would renumber the objects that the annotations
@@ -608,7 +608,7 @@ preprocessing rerun, which no route does.
    beside them in `Fig7_mitotic_phase_classifier\annotations\classifier annotations_8816_nikon_mitotic\annotations\`:
    `mitotic_annotations_20261108_230541`, the candidate sheet, `mitotic_annotations_20261110_150913`, and the whole
    `sister_review_20261109\` folder with the review calls. Each was hashed on D: and on VAST after the copy
-   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/vast_annotations_copy.out`), and their rows are in the
+   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig7_mitotic/verification/runs/vast_annotations_copy.out`), and their rows are in the
    archive's `00_index\path_map.tsv` and `SHA256SUMS`. Since then the regen route rebuilds the headline,
    `sisters_reviewed` at `338bd72`, from that export on VAST ([`../regen/routes/fig7_s1.md`](../regen/routes/fig7_s1.md)).
    Its feature stages run on the `bfs2-gpu-v2-40-0-cpfix` image: the v2.40.0 release image computes no CellProfiler

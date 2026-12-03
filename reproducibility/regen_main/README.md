@@ -52,7 +52,7 @@ its saved timing cache (#834) is byte-identical to the original.
   Every case sets `seg_roi_extend_dim_edges=False` and asserts that it ran in that tree at that commit with no
   edits under `bfs2/`, and that the ROI detector received the setting and returned the published box.
 - **Inputs.** The published preprocessed stacks are used as frozen inputs, pinned in
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/preprocessing/out/frozen_inputs.sha256` (850 files, 234 GB). Main regenerates raw, black-reference and
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/preprocessing/out/frozen_inputs.sha256` (850 files, 234 GB). Main regenerates raw, black-reference and
   z-attenuation stacks byte- or voxel-exactly with the final pins (`preprocessing/pins/`). It cannot regenerate two
   things: the F2-H black reference (the published run hit a reader bug that #111 fixed) and the denoised stacks
   (GPU arithmetic, mean |Δ| 0.08–2.3 ADU even on the original code).
@@ -137,10 +137,10 @@ No mask is byte-identical, because each machine builds its own engines. Each gui
   showed what their titles say, so `f90bfaf` chooses the cell examples by the documented rule. On the new table the
   rule gives 915 and 928; on the published table it gives the published 1132 and 899.
 
-**Tools.** The v5 Figure 4 harness is archived in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/`. The Figure 3 engine
-build and pin scripts and `engines.json` are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig3/republish_v5/`. Each folder's
+**Tools.** The v5 Figure 4 harness is archived in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig4/republish_v5/`. The Figure 3 engine
+build and pin scripts and `engines.json` are in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig3/republish_v5/`. Each folder's
 `SHA256SUMS` maps every copy to its original. The other v5 harness files differ from the first run's archived copies
-([`fig2/republish/`](fig2/republish/), `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig3/republish/`) only in paths, the version string and
+([`fig2/republish/`](fig2/republish/), `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig3/republish/`) only in paths, the version string and
 provenance text. `fig3\tools\assemble.py` also expects masks to differ where the engines differ. Each of these
 diffs was read on 2026-10-31.
 
@@ -199,7 +199,7 @@ reference nuclei. At threshold 0 it reproduces Figure 2's per-stack AP50 for all
 - **The figures keep the published thresholds.** Figure 2 uses 0 for nuclei, and the figures were not redrawn at
   any other threshold. Restored cpdino is the reference, so it scores 1.0 at 0 by construction.
 
-The scripts are archived in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig2_ptcheck/` and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/sweep/`, with their job lists and the
+The scripts are archived in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig2_ptcheck/` and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/sweep/`, with their job lists and the
 two summary tables.
 
 ## The first republish (superseded)

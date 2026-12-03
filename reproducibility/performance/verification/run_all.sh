@@ -21,7 +21,7 @@
 # "No module named 'skimage'". Syncing the extra keeps one environment valid for all.
 #
 # TRACKING_FIGURE is where the source tree the frozen data were indexed from is read: by
-# default its VAST copy, $VAST_ARCHIVE/CTC_Tracking_Data/BFS_tracking_figure (D:\BFS_tracking_figure
+# default its VAST copy, $VAST_NOT_RELEASED/CTC_Tracking_Data/BFS_tracking_figure (D:\BFS_tracking_figure
 # was moved there whole in November 2026). verify_sources.py reads the recorded D: paths from
 # there and reports every source it still cannot find as a failure. The figures repository's
 # stagers that reexport.py runs read the same archive by default.
@@ -34,7 +34,7 @@ set -u
 : "${FIGREPO:?set FIGREPO to an AllenCell/bfs2-paper-figures checkout at FIGREPO_COMMIT}"
 : "${PUBLISHED:=$FIGREPO/figures}"
 : "${SCRATCH:?set SCRATCH to an empty folder for the re-export and the outputs}"
-: "${TRACKING_FIGURE:=$VAST_ARCHIVE/CTC_Tracking_Data/BFS_tracking_figure}"
+: "${TRACKING_FIGURE:=$VAST_NOT_RELEASED/CTC_Tracking_Data/BFS_tracking_figure}"
 : "${S10_BENCH:=$(repro_vast /mnt/f/BFS2_perf_benchmark_20260826)}"
 OUT=${OUT:-$SCRATCH/out}
 export CUDA_VISIBLE_DEVICES=""

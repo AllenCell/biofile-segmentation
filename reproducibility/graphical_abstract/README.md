@@ -84,10 +84,10 @@ FIGREPO=<figures checkout> PUBLISHED=<its figures/ or a copy> OUT=<new dir> \
 | Output | Status |
 |---|---|
 | TIFF (the journal file) | **Byte-identical** (`2893228f…`); 1200 × 1200, RGB, 300 dpi |
-| PDF | Differs from the published bytes **only in `/CreationDate`**, the build timestamp. How many bytes differ depends on when it is built: 5 in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/tier1/compare.out`, and 4, 5 and 6 in other recorded builds (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/compare.out`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/ga_tier1.out`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/fig1_tier1.out`). Identical after masking that value. Pages pixel-identical at 144 and 288 dpi. |
+| PDF | Differs from the published bytes **only in `/CreationDate`**, the build timestamp. How many bytes differ depends on when it is built: 5 in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/tier1/compare.out`, and 4, 5 and 6 in other recorded builds (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/compare.out`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/ga_tier1.out`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/rerun2/fig1_tier1.out`). Identical after masking that value. Pages pixel-identical at 144 and 288 dpi. |
 | build PNG | `b92489a4…`, equal to the hash in the published provenance record |
 | `preview/graphical_abstract.png` | Rendered from the rebuilt PDF by `publish_figures._render_preview`: **pixel-identical** |
-| isolated rebuild (`scripts/verify_crm_reproduction.py`, F:/D: blocked) | pixel-identical; PDF bytes differ only by date (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/crm_report.json`) |
+| isolated rebuild (`scripts/verify_crm_reproduction.py`, F:/D: blocked) | pixel-identical; PDF bytes differ only by date (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig1_platform/verification/tier1/out/crm_report.json`) |
 
 **Why the PDF can never be byte-identical** (true up to `958e372`; since figures `3590b76`, 2026-10-28,
 `graphical_abstract.py` passes `metadata={"CreationDate": None}`, so the PDF is byte-stable).
@@ -107,7 +107,7 @@ The upstream chain is the Figure 3 chain. It is documented in `../fig3_caax/READ
 - the masks come from the z-smoothing study, one of the 16 reused cases listed under "Where the 400 published masks
   are".
 
-What the abstract uses, and what was re-checked here (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/t2_abstract.out`):
+What the abstract uses, and what was re-checked here (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/t2_abstract.out`):
 
 | Layer | Archived source | sha256 |
 |---|---|---|
@@ -142,7 +142,7 @@ eligibility set (`score_matched_benchmark.keep_ids`, recorded as `eligible_label
 
 The Figure 3 guide gives the code commit, the environment and the TensorRT engines. The commit is `ef0a2c2`. It is
 not on main, but since 2026-10-27 it is public on GitHub as branch `archive/fig2-4-ef0a2c2b`
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`). The local clone `C:\dev\BFS_gui_workstation_handoff\BFS` still holds it
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`). The local clone `C:\dev\BFS_gui_workstation_handoff\BFS` still holds it
 too.
 
 **Display.** The windows come from `metadata.json` `image_limits`: raw 90–200 and restored 0–48205. These are the
@@ -164,14 +164,14 @@ z-smoothing study, `F:\BFS_CAAX_z_smoothing_20260919`.
 - **Regenerated on BFS main (2026-10-29/30).** The Figure 3 regeneration on main `defadd9e6` covers this case:
   `F3-L-S00__cpsam__restored`, run on GPU by the Figure 3 job runner
   (`republish_v5\fig3\tools\run_case.sh F3-L-S00__cpsam__restored`, archived in
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig3/republish/`; only paths differ, see
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/fig3/republish/`; only paths differ, see
   [`../regen_main/README.md`](../regen_main/README.md#results-of-the-republish-run)). The abstract at bfs-paper-figures
   `4955410` is drawn from the regenerated Figure 3 section, with figures #19's label colours (TIFF `1959a5e7…`).
 
 **The parameter CSV of this case** is the `processing_parameters.csv` that the runner wrote beside `cell.tif`
 (`write_csv(dest / "processing_parameters.csv", …)` just before `run_segmentation`, `caax_parameter_sweep.py` at
 `ef0a2c2`). It is pinned as `paper_params/z_smoothing_F3-L-S00_cpsam_restored_processing_parameters.csv`, with CR
-removed; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/paper_params/SOURCES.out` has both sha256.
+removed; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/paper_params/SOURCES.out` has both sha256.
 
 It does not hold everything the run used:
 
@@ -181,7 +181,7 @@ It does not hold everything the run used:
 - **Tile grid.** It has no `seg_tile_grid` row, and current main would fill that row with `anchored`.
 
 It passes `bfs tune analyze --stages segment` with no findings, on main `f30b1d277` (2026-10-27,
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/paper_params/tune_analyze.out`) and on `df2b8ce56` (2026-10-31, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/paper_params/tune_analyze_df2b8ce56.out`). The
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/paper_params/tune_analyze.out`) and on `df2b8ce56` (2026-10-31, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/paper_params/tune_analyze_df2b8ce56.out`). The
 commands are in `../fig1_platform/README.md`, "Run it yourself". On current main a run would also need
 `seg_tile_grid=cellpose` (the CSV has no such row) and `seg_roi_extend_dim_edges=False` (#825/#857), as every Figure 3
 case of the regeneration set them.
@@ -210,9 +210,9 @@ tier-1 figure build needs no GPU and runs wherever the figures repo's environmen
 
 | Step | Status | Evidence |
 |---|---|---|
-| TIFF from frozen data | **Byte-identical** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/tier1/compare.out` |
+| TIFF from frozen data | **Byte-identical** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/tier1/compare.out` |
 | PDF from frozen data | Identical except `/CreationDate`; pixel-identical | same |
-| Sections from archived TIFFs | **Array-identical** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/t2_abstract.out` |
+| Sections from archived TIFFs | **Array-identical** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/t2_abstract.out` |
 | Legend parameters | Match the run folder | `t2_abstract.out` |
 | Masks from raw data | **Not regenerated** (as of 2026-10-27). The Figure 3 guide lists the 16 z-smoothing tuning-stack masks, this one included, as never regenerated. Since 2026-10-30 the abstract draws the case regenerated on main `defadd9e6` ([status](#status-on-bfs-main-1f79d49aa-2026-11-12)) | `../fig3_caax/README.md`, Bit-exact table |
 
@@ -226,7 +226,7 @@ tier-1 figure build needs no GPU and runs wherever the figures repo's environmen
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For the abstract: `fig4_rep_F3_sam_atten`'s `post.py final`, which would have rebuilt it, exited 1. The published abstract has since been redrawn from renders (figures #32), so this chain no longer feeds it. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For the abstract: `fig4_rep_F3_sam_atten`'s `post.py final`, which would have rebuilt it, exited 1. The published abstract has since been redrawn from renders (figures #32), so this chain no longer feeds it. Those results have not been compared in this guide yet.
 
 BFS main is `1f79d49aa` (v2.41.0 plus two commits that change no code). The "current main" statements earlier in this
 guide are kept as of their dates. Every check below ran on the CPU on 2026-11-12. The outputs are in
@@ -244,20 +244,20 @@ guide are kept as of their dates. Every check below ran on the CPU on 2026-11-12
 - **The section the abstract draws** (section 3, z = 190) has the same raw, restored and historical-comparison planes
   as version 18; all 36 image and comparison arrays of the asset are equal. Its restored-CPSAM label plane now holds 73
   eligible labels, against 80 in version 18
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/section_diff.out`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/section_diff.out`).
 - **The labels** are `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/fig3/F3-L-S00__cpsam__restored/cell.tif`, sha256
   `1aea0088…`, 682 cells. They were made on main `defadd9e6` by the Figure 3 job runner from the Figure 3 pin
   `F3_cpsam_restored_cellpose.csv` (`603916d8…`), with `seg_roi_extend_dim_edges=False`
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/ga_case.out`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/ga_case.out`).
   - That row matters for this case: with #825's ROI growth the box would end at z = 112 instead of the published 105
     (boxes `[0, 105, 121, 895, 44, 561]` and `[0, 112, …]`, as z, y and x ranges).
   - The z-smoothing CSV pinned in `paper_params/` belongs to version 18. It differs from the Figure 3 pin only in
     `project_root`, the GPU index and the two tile-grid rows the pin adds
-    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/pin_vs_fig3_pin.out`).
-  - It still equals its F: source (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/pin_sources.out`).
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/pin_vs_fig3_pin.out`).
+  - It still equals its F: source (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/pin_sources.out`).
 - **The files still match.** The image, label and historical-comparison sources in `metadata.json` re-hash to their
   recorded sha256, and the run of record's staged section files equal `data/` at `b9e05d5`
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig3_caax/verification/main_1f79d49aa/figmain_hashes.out`).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig3_caax/verification/main_1f79d49aa/figmain_hashes.out`).
 
 ### Reruns on main
 
@@ -265,7 +265,7 @@ guide are kept as of their dates. Every check below ran on the CPU on 2026-11-12
   since then changes a `3d_flows` mask. The reasoning, commit by commit, is in
   [the Figure 3 guide](../fig3_caax/README.md#status-on-bfs-main-1f79d49aa-2026-11-12).
 - **Beaker regen chain `fig3_rep` (image v2.40.0, L40S).** It gave 681 cells for this case, against 682
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/ga_case.out`). The abstract's Beaker rebuild is the `post final` step,
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/graphical_abstract/verification/main_1f79d49aa/ga_case.out`). The abstract's Beaker rebuild is the `post final` step,
   which runs after the Figure 4 chain. That step has not run yet (`fig4_rep_F3_sam_atten` is pending), and the Figure 3
   assembly it needs crashed (Figure 3 guide).
 - **Nothing was made on `1f79d49aa` itself.**
@@ -277,7 +277,7 @@ guide are kept as of their dates. Every check below ran on the CPU on 2026-11-12
 | `bfs-figures graphical-abstract` at figures main `b9e05d5` (`verification/run_tier1.sh` with `FIGREPO` and `PUBLISHED` at that commit) | 1 | verified_on_main | The regen `post final` dry run rebuilt `graphical_abstract.pdf` and `.tif` byte-identical to `4955410` ([`../regen/routes/fig2_4.md`](../regen/routes/fig2_4.md#post-dry-run)). The abstract is unchanged between `4955410` and `b9e05d5`. Since `3590b76` the PDF is byte-stable too. Not re-run here, because of the figure freeze and the S10 timing run. |
 | From a plain BFS run folder: figures #29 (open when checked; merged 2026-11-12 as `3cc50a8`) `stage_from_run.py <run> --figure figure_3`, then `rebuild_from_run.py` | figure build | valid_static | The Figure 3 stager writes the abstract's section asset. Commit `9251b00` reports it rebuilds the abstract byte-identically from the republish masks laid out as BFS projects. That was not repeated here. |
 | Figure 3 job runner, case `F3-L-S00__cpsam__restored` | 2 | fixed (command in the Figure 3 guide; not run, GPU) | The archived `cases.jsonl` names the pins under the gone `D:\BFS_tracking_figure`. Point a copy at `../fig3_caax/paper_params/segmentation/`. The runner runs only on `defadd9e6`. |
-| `bfs batch`, F3-L cpsam restored arm, through `four_columns.py` with `seg_roi_extend_dim_edges=False` (the Figure 3 headless route), then the #29 stager | 2 | valid_static | The copy loads as set on `1f79d49aa` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig3_caax/verification/main_1f79d49aa/check_pins.out`). Not run for this arm. Before #29 this route did not exist ("not available" above). |
+| `bfs batch`, F3-L cpsam restored arm, through `four_columns.py` with `seg_roi_extend_dim_edges=False` (the Figure 3 headless route), then the #29 stager | 2 | valid_static | The copy loads as set on `1f79d49aa` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig3_caax/verification/main_1f79d49aa/check_pins.out`). Not run for this arm. Before #29 this route did not exist ("not available" above). |
 | GUI Segment page with the same copy | 2 | valid_static | The same CSV. Not run. The GUI writes the same project layout the stager reads. |
 | The version-18 z-smoothing runner (`scripts/caax_smoothing_sweep.py` at `ef0a2c2`) | 2 | not_available | Not on main, and its launch command was never recorded (above). |
 | Beaker | 2 | broken_open | There is no `bfs batch` route of its own. The regen chain `fig3_rep` holds the case, but its assembly crashed and `post final` is pending (Figure 3 guide). |

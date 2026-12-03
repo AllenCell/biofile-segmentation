@@ -66,7 +66,7 @@ Pass a Beaker image name to pin an older image, for example to repeat a recorded
 **The image the recorded runs used is `derekt/bfs2-gpu-main-df2b8ce56`** (the default until 2026-11-07), BFS main `df2b8ce56` (v2.39.0), which includes #864 (the
 TensorRT fp16 export fix behind the Figure 2–4 republish). It is the release image
 `ghcr.io/allencell/bfs2-gpu:2.39.0` (podman id `0c99b2f80bf0`), uploaded on 2026-10-31
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/beaker_image_upload.out`). Its
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/beaker_image_upload.out`). Its
 `bfs2/*.py` hash is `90147164ca2738b1`, the same as a checkout of `df2b8ce56`; the release commit and `df2b8ce56`
 differ only in dependency lock files. Its models, Cellpose 3 environment and `NVIDIA_REQUIRE_CUDA` are the ones in the
 table below. Every guide's Beaker route ran on it on 2026-10-31/11-01
@@ -81,7 +81,7 @@ bash scripts/docker_build.sh --models-dir /mnt/c/dev/models --tag main-568fced4e
 ```
 
 and uploaded with beaker-py (`Beaker.image.create`, through a podman API socket; see
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_image_upload.out`). `docker.yml` builds images only for release tags, so CI has
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_image_upload.out`). `docker.yml` builds images only for release tags, so CI has
 no image of a main commit between releases. Checked in the image on the CPU (`podman run --entrypoint bash`; the
 image's entrypoint is `bfs`):
 
@@ -167,7 +167,7 @@ to before (checked on 18 combinations of stages, batch arguments and run names):
   listed paths' sizes into the upload total (so the storage check and the job's guard see them), refuses relative or
   unnormalized paths, and rewrites a CSV or file-list cell that names a listed path like any other upload. The
   Figure 2–4 republish routes use it ([`../regen/routes/fig2_4.md`](../regen/routes/fig2_4.md));
-  [`selftest_upload_tree.py`](selftest_upload_tree.py) checks it (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_upload_tree.out`).
+  [`selftest_upload_tree.py`](selftest_upload_tree.py) checks it (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_upload_tree.out`).
 
 `--upload-subset` and `--upload-tree` can be given together (an `--upload-subset` folder named `tree` is refused, as
 an `--upload` one is).
@@ -244,7 +244,7 @@ stages; lists every input with where it was uploaded from and its source of reco
 A failed run's report ends with the last lines of the job log. A copy stays beside the plan.
 
 **`--dest local`** delivers to `$BFS_REPRO_LOCAL_ROOT/<dest name>` on the machine that runs `collect`.
-**`--dest vast`** delivers to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/<dest name>` (`$BFS_REPRO_VAST_ROOT`): the download goes to
+**`--dest vast`** delivers to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/<dest name>` (`$BFS_REPRO_VAST_ROOT`): the download goes to
 `$BFS_REPRO_LOCAL_ROOT/_staging/` first, is copied to the share and checked file by file. The local copy is
 kept until the author agrees to `repro_out.py remove-local`, which checks the VAST copy again before deleting it. `<dest name>` defaults to `<date>_<run>_<release>`, for example `2026-11-07_fig6_window_v2.40.0`;
 `--dest-name fig6/window_v2.40.0` groups runs by figure. A destination that already holds files is never
@@ -272,7 +272,7 @@ volume.
 ## What was tested
 
 - **The output options and the storage lifecycle, off the cluster** (2026-11-07):
-  [`selftest_outputs.py`](selftest_outputs.py), recorded in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_outputs.out`. It plans a
+  [`selftest_outputs.py`](selftest_outputs.py), recorded in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_outputs.out`. It plans a
   two-stage job with the real `plan`, runs the generated `job.sh` with stand-in `bfs` and `python` commands against
   a fake `/data` and node scratch (once succeeding, once failing in the second stage), runs `collect` against a
   stand-in `aws` that maps the workspace bucket onto that fake `/data`, and delivers a folder to
@@ -282,7 +282,7 @@ volume.
   `out/` are unchanged paths of the old flow, but have not run in this form).
 
 - **When the storage is deleted, off the cluster** (2026-11-08): [`selftest_cleanup.py`](selftest_cleanup.py),
-  recorded in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_cleanup.out`, 62 checks against the same stand-ins: the protected
+  recorded in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_cleanup.out`, 62 checks against the same stand-ins: the protected
   and malformed run names; clean refused before a delivery; a download that does not match `SHA256SUMS` keeps the
   storage; a failed job keeps it (and `--abandon` must repeat the run name); an interrupted download resumes into
   its own staging folder, verifies and then cleans; two plans of one run (the first keeps the storage, its clean is
@@ -295,13 +295,13 @@ volume.
   already holds files is refused, twice, without touching it; a crash between the copy and its check resumes, a
   same-size corrupted copy is caught; an interrupted `aws s3 rm` is finished by the next collect.
   `selftest_outputs.py` passes on the new code too
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_outputs_2026-11-08.out`, without its `--vast` step).
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/selftest_outputs_2026-11-08.out`, without its `--vast` step).
 - **Every guide's Beaker command in plan mode on the latest-release default** (2026-11-07): the same script with
   `--image latest`, which resolved v2.40.0 (`derekt/bfs2-gpu-v2-40-0`, uploaded by `image` that day), recorded in
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_v2.40.0.out`. All 15 plans pass, and every CSV names the node scratch
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_v2.40.0.out`. All 15 plans pass, and every CSV names the node scratch
   (`/tmp/bfs_job/project`) for the project and `/data/<run>/inputs` for the inputs.
-- **Every guide's Beaker command in plan mode**, as its README prints it: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.sh`,
-  recorded in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.out`. All 15 plans pass: beaker-py parses every spec, and
+- **Every guide's Beaker command in plan mode**, as its README prints it: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.sh`,
+  recorded in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.out`. All 15 plans pass: beaker-py parses every spec, and
   no rewritten CSV names a local path. The file lists of the five segment-only and track-only runs keep theirs, by
   design. The routes that start from an ND2 list their `\\allen` uploads as not found, because the share is not
   mounted on this workstation.
@@ -309,7 +309,7 @@ volume.
 - **A run on Beaker: the Figure 6 window** (T95–T115, the denoised arm), whose GUI and headless runs are
   byte-identical (`../fig6_liberali/gui_parity/`). Workload `01M61TBE1SWC9RA92PNMR2YQTS` ran on 2026-10-28 on
   `ai1/octo-hub-aws-l40s` with the image above and succeeded (exit 0). Against the headless run
-  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_window_test.out`):
+  (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_window_test.out`):
   - the raw crop (`FixedOffsetCorrected_Crop`) is byte-identical, 42/42 files;
   - the denoised images differ (max 206 ADU), because the L40S builds its own TensorRT engines;
   - the masks differ in 1.8 × 10⁻⁴ of their voxels and the tracked masks in 1.2 × 10⁻⁵;

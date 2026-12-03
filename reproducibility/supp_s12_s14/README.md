@@ -48,7 +48,7 @@ plotted Figure 5 run: 38,143 objects in 374 tracks, T100–T299.
 
 **The run behind the tracks.** Case `T3_1_rejoin_fix_main` of the 2026-11-11 rerun on BFS main `1f79d49aa`. Its
 records are in
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5`,
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5`,
 and its masks and tracks are byte-identical in
 `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/regen_run_outputs/BFS_repro_main_20261027/republish_v5/tables3`.
 
@@ -111,7 +111,7 @@ same tables.
 **Tier 2.** The harness records are on VAST:
 `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/BFS_tracking_figure/{scaling2,segscale,segooc,fresh_2026-10-22}`
 (the files the figures read), with the full folders in
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/`. From `$FIGREPO`:
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/`. From `$FIGREPO`:
 
 ```bash
 uv run --frozen python scripts/stage_fresh_queue_tracking.py      # B: reads CTC_Tracking_Data/BFS_tracking_figure/fresh_2026-10-22 on the mount

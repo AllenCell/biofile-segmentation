@@ -15,8 +15,8 @@ OUT=$(cd "$OUT" && pwd)  # absolute before the cd
 cd "$FIGREPO"
 L=data/lattice_tracking_2026-10-06
 declare -A RUN=(
-  [merge_fix_full_2026-10-21]=$VAST_ARCHIVE/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_terminal_merge_fix_20261021
-  [rejoin_fix_full_2026-10-22]=$VAST_ARCHIVE/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2
+  [merge_fix_full_2026-10-21]=$VAST_NOT_RELEASED/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_terminal_merge_fix_20261021
+  [rejoin_fix_full_2026-10-22]=$VAST_NOT_RELEASED/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2
 )
 declare -A LABEL=([merge_fix_full_2026-10-21]="BFS merge fix" [rejoin_fix_full_2026-10-22]="BFS rejoin fix")
 declare -A BASE=(

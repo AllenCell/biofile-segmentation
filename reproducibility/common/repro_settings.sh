@@ -5,7 +5,9 @@
 #
 # Exports every setting of repro_settings.env (the defaults), overridden by the file $BFS_REPRO_SETTINGS names and
 # then by the environment, exactly as repro_settings.py reads them; and sets
-#   VAST_ARCHIVE   $BFS_REPRO_VAST_MOUNT/BFS_paper_2026 (derived, not a setting)
+#   VAST_ARCHIVE   $BFS_REPRO_VAST_MOUNT/BFS_paper_2026 (derived, not a setting): the files released with the paper
+#   VAST_NOT_RELEASED  $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released (derived): the rest of the archive, at the
+#                  same relative paths (split off on 2026-12-02); the tracking workspace is complete there
 #   REPRO_COMMON   this folder
 # and these helpers:
 #   repro_need NAME...           stop (exit 2) unless every named setting has a value
@@ -37,6 +39,7 @@ for _k in "${!_REPRO_DEFAULT[@]}"; do
 done
 unset _k
 VAST_ARCHIVE="${BFS_REPRO_VAST_MOUNT%/}/BFS_paper_2026"
+VAST_NOT_RELEASED="${BFS_REPRO_VAST_MOUNT%/}/BFS_paper_2026_not_released"
 
 repro_need() {
   local n

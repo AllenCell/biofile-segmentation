@@ -34,6 +34,15 @@ HERE = Path(__file__).resolve().parent
 DEFAULTS = HERE / "repro_settings.env"
 VAST_MAP = HERE / "vast_paths.tsv"
 ARCHIVE_NAME = "BFS_paper_2026"
+# Since 2026-12-02 ARCHIVE_NAME holds only the files released with the paper; the rest of the archive is in
+# NOT_RELEASED_NAME, at the same relative paths (the tracking workspace is complete there).
+NOT_RELEASED_NAME = "BFS_paper_2026_not_released"
+# Folders that are complete in NOT_RELEASED_NAME: their released files are in both roots (byte-identical copies), so a
+# path inside one resolves to NOT_RELEASED_NAME, where the folder is whole.
+COMPLETE_IN_NOT_RELEASED = (
+    "CTC_Tracking_Data/BFS_tracking_figure",
+    "Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022",
+)
 PLACEHOLDER = re.compile(r"^__[A-Z_]+__$")
 # Workstation folders the author moved into the archive whole, which 00_index/path_map.tsv does not list file by
 # file (BFS_paper_2026/README.md): build-map adds them; a folder path_map.tsv does list inside one takes precedence.
@@ -129,11 +138,28 @@ def vast_archive() -> Path:
 
 
 def vast(rel: str) -> Path:
-    """An archive path given relative to the archive (forward or back slashes)."""
+    """An archive path given relative to the archive (forward or back slashes): in BFS_paper_2026, or, for a file that
+    is not released, at the same relative path in BFS_paper_2026_not_released. Inside a COMPLETE_IN_NOT_RELEASED
+    folder the path resolves to BFS_paper_2026_not_released, where that folder is whole. Any other folder may hold
+    files in both roots: see split_folder()."""
     rel = rel.replace("\\", "/").strip("/")
     if not rel or ".." in rel.split("/"):
         raise SystemExit(f"not a path inside the archive: {rel!r}")
-    return vast_archive() / rel
+    released = vast_archive() / rel
+    other = vast_mount() / NOT_RELEASED_NAME / rel
+    if any(rel == c or rel.startswith(c + "/") for c in COMPLETE_IN_NOT_RELEASED) and other.exists():
+        return other
+    if not released.exists() and other.exists():
+        return other
+    return released
+
+
+def split_folder(rel: str) -> bool:
+    """True when an archive-relative folder holds files in both roots (so neither copy is the whole folder)."""
+    rel = rel.replace("\\", "/").strip("/")
+    if any(rel == c or rel.startswith(c + "/") for c in COMPLETE_IN_NOT_RELEASED):
+        return False
+    return (vast_archive() / rel).is_dir() and (vast_mount() / NOT_RELEASED_NAME / rel).is_dir()
 
 
 def local_root() -> Path:

@@ -89,7 +89,7 @@ FIGREPO=$PWD [PUBLISHED=<figures dir>] bash <BFS checkout>/reproducibility/table
 
 The tables do not need the `images` extra, but a plain `uv sync --frozen` uninstalls scikit-image, which the
 Figure 1–4, S2–S6 and graphical-abstract builds in the same checkout need. The build gave the same bytes both ways
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/tier1.out` holds the run with the extra). It takes about 2 s on CPU.
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/tier1.out` holds the run with the extra). It takes about 2 s on CPU.
 
 | Output | Published sha256 (PR #8 head, 2026-10-27) | Rebuild |
 |---|---|---|
@@ -118,7 +118,7 @@ each one (inputs, environments, pinned CSVs, masks, scoring) is documented by PR
 | `figure4_ablation_2026-09-23/stack_scores.csv` (800 rows) | `12a7ccaec9ec140e5159856fe7da93d175e5b6668d90bd4faccc1400a185f196` | `F:\BFS_figure4_ablation_20260923\tables\stack_scores.csv` | [`../fig4_ablation/`](../fig4_ablation/README.md) |
 
 The same sha256 values appear in the Figure 2 guide (`stack_scores.csv`) and in the Figure 4 check
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/runs_2026-10-27/a6.out`. The Figure 3 guide says its tables equal F:.
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig4_ablation/verification/runs_2026-10-27/a6.out`. The Figure 3 guide says its tables equal F:.
 Re-checked here: all three are equal to F:.
 
 These are the September tables of PR #8. On figures `main` all three were replaced on 2026-10-29/30 by the
@@ -143,14 +143,14 @@ reads `CURRENT = "rejoin_fix_full_2026-10-22"`).
 
 | Row | Tracking output (sha256 of `tracking_data.json`) | Made by | Scored by | Documented in |
 |---|---|---|---|---|
-| BFS original | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/tracking_data.json` (`e89811f9…`; frozen as `lattice_tracking_2026-10-06/tracking_data.json.gz`) | BFS `96dde40f8`, two-pass, on the published masks | `lattice_rerun_review.corrected_comparison` | [`../fig5_lattice/`](../fig5_lattice/README.md) |
-| HOCT | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/stitched_with_metadata_S0/tracking_data.json` (`6a761e3c…`; frozen as `hoct_tracking_data.json.gz`) | HOCT, bead-filtered, on the published masks | same | [`../fig5_lattice/`](../fig5_lattice/README.md) |
-| BFS rerun | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/tracked/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked/stitched_with_metadata_S0/tracking_data.json` (`1f05b908…`; frozen as `review_update_2026-10-21/rerun_tracking_data.json.gz`) | BFS **2.37.2**, re-segmented and tracked in WSL on 2026-10-21. The receipts record `git_commit: null`; tag `v2.37.2` is `3775e399a`. | same | here only |
-| BFS merge fix | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_terminal_merge_fix_20261021/tracked/stitched_with_metadata_S0/tracking_data.json` (`ff9eb361…`) | BFS **`14a93ff8b`**, on the 200 BFS-rerun masks, in 4,225.6 s | `scripts/compare_tracking_merge_fix.py` | here, and `merge_fix_full_2026-10-21/README.md` |
-| BFS rejoin fix | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2/tracked/stitched_with_metadata_S0/tracking_data.json` (`f662bd0d…`) | BFS **`8ec5ffe75`**, on the same masks, in 1,713.4 s | `compare_tracking_merge_fix.py --baseline-metrics merge_fix_full_2026-10-21/comparison_metrics.csv` | here, and `rejoin_fix_full_2026-10-22/README.md` |
+| BFS original | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0/tracking_data.json` (`e89811f9…`; frozen as `lattice_tracking_2026-10-06/tracking_data.json.gz`) | BFS `96dde40f8`, two-pass, on the published masks | `lattice_rerun_review.corrected_comparison` | [`../fig5_lattice/`](../fig5_lattice/README.md) |
+| HOCT | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/lattice_hoct/beadfilt/hoct/stitched_with_metadata_S0/tracking_data.json` (`6a761e3c…`; frozen as `hoct_tracking_data.json.gz`) | HOCT, bead-filtered, on the published masks | same | [`../fig5_lattice/`](../fig5_lattice/README.md) |
+| BFS rerun | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/tracked/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked/stitched_with_metadata_S0/tracking_data.json` (`1f05b908…`; frozen as `review_update_2026-10-21/rerun_tracking_data.json.gz`) | BFS **2.37.2**, re-segmented and tracked in WSL on 2026-10-21. The receipts record `git_commit: null`; tag `v2.37.2` is `3775e399a`. | same | here only |
+| BFS merge fix | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_terminal_merge_fix_20261021/tracked/stitched_with_metadata_S0/tracking_data.json` (`ff9eb361…`) | BFS **`14a93ff8b`**, on the 200 BFS-rerun masks, in 4,225.6 s | `scripts/compare_tracking_merge_fix.py` | here, and `merge_fix_full_2026-10-21/README.md` |
+| BFS rejoin fix | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022_v2/tracked/stitched_with_metadata_S0/tracking_data.json` (`f662bd0d…`) | BFS **`8ec5ffe75`**, on the same masks, in 1,713.4 s | `compare_tracking_merge_fix.py --baseline-metrics merge_fix_full_2026-10-21/comparison_metrics.csv` | here, and `rejoin_fix_full_2026-10-22/README.md` |
 
 **`D:\BFS_tracking_figure` has moved.** The paths in this section were on D: until November 2026 and are now
-given at the VAST folder `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`;
+given at the VAST folder `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`;
 `/mnt/d/BFS_tracking_figure` no longer exists. `D:\BFS_repro_main_20261111\_inputs\fetch.sh` records the move. Its
 2026-11-11 robocopy of the parts the Table S3 reruns read is in `D:\BFS_repro_main_20261111\_inputs\BFS_tracking_figure\`.
 The 200 masks there and the pinned CSVs at VAST still match their receipts
@@ -165,7 +165,7 @@ The 200 masks there and the pinned CSVs at VAST still match their receipts
 Each receipt lists 200 input masks with sha256, the source CSV and the overrides:
 
 - **Input masks.** All 400 hashes match the files in
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/stitched_with_metadata_S0/`.
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/stitched_with_metadata_S0/`.
 - **Source CSV.** `rerun_2.37.2_dualgpu\configs\processing_parameters.csv`, sha256 `d37e9915be0537eb…`,
   equal on D:.
 - **Overrides.** Intensity and bead images from
@@ -178,7 +178,7 @@ The script asserts `bfs2.__file__` and the commit, and copies the masks before t
 **Code.** `14a93ff8b` and `8ec5ffe75` are **not on `origin/main`**. They were on
 `fix/tracked-mask-lineage-consistency`, which was deleted on GitHub after PR #842 merged; both are still commits
 of PR #842, and since 2026-10-27 each is the head of a public branch, `archive/fig5-tableS3-14a93ff8b` and
-`archive/fig5-tableS3-8ec5ffe75` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_code_public.out`). PR #842 merged as squash `2f8bea617`, and
+`archive/fig5-tableS3-8ec5ffe75` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_code_public.out`). PR #842 merged as squash `2f8bea617`, and
 the bfs2 tree there differs from `8ec5ffe75` in `bfs2/tracking/orchestrator.py` (25 insertions, 13 deletions).
 Main has not been shown to reproduce the rejoin-fix tracking (open issue 2; as of 2026-10-27). Since then it was
 rerun on main `df2b8ce56` and `1f79d49aa`, which give one JSON that differs from it in one Table S3 column
@@ -243,13 +243,13 @@ children = final cells. The builder asserts this identity.
 
 | Step | Status | Evidence |
 |---|---|---|
-| Tables S1–S4 CSV and markdown from the frozen data | **Byte-identical** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/tier1.out` |
+| Tables S1–S4 CSV and markdown from the frozen data | **Byte-identical** | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/tier1.out` |
 | Workbook | **Content-identical**: 11/12 zip members byte-identical; `docProps/core.xml` differs only in its two timestamps | `tier1.out`, `xlsx_compare.py` |
-| S1 and S2 recomputed without the builder's code | **Equal** (S1 within 5e-7 of the printed values; S2 frame-equal after sorting) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/tables_check.out` |
+| S1 and S2 recomputed without the builder's code | **Equal** (S1 within 5e-7 of the printed values; S2 frame-equal after sorting) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/tables_check.out` |
 | S1/S2 inputs against the F: run tables | **Byte-identical** (3/3) | `tables_check.out` |
-| S3 fix-run scoring from the archived tracking JSON | **Byte-identical**, 11/11 files per run | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_rescore.out` |
-| S3 baseline-row scoring | **Byte-identical**, 8/8 tables | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_review_update.out` |
-| S3 tracked masks and parameters against the receipts | **400/400 mask hashes and both CSV hashes match** on D: | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_inputs.out` |
+| S3 fix-run scoring from the archived tracking JSON | **Byte-identical**, 11/11 files per run | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_rescore.out` |
+| S3 baseline-row scoring | **Byte-identical**, 8/8 tables | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_review_update.out` |
+| S3 tracked masks and parameters against the receipts | **400/400 mask hashes and both CSV hashes match** on D: | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_inputs.out` |
 | Tracking JSON regenerated from the masks (rerun, merge fix, rejoin fix) | **Not re-run** (needs a GPU) | — |
 | 2.37.2 re-segmentation from raw | **Not re-run**, and not documented beyond the receipts on D: | — |
 
@@ -269,7 +269,7 @@ children = final cells. The builder asserts this identity.
 
 | Table S3 row | GUI (Track page) | Headless (`bfs batch`) | Beaker |
 |---|---|---|---|
-| BFS original | CPU-checked only (Track-page parity test on `df2b8ce56`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`) | **executed on GPU** (2026-10-31, `df2b8ce56`: `bfs batch --stages track` on the published masks, case `T3_4_original_pubmasks_main`) | not available (not planned) |
+| BFS original | CPU-checked only (Track-page parity test on `df2b8ce56`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`) | **executed on GPU** (2026-10-31, `df2b8ce56`: `bfs batch --stages track` on the published masks, case `T3_4_original_pubmasks_main`) | not available (not planned) |
 | BFS rerun | CPU-checked only (the CSV; parity test) | **executed on GPU**, track stage only (2026-10-31, `df2b8ce56`: `bfs batch --stages track` on its 2.37.2 masks, case `T3_3_rerun_track_main`). Its segment stage was not rerun. | not available (not planned) |
 | BFS merge fix | CPU-checked only (parity test) | not available (the run is the script `run_tracking.py`; the script **executed on GPU** on `df2b8ce56` as `T3_2_merge_fix_main`, 2026-10-31) | not available (not planned) |
 | BFS rejoin fix (Figure 5) | CPU-checked only (parity test) | CPU-checked only (the equivalent command below; not run). The script itself **executed on GPU** on `df2b8ce56` as `T3_1_rejoin_fix_main`, 2026-10-31. | **executed on GPU** (2026-10-31, image of `df2b8ce56`, `tableS3_rejoin_fix`). `tracking_data.json` byte-identical to `T3_1_rejoin_fix_main`, and all 200 tracked masks ([record](../regen_main/beaker/README.md)) |
@@ -293,18 +293,18 @@ children = final cells. The builder asserts this identity.
   merge-fix run read its images from a local copy, `/home/derekt/bfs_local/lattice_aics61_full/…`, that no longer
   exists; the rejoin-fix run read the F: folder. Set both image folders to wherever the images are.
 - **The masks** the fix runs tracked are the 200 BFS-rerun masks in
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/stitched_with_metadata_S0/`
-  (all 400 receipt hashes match, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_inputs.out`).
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows/stitched_with_metadata_S0/`
+  (all 400 receipt hashes match, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/s3_inputs.out`).
 - **Headless equivalent of a fix run**, on a checkout of the archived commit, or on main. On main `df2b8ce56` and
   `1f79d49aa` it gives the tracking of the Figure 5 rerun, whose rejoin-fix row differs from the published one in one
   column ([status](#status-on-bfs-main-1f79d49aa-2026-11-12)). `TF` is the `BFS_tracking_figure` folder: on VAST, or a
-  copy of its `exp/rerun_2.37.2_dualgpu/` (it was `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure` until November 2026):
+  copy of its `exp/rerun_2.37.2_dualgpu/` (it was `D:\BFS_tracking_figure` until 2026-11-09, then `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure` until 2026-12-02):
 
   ```bash
   cd <BFS checkout> && python -c "import bfs2; print(bfs2.__file__)"     # must be inside this checkout
   T=$PWD/reproducibility/fig2_h2b/verification/run_it_yourself; PP=$PWD/reproducibility/tables/paper_params
   P=<new project>; mkdir -p "$P/configs" "$P/segmented"
-  TF=<BFS_tracking_figure folder>   # $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure, mounted or copied
+  TF=<BFS_tracking_figure folder>   # $BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure, mounted or copied
   ln -s "$TF"/exp/rerun_2.37.2_dualgpu/segmented/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows \
       "$P/segmented/"
   I=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0
@@ -324,8 +324,8 @@ children = final cells. The builder asserts this identity.
   follow the [Figure 2 guide](../fig2_h2b/README.md#gui) steps, then on **Track** untick **Skip if exists** and
   press **Save & Run Tracking**. The Track page builds the same `TrackingRequest` as `bfs batch`
   (`tests/test_ui/test_track_page_request_parity.py`, 12 passed on main `f30b1d277`,
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/track_parity_pytest.out`,
-  and 12 on `df2b8ce56`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`).
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/track_parity_pytest.out`,
+  and 12 on `df2b8ce56`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`).
   No GUI run of these CSVs was made.
 
 **Validation** (`BFS=<BFS checkout> PY=<its python> WORK=<new folder> bash verification/run_it_yourself/check.sh`, run from this folder with the BFS main checkout and `~/miniforge3/envs/bfs2-trt11/bin/python`; `check.out`, exit 0; repeated on `df2b8ce56` on 2026-10-31 with the same findings, `check_df2b8ce56.out`): 4/4 pinned files equal their
@@ -333,7 +333,7 @@ sources; **5 `tune analyze` runs, 0 errors**. With the list as pinned (`F:\…`)
 folder from WSL. With a copy that names `/mnt/f/…`, it read the 200-file stitched TIFF folder and reported
 `[OK] No issues found` for the rerun CSV (`--stages segment,track`) and the rejoin-fix CSV (`--stages track`).
 `check.sh` reads the sources at `D:\BFS_tracking_figure`, which has since moved (above). The 4/4 source check was
-repeated against the VAST copies on 2026-11-12 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/sources_vast.out`); its `tune analyze`
+repeated against the VAST copies on 2026-11-12 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/sources_vast.out`); its `tune analyze`
 step was not rerun on `1f79d49aa`.
 
 ### Beaker
@@ -346,7 +346,7 @@ queue routes (`tableS3_rejoin_fix`, `tableS3_cases`); they ran on the v2.40.0 im
 ([status](#status-on-bfs-main-1f79d49aa-2026-11-12)).
 `plan` is a dry run. `run`, `status`, `fetch` and `clean` follow it as in [`../common/BEAKER.md`](../common/BEAKER.md#steps).
 The command below ran unchanged on 2026-10-31 (workload `01M6A8HS0B7RPAG3VNSNMY4SWD`, 62 min on an L40S;
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/tableS3_rejoin_fix/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/tableS3_rejoin_fix/commands.sh`)). Its
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/tableS3_rejoin_fix/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/tableS3_rejoin_fix/commands.sh`)). Its
 `tracking_data.json` is byte-identical to the workstation's run of the same case on `df2b8ce56`
 (`T3_1_rejoin_fix_main`: 374 tracks, 38,143 detections), as are all 200 tracked masks. Only
 `tracking_statistics.csv` differs, in float noise (`integrated_distance` ≤ 7.6e-5).
@@ -355,7 +355,7 @@ The command below ran unchanged on 2026-10-31 (workload `01M6A8HS0B7RPAG3VNSNMY4
 cd <BFS checkout>; B="python reproducibility/common/beaker_run.py"; PP=reproducibility/tables/paper_params
 I=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0
 M=FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows
-TF=<BFS_tracking_figure folder>   # as in the headless route; $BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure when this ran
+TF=<BFS_tracking_figure folder>   # as in the headless route; /mnt/d/BFS_tracking_figure when this ran
 $B plan <stage>/tableS3_rejoin_fix --run tableS3_rejoin_fix --stages track --allow-local \
     --params $PP/tracking/rejoin_fix_20261022_v2_processing_parameters.csv \
     --filelist $PP/file_lists/lattice_filelist_full.csv \
@@ -370,7 +370,7 @@ existing tables and have no BFS run.
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For the tables: `tableS3_rejoin_fix` and `tableS3_cases` were collected (both post steps of `tableS3_cases` exited 1), and `fig4_rep_F3_sam_atten`'s `post.py final`, which builds Tables S1–S2, exited 1. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For the tables: `tableS3_rejoin_fix` and `tableS3_cases` were collected (both post steps of `tableS3_cases` exited 1), and `fig4_rep_F3_sam_atten`'s `post.py final`, which builds Tables S1–S2, exited 1. Those results have not been compared in this guide yet.
 
 BFS main is `1f79d49aa` (v2.41.0). No table runs BFS: each is a pure function of committed figures-repo data.
 What BFS changes is that data:
@@ -416,7 +416,7 @@ of 36,992; every other cell is the same.
 
 ### Reruns on main
 
-**Table S3's tracking on `1f79d49aa` (2026-11-11)**, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5/`, the five cases of
+**Table S3's tracking on `1f79d49aa` (2026-11-11)**, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5/`, the five cases of
 [`../regen_main/tables3/`](../regen_main/tables3/), in `bfs2-t114` on GPU 0. The inputs are the 2026-11-11 robocopy of
 the VAST `BFS_tracking_figure` (above).
 
@@ -425,7 +425,7 @@ the VAST `BFS_tracking_figure` (above).
   - case 4 (BFS original, on its published masks) is `e18c98ab…`;
   - the control at `8ec5ffe75` is `f662bd0d…`, the published rejoin fix.
 
-  `compare\differences.csv` is byte-identical to the archived `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/tables3/compare/differences.csv`.
+  `compare\differences.csv` is byte-identical to the archived `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/tables3/compare/differences.csv`.
 - **The rows.**
   - **Rejoin fix:** 1 column differs (`object_frame_observations` 36,992 → 36,990). The 44 Figure 5 legend numbers
     are equal.
@@ -439,7 +439,7 @@ the VAST `BFS_tracking_figure` (above).
 - **Republishing.** #30 replaces only the rejoin-fix row. The other three stay on their archived runs, because
   their review verdicts are keyed to those runs. Whether they stay so is flagged for a human.
 
-**Beaker, v2.40.0 image (2026-11-10)** (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`, `posts\tableS3_*`):
+**Beaker, v2.40.0 image (2026-11-10)** (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`, `posts\tableS3_*`):
 
 - **`tableS3_rejoin_fix`** (workload `01M7296JGRV34R1175BVZR6E5G`, `bfs batch --stages track`). Its JSON is
   byte-identical to case 1 (`912eaaa7…`): 374 tracks, 38,143 detections, the same graph.
@@ -479,8 +479,8 @@ the VAST `BFS_tracking_figure` (above).
 |---|---|---|
 | Each published table against figures `main`'s own data, without the builder's code (`git show`, nothing checked out); the same on #30 | **0 failures on both.** S1 recomputes to 5e-7, and Figure 3's `training` text is the corrected one. S2 is the sorted concatenation, 400 / 400 / 800 rows. S3 is the metrics joined to the balance, and the identity holds on every row. Each S4 section's row count equals its source table's | `verification/main_1f79d49aa/tables_main_check.py` → `tables_main_check.out` |
 | Each workbook sheet against its CSV, on `main` and #30 | 4/4 equal on both | `verification/main_1f79d49aa/xlsx_sheets.py` → `xlsx_sheets.out` |
-| The three tracking pins against the registry of `1f79d49aa` | **3/3 pass.** All have 4 columns, and `migrate_params_csv` + `load_params_csv` accept them. Enum values are valid: `3d_flows`, `cell_by_nuclei`, `track_method=hybrid` (an accepted older spelling of `overlap`), `Black Ref + Attenuation + Denoised`. The unregistered rows `num_timepoints`, `preproc_output_folder`, `tp_start` and `tp_end` are kept and are read on main | `../supp_s1_labelfree/verification/main_1f79d49aa/pins_check.py` → `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/pins_check.out` |
-| The four pinned files against their sources at the VAST location | 4/4 equal | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/sources_vast.out` |
+| The three tracking pins against the registry of `1f79d49aa` | **3/3 pass.** All have 4 columns, and `migrate_params_csv` + `load_params_csv` accept them. Enum values are valid: `3d_flows`, `cell_by_nuclei`, `track_method=hybrid` (an accepted older spelling of `overlap`), `Black Ref + Attenuation + Denoised`. The unregistered rows `num_timepoints`, `preproc_output_folder`, `tp_start` and `tp_end` are kept and are read on main | `../supp_s1_labelfree/verification/main_1f79d49aa/pins_check.py` → `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/pins_check.out` |
+| The four pinned files against their sources at the VAST location | 4/4 equal | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/sources_vast.out` |
 | The 200 masks both fix runs tracked, at the 2026-11-11 copy, against both receipts | 400/400 match; source CSV `d37e9915…` | `verification/main_1f79d49aa/s3_inputs_relocated.py` → `s3_inputs_relocated.out` |
 | The commands on `1f79d49aa` | `batch` with `--stages`, `--output-dir` and `--force` is defined on `CSVParityBFS2CLI`; `tune analyze` routes. The Track page still builds its request with `params_to_tracking_request`, the adapter `bfs batch` uses | `bfs2/cli_parity.py`, `bfs2/cli.py`, `bfs2/ui/streamlit_app/pages/track.py` at `1f79d49aa` |
 
@@ -500,7 +500,7 @@ the VAST `BFS_tracking_figure` (above).
 | S3 | Beaker, the guide's command | 2 | fixed | Same path fix (`TF`). Ran on 2026-10-31, image `df2b8ce56` |
 | S3 | Beaker queue routes `tableS3_rejoin_fix`, `tableS3_cases` | 2 | fixed | Executed on v2.40.0 on 2026-11-10 (above). The routes named `/mnt/d/BFS_tracking_figure`, which no longer exists; they now read every input from VAST (`tableS3_cases` the rule E masks from the archived T3_4 case) and both plan cleanly on 2026-11-17 ([`regen_plan_all_2026-11-17.out`](../verification_2026-11-16/regen_plan_all_2026-11-17.out)). Not run again |
 | S3 | The 2.37.2 re-segmentation behind the BFS rerun row | 2 | not available | Its container command is unrecorded (open issue 3). Its masks are archived on VAST, and every rerun tracks them |
-| S3 | From a run folder: #29 `stage_fig5_from_run.py`, then `rebuild_from_run.py` | 2 → 1 | valid (static) | #30 used it on `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5` for the rejoin-fix arm (`e2f44f3`). The merge-fix arm is optional and was left as published |
+| S3 | From a run folder: #29 `stage_fig5_from_run.py`, then `rebuild_from_run.py` | 2 → 1 | valid (static) | #30 used it on `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/fig5` for the rejoin-fix arm (`e2f44f3`). The merge-fix arm is optional and was left as published |
 | S4 | Its data | 2 | valid (static) | See the performance guide. S10 A/B: the rerun on `1f79d49aa` is in progress. S10 C: Beaker v2.40.0 only. S8/S9: spot checks on `df2b8ce56`, which stand by user decision. Stagers: #29 `stage_s10_from_run.py`, `stage_s8_s9_from_run.py` |
 
 ### What remains
@@ -508,7 +508,7 @@ the VAST `BFS_tracking_figure` (above).
 1. **Table S3's merge-fix, BFS-rerun and BFS-original rows** cannot be remade on main, because main gives them the
    Figure 5 run's tracking. They stay on their archived runs, which #30 keeps; that needs a human decision.
 2. **Table S3 on `main` still reads 36,992.** The 36,990 row waits on #30 and on the figure-freeze decision.
-3. **The two Table S3 queue routes** need their `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure` inputs repointed before they can run
+3. **The two Table S3 queue routes** need their `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure` inputs repointed before they can run
    again.
 4. **Not rerun on `1f79d49aa`,** until the GPU benchmark on this workstation finishes and the freeze is decided:
    the tier-1 rebuild, `s3_rescore.sh`, `s3_review_update.py`, `check.sh`'s `tune analyze` and the Track-page parity
@@ -529,7 +529,7 @@ the VAST `BFS_tracking_figure` (above).
    The wording needs an author decision.
    **Resolved on figures `main` (checked 2026-11-12):** `3590b76` (2026-10-28) gives each figure its own text. Figure 3's
    rows now read "23 high-irradiance cell volumes (all but S04 and S12) supplied training slices labelled with BFS cell
-   masks; not fully held out" (`TRAINING` in the builder; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/tables_main_check.out`).
+   masks; not fully held out" (`TRAINING` in the builder; `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/tables/verification/main_1f79d49aa/tables_main_check.out`).
 2. **The code behind the Figure 5 / Table S3 BFS row is not on main.** `14a93ff8b` and `8ec5ffe75` are in
    PR #842's history and on the public branches `archive/fig5-tableS3-*`; their original branch was deleted.
    `8ec5ffe75` is not identical to the merged PR #842. Whether `2f8bea617` or current main reproduces the
@@ -539,7 +539,7 @@ the VAST `BFS_tracking_figure` (above).
    `8ec5ffe75` in the same environment does reproduce it ([status](#status-on-bfs-main-1f79d49aa-2026-11-12)). The
    code behind the published row is still off main.
 3. **The BFS 2.37.2 re-segmentation that feeds three S3 rows is documented only by its receipts and log.** Its
-   receipts record `git_commit: null`. Its log (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/local_run.log`)
+   receipts record `git_commit: null`. Its log (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_2.37.2_dualgpu/local_run.log`)
    shows a `bfs batch` run of `segment, track` over `/data/lattice_aics61_full`, a project path that is not on
    this workstation; the [Figure 5 guide](../fig5_lattice/README.md#run-it-yourself-gui-and-headless) records it
    as a container run. Its CSV and file list are pinned here (see "Run it yourself").
@@ -547,4 +547,4 @@ the VAST `BFS_tracking_figure` (above).
    Figure 5 (`pr777_lattice`). It now has a section for PR #8's Figure 5, which plots "BFS rejoin fix"
    ([`../fig5_lattice/README.md`](../fig5_lattice/README.md#figure-5-in-bfs-paper-figures-pr-8-current)).
 5. The rejoin-fix README records a first attempt on 22 October that was stopped and is not scored
-   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022`). It was not examined here.
+   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/rerun_rejoin_lineage_fix_20261022`). It was not examined here.

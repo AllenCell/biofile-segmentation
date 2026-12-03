@@ -1,7 +1,7 @@
 # The Beaker routes already tested on 2026-10-31/11-01 (../../regen_main/beaker/README.md) and planned on v2.40.0 by
 # common/beaker_dryrun_all.sh (all of its plans except fig5_from_raw, which is not run on Beaker; that script, which
 # named the workstation's disks, is kept with the guide's records on VAST:
-# BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/), as the guides print them. Read by ../regen.py (README.md there). Changes from beaker_dryrun_all.sh, each from the
+# BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/), as the guides print them. Read by ../regen.py (README.md there). Changes from beaker_dryrun_all.sh, each from the
 # guide's current command or the tested record:
 #   - F2-L and F3-L preprocessing use the final main pins (regen_main/preprocessing/pins/*_main.csv): the paper pins do
 #     not reproduce the published z-attenuation on main (regen_main/beaker/README.md, guide problem 9). F3-L_main.csv

@@ -145,23 +145,23 @@ The main folders, with the workstation folder each one was:
 | Nikon preprocessed stacks (F2-H, F2-L, F3-H, F3-L) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/{Project_3.13_single tp_25%_488_40.6%_640, single_tp_3500008568_20260501_25_5, CAAX_FineTuning, Project_3.13_single tp_3.15%_488_40.7%_640}` | the same names on `F:` |
 | Figures 2–4, S2–S6 regeneration on main `defadd9e6` (`republish_v5`) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/regen_run_outputs/BFS_repro_main_20261027/republish_v5/{fig2,fig3,fig4,s3s5,s5_perimeter}`; logs in `…/regen_reports/…`; engines in `…/models/…` | `D:\BFS_repro_main_20261027\republish_v5` |
 | Figure 3 low-irradiance z-smoothing study | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/inputs/BFS_CAAX_z_smoothing_20260919` holds its 16 `result.json` (the original source of 16 published Figure 3 masks; the republish names it only for comparison). The eight original reference masks `rescore_perimeter_human_masks.py` (Figure S5) matches its reviewed cells in are archived (2026-11-25): two in this folder, six under `…/inputs/BFS_final_figures_20260921/jobs/F3_cpdino_restored_*` | `F:\BFS_CAAX_z_smoothing_20260919` |
-| Figure 5, CTC and scaling runs; pinned parameter CSVs (`paper_params/`) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure` (the whole folder, moved 2026-11-09); the files the figures read also in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure` and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/BFS_tracking_figure` | `D:\BFS_tracking_figure` |
+| Figure 5, CTC and scaling runs; pinned parameter CSVs (`paper_params/`) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure` (the whole folder, moved 2026-11-09); the files the figures read also in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_tracking_figure` and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/BFS_tracking_figure` | `D:\BFS_tracking_figure` |
 | Figure 5 lattice inputs | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/{stitched_with_metadata,preprocessed,testing/full_smooth2}`: the 200 stitched OME-TIFFs the published run read (2026-11-25, sha256-checked), the denoised crop, and the published segmentation the mask checks read (`fig5_lattice/masks/`) | `F:\Lattice_20260626_AICS61_H2B_2.34_3.13` |
 | Figure 5 from the OME-Zarr (2026-11-17) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/BFS_fig5_omezarr_20261117` (the store BFS wrote from the 200 OME-TIFFs) and `…/regen_run_outputs/BFS_fig5_omezarr_ab_20261117` (the full pipeline from both inputs, bit-identical; [fig5_lattice](fig5_lattice/README.md#from-the-stitched-series-on-vast-ome-tiff-folder-or-ome-zarr-store)) | `D:\BFS_fig5_omezarr_20261117`, `D:\BFS_fig5_omezarr_ab_20261117` |
-| Zebrahub ZSNS001 (not a display item) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Zebrahub` (the downloaded inputs, `BFS_tracking_figure/zebrahub_ctc` the CTC comparison with the published Ultrack tracks, `Zebrahub_division_review`); the BFS run: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/beaker_workspace_archive_2026-11-09/zebrahub_zsns001_A_deblur_cpdino_ds2_cp2` | `D:\Zebrahub`, `F:\BFS_tracking_figure\zebrahub_ctc`, `D:\Zebrahub_division_review` |
-| Reruns on main `1f79d49aa` (2026-11-11) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/{fig5,s7}`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/{s1,s10,s10c}` (files byte-identical to another archived copy are not repeated; `00_index/SHA256SUMS` finds them) | `D:\BFS_repro_main_20261111` |
+| Zebrahub ZSNS001 (not a display item) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Zebrahub` (the downloaded inputs, `BFS_tracking_figure/zebrahub_ctc` the CTC comparison with the published Ultrack tracks, `Zebrahub_division_review`); the BFS run: `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/beaker_workspace_archive_2026-11-09/zebrahub_zsns001_A_deblur_cpdino_ds2_cp2` | `D:\Zebrahub`, `F:\BFS_tracking_figure\zebrahub_ctc`, `D:\Zebrahub_division_review` |
+| Reruns on main `1f79d49aa` (2026-11-11) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/{fig5,s7}`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261111/{s1,s10,s10c}` (files byte-identical to another archived copy are not repeated; `00_index/SHA256SUMS` finds them) | `D:\BFS_repro_main_20261111` |
 | S7 run of record | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_s7_main_20261111` (without the CTC hard links) | `D:\BFS_s7_main_20261111` |
 | Figure 1 source files | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/{Tom20_str, bfs_3.14t_ProcessingTest, CAAX_FineTuning, single_tp_3500008568_20260501_25_5}` | the same names on `F:` |
 | S1 | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/regen_run_outputs/BFS_repro_main_20261027/republish_v5/s1`; the published panels' source files in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/Tom20_str` | `F:\Tom20_str`, `D:\BFS_repro_main_20261027\republish_v5\s1` |
 | S3 and S5 boundary metrics | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/seg_boundary_alignment_score`; the debris review folders `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/seg_boundary_alignment_score/{apoptotic_debris,f3_reference_debris}` (2026-11-17); regenerated in `…/republish_v5/s3s5` | `F:\seg_boundary_alignment_score` |
 | Perimeter review | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/BFS_membrane_perimeter_{review,round2}_20261023` | `F:\BFS_membrane_perimeter_review_20261023`, `F:\BFS_membrane_perimeter_round2_20261023` |
-| Figure 1D and S10 | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022` (the October run S10 and Figure 1D plot) | `F:\BFS2_perf_benchmark_20261022`; the August run `F:\BFS2_perf_benchmark_20260826`, archived on 2026-11-17 at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20260826` |
+| Figure 1D and S10 | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20261022` (the October run S10 and Figure 1D plot) | `F:\BFS2_perf_benchmark_20261022`; the August run `F:\BFS2_perf_benchmark_20260826`, archived on 2026-11-17 at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS2_perf_benchmark_20260826` |
 | Figure 6 | raw OME-Zarr `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/inputs/liberali_datasets`; v23 arms `…/regen_run_outputs/BFS2_Projects/Project_Liberali_Organoid/sweeps/finetune/regen_main_lag1`; v23 build `…/scripts_and_settings/BFS2_Projects/Project_Liberali_Organoid/figure_preprocessing_ablation/v9_main_lag1`; gold annotation `…/annotations/BFS2_Projects/Project_Liberali_Organoid`; published PDF `…/scripts_and_settings/fig6/figure_6_11_11_final_v23.pdf`; HOCT environment `…/scripts_and_settings/hoct_env/hoct_env.tar` | `F:\liberali_datasets`, `D:\BFS2_Projects\Project_Liberali_Organoid`, `D:\fig6` |
 | Figure 7 | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig7_mitotic_phase_classifier/{inputs,annotations,regen_run_outputs,regen_reports,scripts_and_settings}` | `F:\Labelfree_8816_3D_BoundingBox`, `D:\classifier annotations_8816_nikon_mitotic`, `D:\8816_features_rerun_*`; the masks were on `E:` (failed) and came from `\\allen\aics\lumenoid` |
 | Graphical abstract renders | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/published_run_records/bfs_movies` (the four renders the tiles are cut from) | `D:\bfs_movies` |
 | Training data of the models (2026-11-17) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/model_training_data/{H2B_3D_compare,CAAX_cell_3D_compare}`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/model_training_data/{liberali_cpsam_v5,Nikon_40x_WI_l1grad_boundary}`; per model, what is there and what was left out: [DATASETS.md](DATASETS.md#training-data-of-the-models-2026-11-17) | `F:\Project_3.13_single tp_25%_488_40.6%_640\Training`, `F:\CAAX_FineTuning`, `D:\BFS2_Projects\Project_Liberali_Organoid\sweeps\finetune\train_v5`, `F:\no_batch_norm_trainingset` |
-| Beaker regen queue deliveries | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_<route>_v2.40.0…`; status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md` | queue state `D:\BFS_regen_beaker_20261108` (not archived) |
-| Records of this folder (logs, outputs, drive listings, past runner scripts) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/…` | this repository at `4074fbfcf` |
+| Beaker regen queue deliveries | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_<route>_v2.40.0…`; status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md` | queue state `D:\BFS_regen_beaker_20261108` (not archived) |
+| Records of this folder (logs, outputs, drive listings, past runner scripts) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/…` | this repository at `4074fbfcf` |
 
 The raw acquisitions are not on VAST. [`public_data_manifest.csv`](public_data_manifest.csv) is the authoritative
 list of raw sources (741 raw sources with their public URL, size and S3 version, and 125 figure assets on VAST; byte
@@ -185,7 +185,7 @@ inputs that are only on VAST today: once they are deposited publicly, the bfs2-p
 each file's public copy (`destination_s3_uri`) next to its VAST path.
 
 <a id="the-moved-tracking-folder"></a>**`D:\BFS_tracking_figure` moved to VAST on 2026-11-09.** The whole folder is
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure` (created 2026-11-09 07:21). On
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure` (created 2026-11-09 07:21). On
 2026-11-12 a Windows `Test-Path` found its `paper_params\`, `regen_test\`, `exp\rerun_2.37.2_dualgpu`, `CTC\heldout`,
 `scaling2`, `segscale`, `segooc`, `fresh_2026-10-22` and `lattice_hoct` there. Commands in the guides that named
 `/mnt/d/BFS_tracking_figure` now name that VAST folder. The recorded CSVs and logs of past runs still name the
@@ -201,7 +201,7 @@ Every route can deliver its outputs to one of two places, chosen per run with `-
 | `--dest` | Folder | Use |
 |---|---|---|
 | `local` (default) | `$BFS_REPRO_LOCAL_ROOT/<name>` | Working runs on this machine |
-| `vast` | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/<name>` (`$BFS_REPRO_VAST_ROOT`, as a Windows path for robocopy) | Runs to keep with the paper's data |
+| `vast` | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/<name>` (`$BFS_REPRO_VAST_ROOT`, as a Windows path for robocopy) | Runs to keep with the paper's data |
 
 **Headless and verification commands** that take an output folder (`WORK=<new folder>`, `OUT=<new folder>`,
 `<work>`, `<out>`) run through [`common/repro_out.py`](common/repro_out.py), which sets `OUT` and `WORK` and replaces
@@ -278,12 +278,12 @@ results of 2026-10-27) is in each guide's EVIDENCE and status sections, and in t
 `regen/regen.py` ran the queue's routes on the image of release v2.40.0 (`derekt/bfs2-gpu-v2-40-0`, `af631657c`; the
 Figure 7 feature routes and the `fig1c_classify` retry use its `-cpfix` variant). `bfs2/segmentation` is identical
 at v2.40.0 and `1f79d49aa`, and between them `bfs2/` changed only in #897, #900, #902 and #903. The queue's status
-page is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`, with one row
+page is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`, with one row
 per route, its Beaker workload and its delivered run folder. Each run folder has its own `REGEN_REPORT.md`.
 
 On 2026-11-16 (the page's last update, 09:20 UTC) the queue had 42 routes:
 
-- **39 collected** and delivered to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_<route>_v2.40.0…`, each checked
+- **39 collected** and delivered to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_<route>_v2.40.0…`, each checked
   file by file against the job's `SHA256SUMS`. For seven of them a post step on the workstation exited 1:
   `tableS3_cases` (posts 1 and 2), `s7_ctc`, `fig1c_classify`, `fig3_rep_s5`, `fig4_rep_F3_sam_atten` (posts 1 and 2),
   `fig7_feat_den` (post 2) and `s1_megaseg`. Their comparisons are therefore incomplete.
@@ -353,7 +353,7 @@ stood on 2026-10-31 [follows it](#route-status-on-2026-10-31-df2b8ce56-beaker-20
   refuses them (`missing columns ['Stage', 'Description']`); the same check exists at `f30b1d277`.
   `fig2_h2b/verification/run_it_yourself/four_columns.py` converts them. On `df2b8ce56` the converted copies pass the
   migration and `tune analyze` (`four_columns_check_df2b8ce56.out`), and every four-column pin here passes the
-  migration as it is (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/migrate_pins_df2b8ce56.out`). On `1f79d49aa` the
+  migration as it is (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/migrate_pins_df2b8ce56.out`). On `1f79d49aa` the
   converted copies pass the static checks (Figure 2: 24 copies, Figure 3: 16, Figure 4: 40; each guide's
   `verification/` holds the record). `bfs tune analyze` was not rerun on `1f79d49aa`.
 - **The Beaker image is the latest release's.** Since 2026-11-07 `beaker_run.py` resolves the newest BFS release
@@ -370,7 +370,7 @@ stood on 2026-10-31 [follows it](#route-status-on-2026-10-31-df2b8ce56-beaker-20
   `denoise_use_tensorrt=False` (eager fp32, as the published runs), against the 2026-11-09 rule that reruns keep
   TensorRT. That choice is open for the authors.
 - **`D:\BFS_tracking_figure` moved to VAST on 2026-11-09** ([above](#the-moved-tracking-folder)). The guides'
-  commands now read it from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`.
+  commands now read it from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`.
 
 ### Route status on 2026-10-31 (`df2b8ce56`; Beaker 2026-10-31/11-01)
 
@@ -383,7 +383,7 @@ table. This is its summary, one line per figure. Every cell is one of four kinds
 - **executed on GPU**, with the date, commit (for Beaker, the image's commit) and outputs;
 - **CPU-checked only**: `bfs tune analyze` and the CSV checks, repeated on `df2b8ce56` on 2026-10-31 with the same
   findings as on `f30b1d277`;
-- **planned only**: a Beaker dry run, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.out`;
+- **planned only**: a Beaker dry run, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_dryrun_all.out`;
 - **not available**, with the reason.
 
 The last column lists GPU runs made outside the three routes, by the job runner, a script or a harness.
@@ -417,7 +417,7 @@ The last column lists GPU runs made outside the three routes, by the job runner,
   - F2-H (`643/…`), which is also Figure 1 panel C and F3-H;
   - F3-L (`886/…`);
   - the S1 TOM20 ND2 and its black reference `br_20260622.nd2`;
-  - the S10 ND2 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/s3_head_2026-10-31.out`);
+  - the S10 ND2 (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/s3_head_2026-10-31.out`);
   - the F2-L ND2 (Figure 1 panel B, Figure 2, Figure 4) and the black references `br_20251118_Nikon1.nd2`,
     `br_20251119_Nikon1.nd2` and `br_20260428.nd2`, found by an FMS File Name search on 2026-11-01 (URLs in
     [`datasets.csv`](datasets.csv) and the Figure 2 and 3 guides).
@@ -433,7 +433,7 @@ The last column lists GPU runs made outside the three routes, by the job runner,
 
 **Where the producing code is.** I checked each commit on 2026-10-27 with `gh api repos/derekthirstrup/BFS/commits/<sha>`
 and with `git merge-base --is-ancestor <sha> origin/main`. The archive branches are recorded in
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`, and the local-only commits in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/github_commits.out`.
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/github_archive_branches.out`, and the local-only commits in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/github_commits.out`.
 
 | Commit | Used for | On GitHub | On main |
 |---|---|---|---|
@@ -475,9 +475,9 @@ cites in git. Only `__pycache__` stays out. [`.gitattributes`](.gitattributes) s
 CRLF.
 
 **Records moved to VAST (2026-11-16).** The recorded run outputs (`*.out`, `*.log`, `*.diff`, evidence images), the
-drive listings of `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/filelists/`, the clean-shell re-run logs of `verification_all/` and the
+drive listings of `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/filelists/`, the clean-shell re-run logs of `verification_all/` and the
 past runner and compare scripts of `regen_main/` were moved out of git: 1,433 files, 35.4 MB. They are at
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/`, at the same paths they had
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/`, at the same paths they had
 in this repository at commit `4074fbfcf`, with a `SHA256SUMS` and a `README.md`; every file was copied from its git
 blob and read back by sha256. The guides cite each by that VAST path. Records that kept scripts read (comparison
 baselines, pins, manifests, expected-hash files and the archived tool copies `tool_copies.py` checks) stayed in git.

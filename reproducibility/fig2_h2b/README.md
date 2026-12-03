@@ -47,11 +47,11 @@ lists; another Arial or sans font gives different bytes with the same content). 
 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
-> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figures 2, S2 and S3: every `fig2_*` route was collected, and so was `s3_f2h05_h200` (the two F2-H-S05 S3 items, a route only in the queue session's tree). The S3 reduction runs in `fig3_rep_s5`'s post step, which exited 1. Those results have not been compared in this guide yet.
+> **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figures 2, S2 and S3: every `fig2_*` route was collected, and so was `s3_f2h05_h200` (the two F2-H-S05 S3 items, a route only in the queue session's tree). The S3 reduction runs in `fig3_rep_s5`'s post step, which exited 1. Those results have not been compared in this guide yet.
 
 BFS main is `1f79d49aa` (v2.41.0). Nothing in this section ran on a GPU on 2026-11-12, because a timed benchmark
 held the workstation's GPUs. Every check below is CPU only. The GPU results quoted come from the Beaker
-regeneration queue (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`, routes in
+regeneration queue (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`, routes in
 [`../regen/routes/fig2_4.yaml`](../regen/routes/fig2_4.yaml) and [`validation.yaml`](../regen/routes/validation.yaml)).
 
 ### What the published items were built from
@@ -80,15 +80,15 @@ regeneration queue (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026
   one L40S; workloads `01M730ZGV01N52MTGBCTE0389D`, `01M73QPPG6E0Z8PMZ8428PSJ7V`, `01M742SN60K86J8VE52M2TG5EA`;
   388, 180 and 272 min). `git diff af631657c 1f79d49aa -- bfs2/segmentation` is empty, so this is main's
   segmentation code. The queue's CPU step (`post.py fig2`: assembly, the figures-repo scorer on all 50 scenes,
-  staging) exited 0. Against the published run (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/beaker_v2.40.0/compare.out`):
+  staging) exited 0. Against the published run (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/beaker_v2.40.0/compare.out`):
   - 1 of the 400 mask files is identical (F2-L-S01 cpsam raw, which has no objects), and 325 have the same object
     count: 86,612 objects against 86,602. Every TensorRT plan differs, because each machine builds its own
     (an L40S against the RTX PRO 5000), so bit identity is not expected.
   - Every mean in `model_summary.csv` agrees within 0.0013: AP50 ≤ 0.0011, recall@0.5 ≤ 0.0013 and mean best
     IoU ≤ 0.0013. Retained references per scene are 309.68 against 309.76 (high) and 187.08 against 186.92 (low).
   - The records are `D:\BFS_regen_beaker_20261108\post_work\fig2_4\republish_v5\fig2\` (`assembly\collected.csv`,
-    `stage\`, `change_report.csv`) and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_fig2_rep_dino_v2.40.0__assembly/compare.md`.
-    The deliveries are `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_fig2_rep_{H_sam,L_sam,dino}_v2.40.0`.
+    `stage\`, `change_report.csv`) and `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_fig2_rep_dino_v2.40.0__assembly/compare.md`.
+    The deliveries are `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_fig2_rep_{H_sam,L_sam,dino}_v2.40.0`.
 - **S3 on Beaker is unfinished.** `fig2_rep_dino` also ran the 16 S3 edge-metric jobs (A: restored image; B: raw
   masks on the raw image), and they were collected. The CPU half (shape table, H2B edge ceiling, reduction,
   legend numbers) runs in the `post.py fig3` step of route `fig3_rep_s5`. That step stopped on 2026-11-11 with exit
@@ -97,7 +97,7 @@ regeneration queue (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026
 - **The `bfs batch` routes on v2.40.0 ran, and were not compared.** `fig2_F2L_pre` (F2-L preprocessing with
   [`../regen_main/preprocessing/pins/F2-L_main.csv`](../regen_main/preprocessing/pins/F2-L_main.csv), workload
   `01M6ZPPT9P31JYT4K2DVFQT2DT`, 25.5 min) and `fig2_cpsam_raw` (workload `01M6ZS7HJV0ZMHMQ99B5RZSHP4`, 41.6 min) ran on
-  2026-11-09. Both were delivered to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_runs/2026-11-08_fig2_{F2L_pre,cpsam_raw}_v2.40.0`
+  2026-11-09. Both were delivered to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_fig2_{F2L_pre,cpsam_raw}_v2.40.0`
   with every sha256 checked. Neither route has a comparison step, and the local copies were removed after delivery.
   The comparisons of the same commands on `df2b8ce56` (2026-10-31/11-01) are in [Beaker](#beaker), below.
 - **Preprocessing commits after `df2b8ce56`.** Read from the diffs:
@@ -155,7 +155,7 @@ All of these are in `verification/run_it_yourself/` unless named otherwise.
   (`F:\BFS_final_figures_20260921\jobs\F2_<group>_00\runs\F2-H-S00\processing_parameters.csv`) plus the two tile-grid
   rows, and each source's LF hash equals `INDEX_fig2.json`.
 - **`pin_sources.py`** wrote `pin_sources_2026-11-12.out`. The 4 preprocessing pins and 2 file lists equal their F:
-  sources. **`D:\BFS_tracking_figure` has moved** to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`
+  sources. **`D:\BFS_tracking_figure` has moved** to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`
   (the move is named in `D:\BFS_repro_main_20261111\_inputs\fetch.sh`), so the 8 D: paths in `paper_params/SOURCES.tsv`
   no longer resolve. Hashed from Windows on that tree, the 8 segmentation pins equal their copies here, and
   `INDEX.json` is still `3d1b6caf…`. `regen_test` (with `tools\run_one.sh`, `REPORT.md`, `engines`, `runs\fig2` and
@@ -164,7 +164,7 @@ All of these are in `verification/run_it_yourself/` unless named otherwise.
   (`../regen_main/fig2/republish/` 6/6, `../regen_main/s3s5/` 14/14 copies and originals, `../regen/jobs/fig2_4/v5/`
   98/98), `regen_case.py` equals the copy the run of record used, and the two S3 edge-metric scripts in
   `../common/boundary_alignment_original_scripts/` equal the F: originals (`414be59f…`, `e5be6d84…`).
-- **`verification/s3/legend_numbers.py`** wrote `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/s3/legend_numbers_figures_main_b9e05d5.out`, run on
+- **`verification/s3/legend_numbers.py`** wrote `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/s3/legend_numbers_figures_main_b9e05d5.out`, run on
   figures main's four `data/boundary_alignment_2026-10-15/figure2/` files. The three tables have the regenerated
   hashes, and they reproduce the published legend: 1,415 / 642 paired nuclei, −0.25 and +0.24 µm, −0.16 to +0.05 µm,
   SA:V 1.46 against 1.10, lateral |offset| 0.33 against 0.22 µm, 97% / 98% (restored) and 97% / 89% (raw). The 89% is
@@ -186,7 +186,7 @@ All of these are in `verification/run_it_yourself/` unless named otherwise.
 | Segmentation `bfs batch` with `four_columns.py` ([Headless](#headless-bfs-batch)) | 2 | valid_static | 24 converted copies load on `1f79d49aa`. Run only for cpsam raw F2-L, on Beaker: 478 of 479 nuclei matched on `df2b8ce56`; delivered, not compared, on v2.40.0. The other 15 groups and the 40 replacement cases never ran. |
 | Segmentation GUI | 2 | valid_static | Labels found. Convert a pin with `four_columns.py` before importing it. Not run. |
 | Beaker `fig2_cpsam_raw` ([Beaker](#beaker)) | 2 | valid_static | 478 of 479 nuclei matched on `df2b8ce56`. Ran again on v2.40.0, not compared. |
-| `regen_test` harness (`run_one.sh`, `regen.py`; [step 2](#2-segmentation-job-runner-published-masks-are-kept)) | 2 | not_available | It reproduces the superseded original masks, not main's, and needs the 2.34.0 venv and the TensorRT 10 plans. It moved with `D:\BFS_tracking_figure` to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/regen_test`, and its commands still name the D: paths. |
+| `regen_test` harness (`run_one.sh`, `regen.py`; [step 2](#2-segmentation-job-runner-published-masks-are-kept)) | 2 | not_available | It reproduces the superseded original masks, not main's, and needs the 2.34.0 venv and the TensorRT 10 plans. It moved with `D:\BFS_tracking_figure` to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/regen_test`, and its commands still name the D: paths. |
 | Original runner `run_final_benchmark.py` at `ef0a2c2b37f9` | 2 | not_available | The publication code of the superseded masks, on branch `archive/fig2-4-ef0a2c2b`, not main. |
 | Scoring: the figures repo's `score_figure2_reference_options.py` (in the republish `assemble.sh`) | 2 | verified_on_main | It scored the 400 Beaker masks in `post.py fig2` (rc 0, 2026-11-10). It is figures-repo code; no BFS code runs. |
 | S2 staging: `verification/s2/restage.py` (original masks) and the republish `assemble.sh` stage step | 2 | verified_on_main | `post.py fig2` staged all 21 Figure 2 and S2 data files from the Beaker masks, the six alternative-model section files among them. |
@@ -261,7 +261,7 @@ FIGREPO=<figures checkout at FIGREPO_COMMIT> WORKSPACE=<new empty folder> \
 `run_all.sh` runs `uv sync --frozen --extra images` in FIGREPO itself. The `images` extra (scikit-image) is needed by
 the S2 and tier-1 steps, and a plain `uv sync --frozen` would remove it.
 
-For each check that has a recorded output, `run_all.sh` prints whether the new output equals it. Wall times, scratch paths and gzip-header hashes are ignored in that comparison. On 2026-10-27, on a fresh WORKSPACE, all 20 checks that have a recorded output equalled it and tier 1 passed, before and again after `g1.out` was re-recorded (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_all.out` is the later run). See [EVIDENCE.md](EVIDENCE.md) for what each check proves.
+For each check that has a recorded output, `run_all.sh` prints whether the new output equals it. Wall times, scratch paths and gzip-header hashes are ignored in that comparison. On 2026-10-27, on a fresh WORKSPACE, all 20 checks that have a recorded output equalled it and tier 1 passed, before and again after `g1.out` was re-recorded (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_all.out` is the later run). See [EVIDENCE.md](EVIDENCE.md) for what each check proves.
 
 
 **Datasets.** There are two Nikon1 spinning-disk acquisitions of H2B (640 nm, channel C1). Each power has 25 scenes at one timepoint (T0001). The two acquisitions are different specimens.
@@ -293,7 +293,7 @@ For each check that has a recorded output, `run_all.sh` prints whether the new o
 - Workflow: `src/bfs_figures/workflows/figures/figure_2.py`, last changed in b7f36a3 (2026-10-21). That change was legend text: the legend now cites Figures S2 and S3.
 - Renderer: `src/bfs_figures/library/visualize/matched_reference.py` (last changed in 9e99b9a, 2026-10-22) and `nuclear_orthogonal.py` (b7f36a3).
 - Published artwork: `figures/figure_2.pdf`, sha256 `9241bcd2250e860b9cb4eb733434185d93ba92762cd9ded5062ed0cd48decb26`, committed in 9e99b9a on 2026-10-22. Provenance versions 22 (c92c3ba), 23 (9e99b9a) and 24 (995c91b, built 2026-10-27) all record these same bytes.
-- **Change from the previous guide.** The previous version of this guide reproduced provenance v19 (`11cbbaad…`, committed in 79ab220 on 2026-09-24). Between that version and v24, the Figure 2 tables and section files are unchanged: every file in `data/figure2_reference_options_2026-09-23/matched_cpdino/` and the three files of `data/figure2_matched/` that Figure 2 reads have the same git blob at 1ad05aa78 and at 958e372ae9. The only drawn change is panel D, low irradiance. Its CNR axis now runs 0–5 instead of 0–6 (`CNR_LIMITS` in `matched_reference.py`, added in 9e99b9a). Rendering both PDFs at 150 dpi, every differing pixel lies in that panel (x 97–171 mm, y 146–206 mm), and the curves are the same data stretched over the shorter axis (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/tier1/page_diff_v19_v24.out`).
+- **Change from the previous guide.** The previous version of this guide reproduced provenance v19 (`11cbbaad…`, committed in 79ab220 on 2026-09-24). Between that version and v24, the Figure 2 tables and section files are unchanged: every file in `data/figure2_reference_options_2026-09-23/matched_cpdino/` and the three files of `data/figure2_matched/` that Figure 2 reads have the same git blob at 1ad05aa78 and at 958e372ae9. The only drawn change is panel D, low irradiance. Its CNR axis now runs 0–5 instead of 0–6 (`CNR_LIMITS` in `matched_reference.py`, added in 9e99b9a). Rendering both PDFs at 150 dpi, every differing pixel lies in that panel (x 97–171 mm, y 146–206 mm), and the curves are the same data stretched over the shorter axis (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/tier1/page_diff_v19_v24.out`).
 
 **What the figure measures.** It measures model agreement, not accuracy against ground truth. In each scene, the restored fine-tuned cpdino prediction is the fixed reference for all 8 model × input cases. Restored cpdino therefore scores 1 by construction: there are 50 self-comparisons. No human-annotated reference enters any Figure 2 number (see step 3).
 
@@ -317,7 +317,7 @@ All tables are in `data/figure2_reference_options_2026-09-23/matched_cpdino/` in
 
 | Use | Platform | Environment |
 |---|---|---|
-| Published inference | Native Windows 11, 2× NVIDIA RTX PRO 5000 Blackwell (sm_120), one worker per GPU | Python venv `C:\dev\BFS2_2.34.0_3.13\BFS\.venv`: Python 3.13.13, torch 2.12.1+cu132, cellpose 4.2.1.1, tensorrt 10.16.1.11, numpy 2.5.2, tifffile 2026.9.9, scipy 1.18.1, dinov3 0.0.1. The code came from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/dev/BFS_cell_fragment_harmonization/BFS` at **ef0a2c2b37f9** (`feat/cell-fragment-harmonization`, `v2.33.0-40-gef0a2c2`, clean). That commit is **not on main**, but it is public: branch **`archive/fig2-4-ef0a2c2b`** of `derekthirstrup/BFS` (pushed 2026-10-27) has it as its head (`git fetch origin archive/fig2-4-ef0a2c2b`). The local clone `C:\dev\BFS_gui_workstation_handoff\BFS`, of which that checkout is a worktree, is an alternate source (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/rerun_2026-10-27/ef0a2c2_public.out`). The runner asserts `scripts/caax_parameter_sweep.py`, `bfs2/segmentation/orchestrator.py` and `bfs2/segmentation/trt_compile.py` against `provenance/source_hashes.json`, and they match. |
+| Published inference | Native Windows 11, 2× NVIDIA RTX PRO 5000 Blackwell (sm_120), one worker per GPU | Python venv `C:\dev\BFS2_2.34.0_3.13\BFS\.venv`: Python 3.13.13, torch 2.12.1+cu132, cellpose 4.2.1.1, tensorrt 10.16.1.11, numpy 2.5.2, tifffile 2026.9.9, scipy 1.18.1, dinov3 0.0.1. The code came from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/dev/BFS_cell_fragment_harmonization/BFS` at **ef0a2c2b37f9** (`feat/cell-fragment-harmonization`, `v2.33.0-40-gef0a2c2`, clean). That commit is **not on main**, but it is public: branch **`archive/fig2-4-ef0a2c2b`** of `derekthirstrup/BFS` (pushed 2026-10-27) has it as its head (`git fetch origin archive/fig2-4-ef0a2c2b`). The local clone `C:\dev\BFS_gui_workstation_handoff\BFS`, of which that checkout is a worktree, is an alternate source (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/rerun_2026-10-27/ef0a2c2_public.out`). The runner asserts `scripts/caax_parameter_sweep.py`, `bfs2/segmentation/orchestrator.py` and `bfs2/segmentation/trt_compile.py` against `provenance/source_hashes.json`, and they match. |
 | Scoring and table export | WSL Ubuntu | Archived run: not recorded beyond the script sha256 `a0936909…` in `study_provenance.json`. Re-checked here with `~/miniforge3/envs/bfs2`: Python 3.13.13, numpy 2.4.6, pandas 2.3.3, scipy 1.18.0, tifffile 2026.8.16, scikit-image 0.26.0. |
 | Figure build | WSL Ubuntu | The figures repo's own uv environment, from `uv sync --frozen --extra images` with uv 0.12.1 and uv.lock sha256 `fa624b00…` at 958e372ae9. The 2026-10-27 re-check resolved Python 3.13.12 (conda-forge), matplotlib 3.11.1, numpy 2.5.2, pandas 2.3.3, scipy 1.18.1, scikit-image 0.26.0, tifffile 2026.8.23 and pypdf 6.16.2. **Fonts:** `use_crm_style` registers Arial from `/mnt/c/Windows/Fonts` (arial.ttf `5f9f2d81…`, arialbd.ttf `3680a1bb…`, ariali.ttf `c30c71d6…`, arialbi.ttf `77a0b63c…`). The PDFs embed ArialMT and Arial-BoldMT subsets, so byte identity depends on these font files. A machine without Arial falls back to Liberation Sans, Helvetica or Nimbus Sans; that was not tested, and different bytes are expected there. The earlier v19 check used `C:\dev\bfs-paper-figures\.venv` (Python 3.13.13). |
 
@@ -339,7 +339,7 @@ Crop boxes:
 
 - **Low power.** The restored stacks were written by run `run_20260624_163345_98844736`, from 2026-06-24 16:33 to 16:44. The log is `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/single_tp_3500008568_20260501_25_5/logs/bfs2_20260624_163344.jsonl`, and its stages are save_raw, black_reference, z_attenuation and denoise over 25 scenes. The log does not record the BFS version or commit, but the run's provenance record does: `performance_reports\provenance_run\file_list_20260624_163324\provenance_run_20260624_163345_98844736.json` (sha256 `2aca943f…`) names **BFS 2.22.3 @ `c5351fe1`**, a commit on BFS main. The config `configs\processing_parameters.csv` (sha256 `8c8c0f2e…`) was last modified on 2026-06-29, after the run, so it is not proof of the run's settings. The run's own snapshot, `configs\processing_parameters_20260624_163345.csv`, equals its logged parameter block (639 values, 0 differ; [Figure 4 guide](../fig4_ablation/README.md#1-preprocessing-the-four-stage-images)) and is pinned in `paper_params/preprocessing/`.
 - **High power.** The preprocessed stacks are dated 2026-03-28/29. That is earlier than the project folder (created 2026-04-20) and earlier than any log in it. They were written in another project, `F:\Project_3.13_WinInstaller_allscenes_gui`, and copied with the same bytes and mtime (S24 checked in all four stages). Three GUI runs there wrote them, and their parameter snapshots are pinned in `paper_params/preprocessing/` (the [Figure 4 guide](../fig4_ablation/README.md#1-preprocessing-the-four-stage-images) shows how each image was tied to its run). **The BFS version of those runs is not recorded**, and the black-reference/z-attenuation run is tied to its images by time only. (2026-11-12: [`../regen_main/preprocessing/RESULTS.md`](../regen_main/preprocessing/RESULTS.md) §1b later identified the code from the dev checkout's byte-code times and reflog, on branch `origin/claude/refactor-state-management-I4Dt5`: `c8c7989` (raw), `342a93c` (black reference and z-attenuation) and `2005f29` (restored). Re-run there, they reproduced S24's raw, black-reference and z-attenuation stages byte for byte (§1c). The published black reference subtracts only frame 0 of the black-reference stack, a reader bug that #111 later fixed on main (§4.3).) The project CSV `configs\processing_parameters.csv` (sha256 `8013ce82…`, last modified 2026-07-04) is the *segmentation* base CSV of the benchmark, not a record of that preprocessing.
-- **Input identity.** All 100 input files (50 raw + 50 restored) still have the size and mtime that `study.json` recorded. All four models' receipts record the same `input_sha256` for each scene and input. Full sha256 was recomputed and matched for F2-H-S24 and F2-L-S21 (raw and restored) here, and for all 100 files by the integrator's clean-shell re-run (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/integrator_4.log`: 100 OK, 0 mismatch).
+- **Input identity.** All 100 input files (50 raw + 50 restored) still have the size and mtime that `study.json` recorded. All four models' receipts record the same `input_sha256` for each scene and input. Full sha256 was recomputed and matched for F2-H-S24 and F2-L-S21 (raw and restored) here, and for all 100 files by the integrator's clean-shell re-run (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/verification_all/integrator_4.log`: 100 OK, 0 mismatch).
 
 ### 2. Segmentation (job runner; published masks are kept)
 
@@ -367,16 +367,16 @@ The runner is `run_final_benchmark.py` (supervise / schedule / worker). It feeds
 
 **Engines.** The plans are in `F:\BFS_final_figures_20260921\engines\H2B_<m>\trt_engines_NVIDIA_RTX_PRO_5000_Blackwell_sm120\`, all built on 2026-09-21:
 
-| Model | Plan sha256 | Copy in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/regen_test/engines/` |
+| Model | Plan sha256 | Copy in `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/regen_test/engines/` |
 |---|---|---|
 | cpdino | `4a54a844…` | yes |
 | cpsam | `9cb2eb1a…` | no |
 | cpsam_v2 | `2c750137…` | no |
 | cpdino-vitb | `249137c0…` | no |
 
-**Pinned parameter CSVs** (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig2/`, LF line endings; on 2026-11-12 that folder
-is at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig2/`, and its files still
-equal the copies in `paper_params/segmentation/`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/pin_sources_vast_2026-11-12.out`):
+**Pinned parameter CSVs** (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig2/`, LF line endings; on 2026-11-12 that folder
+is at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig2/`, and its files still
+equal the copies in `paper_params/segmentation/`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/pin_sources_vast_2026-11-12.out`):
 
 | Group | `*_cellpose.csv` sha256 | Source job CSV (INDEX `source_sha256`) |
 |---|---|---|
@@ -408,12 +408,12 @@ What was checked on these CSVs:
 The table also includes the GPU index where it differs. **These configurations are not in any pinned CSV.** To reproduce them, add the change with `--set` (below).
 
 **Reproducing a mask.** (2026-11-12: `D:\BFS_tracking_figure\regen_test` has moved to
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/regen_test`; copy it back to that D: path, or
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/regen_test`; copy it back to that D: path, or
 change the paths below, to run it. It reproduces the superseded original masks. To regenerate main's masks, use the
 republish harness in the [status section](#status-on-bfs-main-1f79d49aa-2026-11-12).) Use regen_test's harness, which mirrors `run_nuclear_benchmark`. Run it on native Windows with the 2.34.0 venv and the ORIGINAL engine, from WSL:
 
 ```bash
-R=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/regen_test; P=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/paper_params
+R=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/regen_test; P=$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/paper_params
 # cpdino (engine copy exists in $R/engines):
 $R/tools/run_one.sh win <BFS tree, WSL path> <out dir> --figure 2 --record F2-H-S22 \
     --params $P/fig2/F2_cpdino_restored_cellpose.csv --model cpdino --input restored
@@ -511,7 +511,7 @@ AP at IoU 0.75 and 0.90, restored / raw, from `figure_2_nuclei_ap.csv`:
 
 | Step | Status | Evidence |
 |---|---|---|
-| Masks, cpdino restored, F2-H-S22 / F2-H-S23 / F2-L-S08 | **Bitwise (voxel sha256 and file sha256)** in three trees: publication code ef0a2c2b3, BFS main **b223645cc** (2026-10-06), and a repeat run. All ran on native Windows with the 2.34.0 venv and the original cpdino engine `4a54a844…`, through `regen.py`. Re-verified here by hashing the published and regenerated `nuclei.tif` files. | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/regen_test/runs/fig2/*/*/result.json`, `cmp\fig2\`, `REPORT.md` |
+| Masks, cpdino restored, F2-H-S22 / F2-H-S23 / F2-L-S08 | **Bitwise (voxel sha256 and file sha256)** in three trees: publication code ef0a2c2b3, BFS main **b223645cc** (2026-10-06), and a repeat run. All ran on native Windows with the 2.34.0 venv and the original cpdino engine `4a54a844…`, through `regen.py`. Re-verified here by hashing the published and regenerated `nuclei.tif` files. | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/regen_test/runs/fig2/*/*/result.json`, `cmp\fig2\`, `REPORT.md` |
 | The regen's params CSV | It used an *earlier* version of the pinned cpdino_restored CSV (sha `f46c024d…`). The current pinned file (`04809af8…`, mtime 2026-10-07 12:42, after the 11:42–12:00 runs) adds only `seg_tile_grid_halo=False`. **The current file itself was not re-run.** | `regen_test/runs/fig2/*/main_b223645cc/result.json` |
 | Masks, the other 3 models, raw input, and the 40 replacement cases | **Not tested.** There is no engine copy for cpsam / cpsam_v2 / cpdino-vitb in regen_test. | — |
 | Masks on current main d41ef7154 (current on 2026-10-27; for `1f79d49aa` see the [status section](#status-on-bfs-main-1f79d49aa-2026-11-12)) | **Not tested.** It is 44 commits after b223645cc and includes TensorRT 11.1 / torch 2.14 (#804; plans do not cross TRT versions), the anchored-tile default (#806) and ROI changes (#825, #829). Bitwise identity is not expected and was not checked. | `git log b223645cc..d41ef7154 -- bfs2/segmentation/` |
@@ -604,8 +604,8 @@ main `f30b1d277` on 2026-10-27 (`verification/run_it_yourself/check.sh` → `che
 
 - **The pins.** The preprocessing CSVs are byte copies of the runs' own snapshots (CRLF, kept byte-exact by
   `paper_params/preprocessing/.gitattributes`). The segmentation CSVs are byte copies of the pins in
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig2/` (step 2). `segmentation/INDEX_fig2.json` holds their 8 entries of
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure/paper_params/INDEX.json` (sha256 `3d1b6caf…`), extracted with Python's `json`: the same
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/paper_params/fig2/` (step 2). `segmentation/INDEX_fig2.json` holds their 8 entries of
+  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/paper_params/INDEX.json` (sha256 `3d1b6caf…`), extracted with Python's `json`: the same
   values, not the same bytes. The file lists are the projects' lists with CRLF converted to LF.
   `paper_params/SOURCES.tsv` names every source, and all 14 files equal them.
 - **The F2-H file list.** The raw run read `file_list_20260325_181524.csv`. The other two runs name
@@ -626,7 +626,7 @@ main `f30b1d277` on 2026-10-27 (`verification/run_it_yourself/check.sh` → `che
   `python3 -I verification/run_it_yourself/nd2_s3.py <file list> <new list>` writes a copy of a file list that names
   it by URL, which BFS reads directly. The F2-L ND2 and both black references are not named by FMS paths, so
   download them from the URLs in Raw inputs (above) and name the copies in the file list's `path` and `br_path`
-  columns, as the 2026-11-01 run did (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/params/local_file_list.csv`).
+  columns, as the 2026-11-01 run did (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/params/local_file_list.csv`).
 - **What to expect.** Main is not the code that made the published data. It uses TensorRT 11 and builds its own
   engines, and its ROI step changed after the published runs (#825, #829). The preprocessing ran older builds.
   Bit-identical output is therefore not expected, and none was compared here. Tier 2 above lists what was
@@ -635,8 +635,8 @@ main `f30b1d277` on 2026-10-27 (`verification/run_it_yourself/check.sh` → `che
 **Why the GUI and `bfs batch` give the same run.** Both read the same project CSV. For tracking, a test
 enforces that they build the same request: `tests/test_ui/test_track_page_request_parity.py` compares every
 `TrackingRequest` field the two build from one CSV (12 passed on main `f30b1d277`,
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/track_parity_pytest.out`, and 12 on `df2b8ce56`,
-`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`). For segmentation, `tests/test_cli_gui_input_resolution_parity.py`
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/run_it_yourself/track_parity_pytest.out`, and 12 on `df2b8ce56`,
+`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/track_page_parity_df2b8ce56.out`). For segmentation, `tests/test_cli_gui_input_resolution_parity.py`
 requires the CLI, the GUI and the orchestrator to resolve a stage's input folder the same way (16 passed, same
 file); no test found by name compares whole preprocessing or segmentation requests. The Figure 6 guide in [`../fig6_liberali/`](../fig6_liberali/)
 records a real GUI run and a headless run of one CSV that gave byte-identical preprocessing, segmentation and
@@ -663,7 +663,7 @@ here `seg_roi_extend_dim_edges=False`. Run it from the BFS checkout with its Pyt
 - they pass `bfs tune analyze`.
 
 No `bfs batch` segmentation was run with them. The 52 four-column pins in this folder all pass the migration
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/migrate_pins_df2b8ce56.out`).
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/migrate_pins_df2b8ce56.out`).
 
 ```bash
 cd <BFS checkout>
@@ -743,13 +743,13 @@ The same CSVs and file lists as the headless route, run by `bfs batch` inside th
 `plan` is a dry run. `go` (or `run`, `status`, `collect`) follows it as in [`../common/BEAKER.md`](../common/BEAKER.md#steps).
 The segmentation commands below ran on 2026-10-31 (workload `01M69BN3Y1JCRHRMA1EBDQWV1M`, 38 min on an L40S). Over 24
 stacks the masks match the job runner's on the same commit: 478 of 479 nuclei matched, Dice median 0.994
-(`../regen_main/beaker/fig2_cpsam_raw/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_cpsam_raw/commands.sh`) has the exact commands and
+(`../regen_main/beaker/fig2_cpsam_raw/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_cpsam_raw/commands.sh`) has the exact commands and
 the comparison). F2-L-S23 came back empty, as the single pin does without its replacement row (below). The
 preprocessing command ran on 2026-11-01 (workload `01M6C1DQGDH1F5402ATV7JCH43`, 16 min). Against the workstation run of
 the same pin on the same commit, 25 scenes: raw crop 75/75, black reference 79/79 and z-attenuation 50/50 files
 byte-identical, and the same crop boxes; denoised 82.3% of voxels differ, max 1,803, correlation ≥ 0.9999975,
 because each machine builds its own TensorRT fp16 engine (the pin sets `denoise_use_tensorrt=true`)
-(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/commands.sh`)). Uploading the ND2 and
+(`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/regen_main/beaker/fig2_F2L_pre/commands.sh`)). Uploading the ND2 and
 black reference (105 GB) took 6 min and fetching the 44 GB of outputs 7 min. The same run is Figure 1 panel B's.
 
 **Since then (2026-11-12).** The regeneration queue ran both commands again on 2026-11-09 on the v2.40.0 image, as
@@ -783,7 +783,7 @@ $B run <stage>/fig2_cpsam_raw
 ```
 
 `--upload-row seg_model_nuc` uploads the fine-tuned nuclear weights the pin names. The cell model it names is
-byte-identical to the image's copy (`f9807c3daf11…`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_image_check.out`).
+byte-identical to the image's copy (`f9807c3daf11…`, `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/common/beaker_image_check.out`).
 The file list keeps its `\\allen` ND2 paths, because a segment-only run uses them only for the file name.
 `br_path`, which segmentation never reads, is cleared. F2-H and the other groups use the same commands with the
 pins and lists the headless route uses.
@@ -914,7 +914,7 @@ Also frozen beside them, though not read by the renderer:
    - It lists 161 Figure 2 nuclei: 155 debris and 6 halves of a split nucleus. Their `reviewed_in` values are `round1_blinded` (79), `round2_blinded` (73) and `pass3_figure2` (9).
    - 26 of them are in the 8 S3 stacks, all debris, and all 26 are applied.
    - The file does not name the reviewer.
-6. **Reduction.** `bfs-figures boundary-alignment-reviewed` writes `data/boundary_alignment_2026-10-15/figure{2,3}/`. The source of record is commit **4011961** (`docs/current-manuscript-supplements.md`). The F: checkout `F:\seg_boundary_alignment_score\bfs-paper-figures-boundary-alignment` is no longer at that commit. It is a worktree of `C:\dev\bfs-paper-figures`, and on 2026-10-27 it is at `e55b851` (branch `feat/boundary-alignment-v2`, after a rebase). Its tracked files are unmodified, and 4011961 is not an ancestor of its HEAD. 4011961 is not on GitHub (HTTP 422). It survives only as the local branch `backup/boundary-alignment-v2-prerebase` of `C:\dev\bfs-paper-figures` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/github_commits.out`). Read its files with `git -C <that checkout> show 4011961:<path>`.
+6. **Reduction.** `bfs-figures boundary-alignment-reviewed` writes `data/boundary_alignment_2026-10-15/figure{2,3}/`. The source of record is commit **4011961** (`docs/current-manuscript-supplements.md`). The F: checkout `F:\seg_boundary_alignment_score\bfs-paper-figures-boundary-alignment` is no longer at that commit. It is a worktree of `C:\dev\bfs-paper-figures`, and on 2026-10-27 it is at `e55b851` (branch `feat/boundary-alignment-v2`, after a rebase). Its tracked files are unmodified, and 4011961 is not an ancestor of its HEAD. 4011961 is not on GitHub (HTTP 422). It survives only as the local branch `backup/boundary-alignment-v2-prerebase` of `C:\dev\bfs-paper-figures` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/datasets_verification/github_commits.out`). Read its files with `git -C <that checkout> show 4011961:<path>`.
    - At 4011961 its three tables are byte-identical to PR #8's.
    - `provenance.json` differs only because b6b4583 (2026-10-26) replaced `n_in_figure` with `n_listed_for_figure` + `n_applied`.
    - **The workflow also writes the full tables back into `F:\seg_boundary_alignment_score\matched_benchmark_tables\`**, so do not run it against the archive. Instead, `verification/s3/rereduce.py` calls the same functions, writes only to a folder you name, and compares the result with the frozen tables:
@@ -1025,7 +1025,7 @@ The figures repo's strict xfail on `test_s3_lists_figure_2s_scored_masks` was re
     The pooled median over the four models' paired objects is 0.893, which the legend gives as 89%. The median of
     the four models' medians is 0.898, which rounds to 90%. On the published tables they agreed (item 13 and the
     legend table). The legend says "medians of the four models" only for the signed offsets.
-    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/s3/legend_numbers_figures_main_b9e05d5.out`)
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/s3/legend_numbers_figures_main_b9e05d5.out`)
 
 ## Gaps
 
@@ -1034,11 +1034,11 @@ The figures repo's strict xfail on `test_s3_lists_figure_2s_scored_masks` was re
 - **Mask regeneration is limited.** It was demonstrated only for cpdino/restored on 3 of 50 scenes, on Windows with the original engine, on code before #806. The other 3 engines, raw input and the 40 repair configurations were never re-run. Current main was never re-run. (This was the state on 2026-10-27. All 400 masks were regenerated on BFS main `defadd9e6` on 2026-10-29/30: [`../regen_main/`](../regen_main/README.md#results-of-the-republish-run).)
 - **The ROI step ran (`seg_roi_enable=True`) for 360 of the 400 cases.** Later ROI changes on main (#825, #829) alter that step.
 - **The training-mask provenance of the checkpoints is unknown.** That covers who made them, how, and whether they were corrected. The scene split itself is recorded: `…\H2B_3D_compare_models_200_epoch\_full\training_set.csv` lists 200 training slices (6,573 objects) from 23 high-irradiance scenes, with S4 and S13 held out in `_full\test\` ([step 3](#3-reference-masks)), so the legend's "23 high-irradiance volumes supplied training slices" holds. Figure 2 scores all 25 high-irradiance scenes, so 23 of them were seen in training. All 25 have a `*_cp_masks.tif` in `…\Training\BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train\`. The split table, `_full\` and the masks are on VAST since 2026-11-17 (`…/model_training_data/H2B_3D_compare/`).
-- **The publication code for the masks is not on main.** Earlier on 2026-10-27 it was on no remote at all (`GET repos/derekthirstrup/BFS/commits/ef0a2c2b37f9…` returned 422). It has since been pushed, and it is now the head of branch `archive/fig2-4-ef0a2c2b` on GitHub, which diverges from main at `aa987f199` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/rerun_2026-10-27/ef0a2c2_public.out`). The local clone `C:\dev\BFS_gui_workstation_handoff\BFS` is an alternate source.
+- **The publication code for the masks is not on main.** Earlier on 2026-10-27 it was on no remote at all (`GET repos/derekthirstrup/BFS/commits/ef0a2c2b37f9…` returned 422). It has since been pushed, and it is now the head of branch `archive/fig2-4-ef0a2c2b` on GitHub, which diverges from main at `aa987f199` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/fig2_h2b/verification/rerun_2026-10-27/ef0a2c2_public.out`). The local clone `C:\dev\BFS_gui_workstation_handoff\BFS` is an alternate source.
 - **S3's GPU metric step was not re-run, and its environment is not recorded.** The per-object CSVs (step 2 of the S3 section), the shift-ceiling CSVs (step 4) and the shape table (step 3) are archived outputs. Only the reduction from them to the frozen tables was re-executed. The runs' Python, NumPy and CuPy versions appear nowhere in the logs. (This is the published run. The 2026-10-30 regeneration re-ran all three steps on the regenerated masks and logged its versions: [above](#regeneration-on-the-masks-from-bfs-main-defadd9e6-2026-10-30).)
 - **The S3 exclusion review is anonymous in the archive.** `excluded_objects.csv` records review rounds (`round1_blinded`, `round2_blinded`, `pass3_figure2`) but not who reviewed.
 - **Byte identity of the artwork depends on the Arial files.** It was shown only with the four Windows Arial files listed in step 0, on WSL.
-- **`D:\BFS_tracking_figure` has moved (2026-11-12)** to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/CTC_Tracking_Data/BFS_tracking_figure`.
+- **`D:\BFS_tracking_figure` has moved (2026-11-12)** to `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure`.
   It holds `regen_test` (the harness, its cpdino engine copy, its runs and `REPORT.md`) and the `paper_params` folder
   (the D: copies of the segmentation pins and `INDEX.json`). Every D: path this guide names for them now needs that
   prefix. The pins there still equal the copies in `paper_params/segmentation/`.
