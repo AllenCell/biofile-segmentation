@@ -5,6 +5,20 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.44.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.0...v2.44.1) (2026-12-03)
+
+
+### Fixed
+
+* **features:** give flat structure objects nan elongation wherever they sit ([#953](https://github.com/AllenCell/biofile-segmentation/issues/953)) ([a85e56e](https://github.com/AllenCell/biofile-segmentation/commit/a85e56e5d17ad51f39f9a6139dbd050cced4962c)), closes [#952](https://github.com/AllenCell/biofile-segmentation/issues/952)
+
+
+### Documentation
+
+* **reproducibility:** point at BFS_paper_2026_not_released for archive files that are not released ([#954](https://github.com/AllenCell/biofile-segmentation/issues/954)) ([07856f2](https://github.com/AllenCell/biofile-segmentation/commit/07856f2004b05def7a3a634d09684f26943fc5f5))
+* **reproducibility:** the Figure 5 tier-2 check run is in BFS_paper_2026_not_released ([#956](https://github.com/AllenCell/biofile-segmentation/issues/956)) ([1ab4379](https://github.com/AllenCell/biofile-segmentation/commit/1ab43793dd98360768f4069c779c869629843a84))
+* **workflows:** regenerate HTML [skip ci] ([6f31a84](https://github.com/AllenCell/biofile-segmentation/commit/6f31a84713663122264a8b3dfd621d629c2dd164))
+
 ## [2.44.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.43.0...v2.44.0) (2026-12-02)
 
 
