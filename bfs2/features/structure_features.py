@@ -353,6 +353,11 @@ def _owners(inst: np.ndarray, ids: np.ndarray, comp: np.ndarray, labels: np.ndar
     return owner, overlap_vox
 
 
+# An eigenvalue below this fraction of an object's largest one is rounding error on a
+# flat axis, not real spread (see _object_props).
+_FLAT_EIG_REL_TOL = 1e-10
+
+
 def _object_props(
     inst: np.ndarray,
     raw: np.ndarray | None,
@@ -411,14 +416,24 @@ def _object_props(
 
         # Principal axes of the voxel cloud in µm (full length = 4 * sqrt(eigenvalue),
         # the skimage convention). Elongation = major / minor, nan for a flat object.
-        phys = [c.astype(np.float64) * s for c, s in zip(coords, (sz, sxy, sxy), strict=True)]
-        mean = [np.bincount(lab, weights=p, minlength=n)[ids] / vox for p in phys]
+        # The coordinates are centred on each object's own centroid first. The
+        # uncentred form E[xy] - E[x]E[y] cancels catastrophically for an object far
+        # from the origin, so a flat axis came out as a tiny positive variance and
+        # its elongation as up to ~1e8 instead of nan.
+        centroid_px = np.zeros((3, n))
+        for k, axis in enumerate("zyx"):
+            centroid_px[k, ids] = props[f"centroid_{axis}_px"]
+        dev = [(c - centroid_px[k][lab]) * s for k, (c, s) in enumerate(zip(coords, (sz, sxy, sxy), strict=True))]
         cov = np.empty((ids.size, 3, 3))
         for i in range(3):
             for j in range(i, 3):
-                m = np.bincount(lab, weights=phys[i] * phys[j], minlength=n)[ids] / vox - mean[i] * mean[j]
+                m = np.bincount(lab, weights=dev[i] * dev[j], minlength=n)[ids] / vox
                 cov[:, i, j] = cov[:, j, i] = m
         eig = np.clip(np.linalg.eigvalsh(cov), 0.0, None)
+        # Rounding still leaves a flat axis at ~1e-16 of the largest eigenvalue rather
+        # than exactly 0. Treat anything below 1e-10 of it as flat: an axis that would
+        # give an elongation above 1e5 is not real spread.
+        eig[eig <= _FLAT_EIG_REL_TOL * eig[:, 2:3]] = 0.0
         props["major_axis_um"] = 4.0 * np.sqrt(eig[:, 2])
         props["minor_axis_um"] = 4.0 * np.sqrt(eig[:, 0])
         with np.errstate(divide="ignore", invalid="ignore"):
