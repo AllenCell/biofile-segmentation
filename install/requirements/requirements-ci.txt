@@ -24,13 +24,13 @@ scikit-learn==1.9.1
 # Image I/O
 opencv-python-headless==5.1.0.95
 bioio==4.0.1
-bioio-base==4.0.2
-bioio-nd2==3.0.0
-bioio-ome-tiff==2.0.0
-bioio-dv==2.0.0
+bioio-base==4.0.3
+bioio-nd2==3.0.1
+bioio-ome-tiff==2.0.1
+bioio-dv==2.0.1
 mrc==0.4.0
-bioio-ome-zarr==4.1.0
-bioio-tifffile==2.0.0
+bioio-ome-zarr==4.1.1
+bioio-tifffile==2.0.1
 tifffile==2026.11.26
 imagecodecs==2026.11.11
 ImageIO==2.38.2
@@ -53,7 +53,7 @@ distributed==2026.11.0
 # Data handling
 h5py==3.15.1
 lxml==6.2.1
-xarray==2026.9.0
+xarray==2026.12.0
 pyarrow==26.0.1
 
 # Visualization (minimal - no PyQt for headless CI)
@@ -74,7 +74,7 @@ pydantic_core==2.50.5
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.165.0
+fastapi==0.165.1
 uvicorn==0.55.0
 duckdb==2.0.1
 

@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.44.0
+# Third-party software notices — BFS2 2.44.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-02  
+Generated: 2026-12-04  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=a40d5763c55d19e26643871f0cea79b24a19cc480ac3de0bc4d73627fccbe06c options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=1308a699fdb1c937c3f2c8d728ed92673fbfe5afaa426c99d95b0d73a44f002c options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -65,7 +65,7 @@ release, it will be provided on request.
 - deprecation 2.1.0 — declared as "Apache 2" — <https://github.com/briancurtin/deprecation>
 - fire 0.7.1 — <https://github.com/google/python-fire>
 - frozenlist 1.8.0 — <https://matrix.to/#/#aio-libs:matrix.org>
-- google-crc32c 1.9.0 — <https://github.com/googleapis/python-crc32c>
+- google-crc32c 1.9.1 — <https://github.com/googleapis/google-cloud-python/tree/main/packages/google-crc32c>
 - importlib_metadata 10.2.0 — <https://github.com/python/importlib_metadata>
 - janus 2.1.1 — <https://gitter.im/aio-libs/Lobby>
 - lazy-importer 0.1.0
@@ -86,7 +86,7 @@ release, it will be provided on request.
 - tornado 6.6.2 — <https://github.com/tornadoweb/tornado>
 - tzdata 2026.6 — <https://github.com/python/tzdata>
 - watchdog 7.1.1 — <https://github.com/gorakhargosh/watchdog/>
-- xarray 2026.9.0 — <https://xarray.dev/>
+- xarray 2026.12.0 — <https://xarray.dev/>
 - yarl 1.25.1 — <https://matrix.to/#/#aio-libs:matrix.org>
 
 ### Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib  (1)
@@ -107,14 +107,14 @@ release, it will be provided on request.
 
 ### Apache-2.0 OR BSD-3-Clause  (1)
 
-- cryptography 51.0.0 — <https://github.com/pyca/cryptography>
+- cryptography 51.0.1 — <https://github.com/pyca/cryptography>
 
-### BSD (clause count not declared)  (39)
+### BSD (clause count not declared)  (38)
 
 - altair 6.3.0 — declared as "BSD License" — <https://github.com/vega/altair>
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
 - bioio 4.0.1 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
-- bioio-base 4.0.2 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
+- bioio-base 4.0.3 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
 - cachey 0.2.1 — declared as "BSD" — <http://github.com/dask/cachey/>
 - cellpose 4.2.1.1 — declared as "BSD" — <https://github.com/MouseLand/cellpose>
 - centrosome 1.3.4 — declared as "BSD" — <https://github.com/CellProfiler/centrosome>
@@ -124,7 +124,6 @@ release, it will be provided on request.
 - flexcache 0.3 — declared as "BSD" — <https://github.com/hgrecco/flexcache>
 - freetype-py 2.5.1 — declared as "BSD License" — <https://github.com/rougier/freetype-py>
 - HeapDict 1.0.1 — declared as "BSD" — <http://stutzbachenterprises.com/>
-- ipython_pygments_lexers 1.1.1 — declared as "BSD License" — <https://github.com/ipython/ipython-pygments-lexers>
 - itsdangerous 2.2.0 — declared as "BSD License" — <https://github.com/pallets/itsdangerous/>
 - Jinja2 3.1.6 — declared as "BSD License" — <https://github.com/pallets/jinja/>
 - jupyter_client 8.10.0 — declared as "BSD License" — <https://jupyter.org>
@@ -166,7 +165,7 @@ release, it will be provided on request.
 
 - llvmlite 0.50.0 — <https://github.com/numba/llvmlite>
 
-### BSD-3-Clause  (59)
+### BSD-3-Clause  (60)
 
 - app-model 0.5.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/app-model>
 - click 8.5.1 — <https://github.com/pallets/click/>
@@ -177,13 +176,14 @@ release, it will be provided on request.
 - Flask 3.1.3 — <https://github.com/pallets/flask/>
 - flexparser 0.4 — <https://github.com/hgrecco/flexparser>
 - fsspec 2026.9.0 — <https://github.com/fsspec/filesystem_spec>
-- httpcore2 2.17.0 — <https://github.com/pydantic/httpx2>
-- httpx2 2.17.0 — <https://github.com/pydantic/httpx2>
-- idna 3.20 — <https://github.com/kjd/idna>
+- httpcore2 2.18.0 — <https://github.com/pydantic/httpx2>
+- httpx2 2.18.0 — <https://github.com/pydantic/httpx2>
+- idna 3.21 — <https://github.com/kjd/idna>
 - imagecodecs 2026.11.11 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
 - ipykernel 7.4.0 — <https://ipython.org>
 - ipython 9.19.1 — <https://ipython.org>
+- ipython_pygments_lexers 1.2.0 — <https://github.com/ipython/ipython-pygments-lexers>
 - joblib 1.6.0 — <https://joblib.readthedocs.io>
 - jupyter_core 5.9.1 — <https://jupyter.org>
 - lazy-loader 0.6 — <https://github.com/scientific-python/lazy-loader>
@@ -279,11 +279,11 @@ release, it will be provided on request.
 - anyio 4.16.0 — <https://anyio.readthedocs.io/en/latest/>
 - array-api-compat 1.16.0 — <https://data-apis.org/array-api-compat/>
 - attrs 26.1.0 — <https://www.attrs.org/>
-- bioio-dv 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
-- bioio-nd2 3.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
-- bioio-ome-tiff 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
-- bioio-ome-zarr 4.1.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
-- bioio-tifffile 2.0.0 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
+- bioio-dv 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
+- bioio-nd2 3.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
+- bioio-ome-tiff 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
+- bioio-ome-zarr 4.1.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
+- bioio-tifffile 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
 - blinker 1.9.0 — declared as "MIT License" — <https://github.com/pallets-eco/blinker/>
 - bottle 0.13.5 — <https://github.com/bottlepy/bottle>
 - build 1.6.1 — <https://build.pypa.io>
@@ -304,7 +304,7 @@ release, it will be provided on request.
 - duckdb 2.0.1 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
-- fastapi 0.165.0 — <https://github.com/fastapi/fastapi>
+- fastapi 0.165.1 — <https://github.com/fastapi/fastapi>
 - filelock 4.3.2 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
@@ -338,7 +338,7 @@ release, it will be provided on request.
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
 - pydantic 2.14.4 — <https://github.com/pydantic/pydantic>
 - pydantic-extra-types 2.11.1 — <https://github.com/pydantic/pydantic-extra-types>
-- pydantic-settings 2.16.3 — <https://github.com/pydantic/pydantic-settings>
+- pydantic-settings 2.16.4 — <https://github.com/pydantic/pydantic-settings>
 - pydantic-zarr 0.10.0 — <https://github.com/zarr-developers/pydantic-zarr>
 - pydantic_core 2.50.5 — <https://github.com/pydantic>
 - PyJWT 2.15.1 — <https://github.com/jpadilla/pyjwt>
@@ -361,7 +361,7 @@ release, it will be provided on request.
 - typing-inspection 0.4.5 — <https://github.com/pydantic/typing-inspection>
 - urllib3 2.8.0 — <https://github.com/urllib3/urllib3>
 - validators 0.36.0 — <https://python-validators.github.io/validators>
-- wcwidth 0.9.5 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
+- wcwidth 0.9.6 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
 - xmltodict 1.0.5 — <https://github.com/martinblech/xmltodict>
 - xsdata 26.11.1 — <https://github.com/tefra/xsdata>
@@ -1767,7 +1767,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-base 4.0.2 — licenses/LICENSE
+### bioio-base 4.0.3 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1800,7 +1800,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-dv 2.0.0 — licenses/LICENSE
+### bioio-dv 2.0.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1833,7 +1833,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-nd2 3.0.0 — licenses/LICENSE
+### bioio-nd2 3.0.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1866,7 +1866,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-tiff 2.0.0 — licenses/LICENSE
+### bioio-ome-tiff 2.0.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1899,7 +1899,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-zarr 4.1.0 — licenses/LICENSE
+### bioio-ome-zarr 4.1.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1932,7 +1932,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-tifffile 2.0.0 — licenses/LICENSE
+### bioio-tifffile 2.0.1 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -3040,7 +3040,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### cryptography 51.0.0 — licenses/LICENSE
+### cryptography 51.0.1 — licenses/LICENSE
 
 ```text
 This software is made available under the terms of *either* of the licenses
@@ -3048,7 +3048,7 @@ found in LICENSE.APACHE or LICENSE.BSD. Contributions to cryptography are made
 under the terms of *both* these licenses.
 ```
 
-### cryptography 51.0.0 — licenses/LICENSE.APACHE
+### cryptography 51.0.1 — licenses/LICENSE.APACHE
 
 ```text
 
@@ -3255,7 +3255,7 @@ under the terms of *both* these licenses.
    limitations under the License.
 ```
 
-### cryptography 51.0.0 — licenses/LICENSE.BSD
+### cryptography 51.0.1 — licenses/LICENSE.BSD
 
 ```text
 Copyright (c) Individual contributors.
@@ -4278,7 +4278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.165.0 — licenses/LICENSE
+### fastapi 0.165.1 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -5958,7 +5958,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### google-crc32c 1.9.0 — licenses/LICENSE
+### google-crc32c 1.9.1 — licenses/LICENSE
 
 ```text
 
@@ -6248,7 +6248,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### httpcore2 2.17.0 — licenses/LICENSE.md
+### httpcore2 2.18.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6281,7 +6281,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### httpx2 2.17.0 — licenses/LICENSE.md
+### httpx2 2.18.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6325,7 +6325,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### idna 3.20 — licenses/LICENSE.md
+### idna 3.21 — licenses/LICENSE.md
 
 ```text
 BSD 3-Clause License
@@ -6686,7 +6686,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### ipython_pygments_lexers 1.1.1 — LICENSE
+### ipython_pygments_lexers 1.2.0 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -27429,7 +27429,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pydantic-settings 2.16.3 — licenses/LICENSE
+### pydantic-settings 2.16.4 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -40854,7 +40854,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### wcwidth 0.9.5 — licenses/LICENSE
+### wcwidth 0.9.6 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -41011,7 +41011,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### xarray 2026.9.0 — licenses/LICENSE
+### xarray 2026.12.0 — licenses/LICENSE
 
 ```text
 Apache License
