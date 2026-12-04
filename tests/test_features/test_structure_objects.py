@@ -341,6 +341,46 @@ def test_compartment_row_aggregates_owned_objects_and_leaves_owner_less_rows_nan
     assert np.isnan(two[f"{p}obj_vol_mean_um3_nuclei"]), "no objects -> no mean, not a fake 0"
 
 
+# A real SubCellSeg TOM20 object (T92, object 333): one voxel thick in y, spread over
+# 3 z-planes and 11 x-columns. At z 68-70, y 100 the uncentred covariance gave it
+# minor_axis 8e-9 um and elongation 2.4e8; at the origin it gave 0 and nan.
+_FLAT_IN_Y = np.array(
+    [
+        [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0],
+        [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0],
+    ],
+    bool,
+)
+
+
+def _flat_in_y_props(z0, y0):
+    from bfs2.features.structure_features import _object_props
+
+    inst = np.zeros((z0 + 4, y0 + 5, 12), np.uint16)
+    inst[z0 : z0 + 3, y0, 0:11][_FLAT_IN_Y] = 1
+    inst[z0 : z0 + 3, y0 + 2 : y0 + 5, 2:9] = 2  # a solid block, for contrast
+    return _object_props(inst, None, voxel_xy_um=0.1625, voxel_z_um=0.3)
+
+
+@pytest.mark.parametrize(("z0", "y0"), [(0, 0), (68, 100)])
+def test_flat_object_has_no_minor_axis_wherever_it_sits(z0, y0):
+    props = _flat_in_y_props(z0, y0)
+
+    flat, block = props.loc[1], props.loc[2]
+    assert flat["minor_axis_um"] == 0.0
+    assert np.isnan(flat["elongation"]), "a one-voxel-thick object has no minor axis"
+    assert flat["major_axis_um"] > 0
+    assert np.isfinite(block["elongation"]) and 1.0 < block["elongation"] < 10.0
+
+
+def test_object_shape_does_not_depend_on_where_it_sits():
+    cols = ["major_axis_um", "minor_axis_um", "elongation"]
+    near, far = _flat_in_y_props(0, 0), _flat_in_y_props(68, 100)
+    np.testing.assert_allclose(near.loc[2, cols].to_numpy(float), far.loc[2, cols].to_numpy(float), rtol=1e-9)
+    np.testing.assert_allclose(near.loc[1, cols[:2]].to_numpy(float), far.loc[1, cols[:2]].to_numpy(float), rtol=1e-9)
+
+
 def test_uncalibrated_scene_omits_physical_shape_columns(tmp_path):
     struct = np.zeros((4, 12, 12), np.uint8)
     struct[0, 1, 1:3] = 1
