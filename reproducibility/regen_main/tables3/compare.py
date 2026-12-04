@@ -91,7 +91,7 @@ ARCHIVE = {
     ),
 }
 # main d41ef7154 on the published masks via `bfs batch --stages track` (Fig 5 guide, arm pubmasks_main_d41).
-D41_PUBMASKS = repro_settings.resolve(  # on VAST: Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/BFS_repro_runs
+D41_PUBMASKS = repro_settings.resolve(  # on VAST: BFS_paper_2026_not_released/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/BFS_repro_runs
     "/mnt/d/BFS_repro_runs/lattice_pubmasks/tracked/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked/"
     "stitched_with_metadata_S0/tracking_data.json"
 )
