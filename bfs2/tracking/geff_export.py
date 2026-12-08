@@ -190,6 +190,23 @@ def _resolve_parent_node(
     return node_by_key.get((int(last.get("timepoint", 0)), int(last.get("object_id", last.get("label_id", 0)))))
 
 
+def _order_props_metadata(store: Path) -> None:
+    """Rewrite a geff store's metadata with its property entries in name order.
+
+    geff collects a graph's property names in a set, so the order of ``node_props_metadata``
+    and ``edge_props_metadata`` followed Python's hash seed: two runs of one tracking result
+    wrote attribute files that differed in bytes and in nothing else.
+    """
+    import zarr
+
+    group = zarr.open_group(str(store), mode="r+")
+    meta = dict(group.attrs["geff"])
+    for key in ("node_props_metadata", "edge_props_metadata"):
+        if isinstance(meta.get(key), dict):
+            meta[key] = dict(sorted(meta[key].items()))
+    group.attrs["geff"] = meta
+
+
 def write_geff(
     tracking_data: dict,
     output_path: str | Path,
@@ -253,6 +270,7 @@ def write_geff(
         scaled_units=scaled_units,
         overwrite=overwrite,
     )
+    _order_props_metadata(output_path)
     logger.info(
         f"Wrote geff tracking graph ({graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges) to {output_path}"
     )
