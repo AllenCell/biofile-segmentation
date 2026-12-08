@@ -1102,15 +1102,20 @@ def _compute_sizeshape_3d_gpu(
         cp.minimum.at(xmin_all, lab_p, xf_p)
         cp.maximum.at(xmax_all, lab_p, xf_p)
 
-        sum_z_all += cp.bincount(lab_p, weights=zf_p, minlength=max_label + 1)
-        sum_y_all += cp.bincount(lab_p, weights=yf_p, minlength=max_label + 1)
-        sum_x_all += cp.bincount(lab_p, weights=xf_p, minlength=max_label + 1)
-        sum_zz_all += cp.bincount(lab_p, weights=zf_p * zf_p, minlength=max_label + 1)
-        sum_yy_all += cp.bincount(lab_p, weights=yf_p * yf_p, minlength=max_label + 1)
-        sum_xx_all += cp.bincount(lab_p, weights=xf_p * xf_p, minlength=max_label + 1)
-        sum_zy_all += cp.bincount(lab_p, weights=zf_p * yf_p, minlength=max_label + 1)
-        sum_zx_all += cp.bincount(lab_p, weights=zf_p * xf_p, minlength=max_label + 1)
-        sum_yx_all += cp.bincount(lab_p, weights=yf_p * xf_p, minlength=max_label + 1)
+        # The moments are taken in float64. A float32 product of two coordinates above
+        # 4096 needs more than its 24-bit mantissa, and the rounding survives the
+        # E[y^2] - cy^2 subtraction below: an object at y = 10000 lost 28% of its
+        # minor axis.
+        zd, yd, xd = (a.astype(cp.float64) for a in (zf_p, yf_p, xf_p))
+        sum_z_all += cp.bincount(lab_p, weights=zd, minlength=max_label + 1)
+        sum_y_all += cp.bincount(lab_p, weights=yd, minlength=max_label + 1)
+        sum_x_all += cp.bincount(lab_p, weights=xd, minlength=max_label + 1)
+        sum_zz_all += cp.bincount(lab_p, weights=zd * zd, minlength=max_label + 1)
+        sum_yy_all += cp.bincount(lab_p, weights=yd * yd, minlength=max_label + 1)
+        sum_xx_all += cp.bincount(lab_p, weights=xd * xd, minlength=max_label + 1)
+        sum_zy_all += cp.bincount(lab_p, weights=zd * yd, minlength=max_label + 1)
+        sum_zx_all += cp.bincount(lab_p, weights=zd * xd, minlength=max_label + 1)
+        sum_yx_all += cp.bincount(lab_p, weights=yd * xd, minlength=max_label + 1)
 
     zmin = zmin_all[unique_labels].astype(cp.float64)
     zmax = zmax_all[unique_labels].astype(cp.float64)
