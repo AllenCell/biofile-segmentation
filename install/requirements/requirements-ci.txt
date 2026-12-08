@@ -87,7 +87,7 @@ dash==4.5.2
 # draggable/resizable panel grid). Pure-Python, importable headless so CI can
 # test the analytics helpers. Pins track install/requirements/locked/* — the
 # uv-resolved versions the app is built against.
-dash-mantine-components==3.0.0
+dash-mantine-components==3.1.0
 dash-iconify==0.1.2
 dash-ag-grid==35.3.0
 dash-dynamic-grid-layout==0.1.3
