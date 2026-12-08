@@ -5,6 +5,21 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.44.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.3...v2.44.4) (2026-12-08)
+
+
+### Fixed
+
+* **reproducibility:** follow the two archive folders renamed out of Users/derekt ([#972](https://github.com/AllenCell/biofile-segmentation/issues/972)) ([efef24c](https://github.com/AllenCell/biofile-segmentation/commit/efef24c4c6907be4458233651cc63b322268644b))
+* **reproducibility:** take moved raw URLs from the bucket listing, not FMS metadata ([#971](https://github.com/AllenCell/biofile-segmentation/issues/971)) ([2832b54](https://github.com/AllenCell/biofile-segmentation/commit/2832b54a4879a70acf9eb3bcefaf6b49a514f1f7))
+* skip-if-exists no longer passes over a partly finished tracking or segmentation stage ([#969](https://github.com/AllenCell/biofile-segmentation/issues/969)) ([97b42dd](https://github.com/AllenCell/biofile-segmentation/commit/97b42ddb9166cc1939a0f71a58c78145f9b6e1b2))
+
+
+### Documentation
+
+* bring README and docs up to v2.44.2 and keep the version and counts in step ([#964](https://github.com/AllenCell/biofile-segmentation/issues/964)) ([3e9e519](https://github.com/AllenCell/biofile-segmentation/commit/3e9e5190f2336205505e8a111a99a8694bbb8037))
+* **workflows:** regenerate HTML [skip ci] ([4036c90](https://github.com/AllenCell/biofile-segmentation/commit/4036c90aa08ffe164442896dbba739efb9472f90))
+
 ## [2.44.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.2...v2.44.3) (2026-12-06)
 
 
