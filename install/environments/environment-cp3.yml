@@ -47,7 +47,7 @@ dependencies:
       - bioio-nd2>=1.6
       # CZI via pylibczirw (LGPL). The bioio-czi plugin is GPL-3.0 and is
       # opt-in only: `pip install bfs2[czi]`.
-      - pylibczirw>=6.1.0,<7
+      - pylibczirw>=6.1.0,<8
       - bioio-ome-tiff>=1.4
 
       # TensorRT denoise backend (denoise_use_tensorrt=True). The TRT path

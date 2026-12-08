@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.44.3
+# Third-party software notices — BFS2 2.44.4
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-06  
+Generated: 2026-12-08  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=0e684cc2b23bf872f02f1287b3c00ab6cd45995bdd8a2a010169adcaf5a89f7f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=99b84d76f37550fb297cc904cedabd384f344a4c27c7bcb6d8f82d4404c43a64 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -18,7 +18,7 @@ These packages are under the GNU Lesser General Public License:
 
 - **fastremap** 1.21.0 — LGPL-3.0
 - **fill_voids** 2.1.2 — LGPL-3.0-or-later
-- **pylibCZIrw** 6.1.0 — GNU Lesser General Public License v3 (LGPLv3)
+- **pylibCZIrw** 7.0.0 — GNU Lesser General Public License v3 (LGPLv3)
 - **PySide6** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 - **PySide6_Addons** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
 - **PySide6_Essentials** 6.12.0 — LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
@@ -109,9 +109,8 @@ release, it will be provided on request.
 
 - cryptography 51.0.1 — <https://github.com/pyca/cryptography>
 
-### BSD (clause count not declared)  (38)
+### BSD (clause count not declared)  (37)
 
-- altair 6.3.0 — declared as "BSD License" — <https://github.com/vega/altair>
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
 - bioio 4.0.1 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
 - bioio-base 4.0.3 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
@@ -165,8 +164,9 @@ release, it will be provided on request.
 
 - llvmlite 0.50.0 — <https://github.com/numba/llvmlite>
 
-### BSD-3-Clause  (60)
+### BSD-3-Clause  (61)
 
+- altair 6.4.0 — <https://github.com/vega/altair>
 - app-model 0.5.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/app-model>
 - click 8.5.1 — <https://github.com/pallets/click/>
 - cloudpickle 3.1.3 — <https://github.com/cloudpipe/cloudpickle>
@@ -176,8 +176,8 @@ release, it will be provided on request.
 - Flask 3.1.3 — <https://github.com/pallets/flask/>
 - flexparser 0.4 — <https://github.com/hgrecco/flexparser>
 - fsspec 2026.9.0 — <https://github.com/fsspec/filesystem_spec>
-- httpcore2 2.18.0 — <https://github.com/pydantic/httpx2>
-- httpx2 2.18.0 — <https://github.com/pydantic/httpx2>
+- httpcore2 2.18.1 — <https://github.com/pydantic/httpx2>
+- httpx2 2.18.1 — <https://github.com/pydantic/httpx2>
 - idna 3.21 — <https://github.com/kjd/idna>
 - imagecodecs 2026.11.11 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
@@ -222,7 +222,7 @@ release, it will be provided on request.
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
 - tifffile 2026.11.26 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
-- uvicorn 0.55.0 — <https://uvicorn.dev/>
+- uvicorn 0.56.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
 - websockets 17.4 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
@@ -251,7 +251,7 @@ release, it will be provided on request.
 ### LGPL-3.0 (only-or-later not declared)  (2)
 
 - fastremap 1.21.0 — declared as "LGPL-3.0" — <https://github.com/seung-lab/fastremap>
-- pylibCZIrw 6.1.0 — declared as "GNU Lesser General Public License v3 (LGPLv3)"
+- pylibCZIrw 7.0.0 — declared as "GNU Lesser General Public License v3 (LGPLv3)"
 
 ### LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only  (6)
 
@@ -363,7 +363,7 @@ release, it will be provided on request.
 - validators 0.36.0 — <https://python-validators.github.io/validators>
 - wcwidth 0.9.6 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
-- xmltodict 1.0.6 — <https://github.com/martinblech/xmltodict>
+- xmltodict 1.1.0 — <https://github.com/martinblech/xmltodict>
 - xsdata 26.11.1 — <https://github.com/tefra/xsdata>
 - zarr 3.4.2 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.2 — <https://github.com/jaraco/zipp>
@@ -1362,7 +1362,7 @@ Apache License
    limitations under the License.
 ```
 
-### altair 6.3.0 — licenses/LICENSE
+### altair 6.4.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2015-2025, Vega-Altair Developers
@@ -6248,7 +6248,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### httpcore2 2.18.0 — licenses/LICENSE.md
+### httpcore2 2.18.1 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6281,7 +6281,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### httpx2 2.18.0 — licenses/LICENSE.md
+### httpx2 2.18.1 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -27882,7 +27882,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pylibCZIrw 6.1.0 — licenses/COPYING
+### pylibCZIrw 7.0.0 — licenses/COPYING
 
 ```text
                     GNU GENERAL PUBLIC LICENSE
@@ -28561,7 +28561,7 @@ Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
 ```
 
-### pylibCZIrw 6.1.0 — licenses/COPYING.LESSER
+### pylibCZIrw 7.0.0 — licenses/COPYING.LESSER
 
 ```text
                    GNU LESSER GENERAL PUBLIC LICENSE
@@ -28731,7 +28731,7 @@ permanent authorization for you to choose that version for the
 Library.
 ```
 
-### pylibCZIrw 6.1.0 — licenses/NOTICE.txt
+### pylibCZIrw 7.0.0 — licenses/NOTICE.txt
 
 ```text
 pylibCZIrw Package
@@ -40458,7 +40458,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### uvicorn 0.55.0 — licenses/LICENSE.md
+### uvicorn 0.56.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).
@@ -41233,7 +41233,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xmltodict 1.0.6 — licenses/LICENSE
+### xmltodict 1.1.0 — licenses/LICENSE
 
 ```text
 Copyright (C) 2012 Martin Blech and individual contributors.

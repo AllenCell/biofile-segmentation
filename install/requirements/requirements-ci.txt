@@ -35,7 +35,7 @@ tifffile==2026.11.26
 imagecodecs==2026.11.11
 ImageIO==2.38.2
 nd2==0.12.1
-pylibCZIrw==6.1.0
+pylibCZIrw==7.0.0
 roifile==2026.11.6
 
 # Zarr and OME support
@@ -76,7 +76,7 @@ fire==0.7.1
 # Service + analytics runtime deps for critical endpoint tests
 fastapi==0.165.2
 opentelemetry-api==1.45.3
-uvicorn==0.55.0
+uvicorn==0.56.0
 duckdb==2.0.1
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
