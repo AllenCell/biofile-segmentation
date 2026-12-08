@@ -111,8 +111,6 @@ track_profile,auto,track,"Tracking profile for this dataset. auto: when tracking
 track_method,overlap,track,"Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only one implemented; hungarian and hybrid are older names for it and run the same matcher"
 track_search_radius,auto,track,Search radius (auto or pixels)
 track_search_radius_um,25.0,track,Search radius in micrometers (physical units)
-track_max_gap_dist,100.0,track,Max gap closing distance (pixels)
-track_max_gap_dist_um,50.0,track,Max gap closing distance in micrometers (physical units)
 track_physical_units,False,track,Use physical units (µm) instead of pixels
 track_masks_folder,,track,Input mask folder for tracking
 track_mask_channel_index,,track,Channel index filter for selected tracking mask source

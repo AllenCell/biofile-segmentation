@@ -446,7 +446,6 @@ class TestMaskStatistics:
         assert stats.sample_files == 0
         assert stats.total_objects == 0
         assert stats.recommended_search_radius == 20.0
-        assert stats.recommended_max_gap_distance == 40.0
         assert stats.is_3d is False
         assert stats.mask_shape == ()
         assert stats.volume_percentiles == {}

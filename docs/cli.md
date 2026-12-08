@@ -355,7 +355,7 @@ bfs pipeline \
   --seg-enable-merged true \
   --feat-channels 0,1 \
   --feature-output-format parquet \
-  --track-method hybrid \
+  --track-method overlap \
   --track-search-radius auto \
   --track-physical-units true \
   --track-search-radius-um 25.0 \
@@ -603,10 +603,9 @@ bfs track \
   --masks-dir /analysis/experiment_001/segmented/Raw_Crop_3d_flows \
   --output-dir /analysis/experiment_001 \
   --channel 1 \
-  --track-method hybrid \
+  --track-method overlap \
   --track-search-radius auto \
   --track-search-radius-um 25.0 \
-  --track-max-gap-dist-um 50.0 \
   --track-physical-units true \
   --track-gap-closing true \
   --track-gap-frames 2 \

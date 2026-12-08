@@ -53,7 +53,7 @@ from bfs2.utils.trt_build_policy import SEG_BATCH_ATTR, fit_seg_batch_size
 from bfs2.utils.trt_cache import shared_trt_cache_dir
 from bfs2.utils.xp import free_gpu_memory
 
-from . import band_run3d, memfix, ooc
+from . import band_run3d, memfix, network_progress, ooc
 from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 from .channel_utils import (
     create_composite_image,
@@ -2739,7 +2739,7 @@ def _run_segmentation_ooc(
         if model is None:
             raise RuntimeError(f"No {role} Cellpose model available for device {device} (seg_memfix ooc)")
         try:
-            with bind_gpu_device(device):
+            with bind_gpu_device(device), network_progress.scope("cells" if role == "cyto" else "nuclei"):
                 yield model
         finally:
             if given is None:
@@ -4470,8 +4470,11 @@ def run_segmentation(
                     if nuc_model is None:
                         raise RuntimeError(f"No nuclei model for device {gpu_device}")
                     try:
-                        with performance_timer(
-                            "nuclei_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                        with (
+                            performance_timer(
+                                "nuclei_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                            ),
+                            network_progress.scope("nuclei"),
                         ):
                             if seg_method == "2d_stitched":
                                 masks, _, _ = eval_2d_stitched(
@@ -4520,8 +4523,11 @@ def run_segmentation(
                     try:
                         # H4: cyto inference method follows seg_cell_method (cell_method),
                         # not the nuclei seg_method.
-                        with performance_timer(
-                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=cell_method
+                        with (
+                            performance_timer(
+                                "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=cell_method
+                            ),
+                            network_progress.scope("cells"),
                         ):
                             if cell_method == "2d_stitched":
                                 masks, _, _ = eval_2d_stitched(
@@ -4597,8 +4603,11 @@ def run_segmentation(
         # Run Cellpose segmentation (skip if parallel inference already completed)
         if not _parallel_inference_completed:
             try:
-                with performance_timer(
-                    "nuclei_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                with (
+                    performance_timer(
+                        "nuclei_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                    ),
+                    network_progress.scope("nuclei"),
                 ):
                     if seg_method == "2d_stitched":
                         nuclei_masks, _, _ = eval_2d_stitched(
@@ -4967,8 +4976,11 @@ def run_segmentation(
                     try:
                         # H4: cyto inference method follows seg_cell_method (cell_method),
                         # not the nuclei seg_method.
-                        with performance_timer(
-                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=cell_method
+                        with (
+                            performance_timer(
+                                "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=cell_method
+                            ),
+                            network_progress.scope("cells"),
                         ):
                             if cell_method == "2d_stitched":
                                 cyto_masks, _, _ = eval_2d_stitched(

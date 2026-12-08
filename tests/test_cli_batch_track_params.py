@@ -5,8 +5,8 @@ Four asymmetries broke `bfs batch --stages track` on projects the GUI tracks fin
 - the mask channel filter ignored `lf_nuclei_channel_index`, so label-free masks
   (written as `_C{n_real_channels}_cp_masks.tif`) were filtered on the fluorescence
   index and `run_tracking` found no masks at all;
-- blank `track_max_gap_dist` / `track_max_gap_dist_um` / `track_search_radius_um`
-  cells raised instead of falling back to the `TrackingRequest` default;
+- a blank `track_search_radius_um` cell raised instead of falling back to the GUI's
+  25 µm;
 - `track_physical_units` must keep requiring `voxel_xy_um` while tolerating a blank
   `voxel_z_um`, matching the GUI — requiring both aborted configs the GUI runs fine,
   and `request.voxel_z_um` is left as `None`;
@@ -102,33 +102,15 @@ def test_explicit_track_mask_channel_index_wins_over_label_free(tmp_path):
 
 
 @pytest.mark.unit
-def test_blank_track_max_gap_dist_falls_back_to_the_request_default(tmp_path):
-    from bfs2.types.requests import TrackingRequest
-
+def test_blank_physical_unit_search_radius_falls_back_to_the_gui_default(tmp_path):
+    """A blank µm cell uses the GUI's 25 µm."""
     project, variant = _segmented_tree(tmp_path, "Raw_Denoised_3d_flows")
-    params = _track_params(tmp_path, track_max_gap_dist="")
+    params = _track_params(tmp_path, track_physical_units="True", track_search_radius_um="")
 
     captured = _run_track(project, variant, params)
 
-    assert captured["request"].max_gap_distance == TrackingRequest(output_dir=project).max_gap_distance
-
-
-@pytest.mark.unit
-def test_blank_physical_unit_distances_fall_back_to_the_gui_defaults(tmp_path):
-    """Blank µm cells use the GUI's 25/50 µm, not the pixel-domain request defaults."""
-    project, variant = _segmented_tree(tmp_path, "Raw_Denoised_3d_flows")
-    params = _track_params(
-        tmp_path,
-        track_physical_units="True",
-        track_search_radius_um="",
-        track_max_gap_dist_um="",
-    )
-
-    captured = _run_track(project, variant, params)
-
-    # pages/track.py falls back to 25.0 µm / 50.0 µm; voxel_xy_um is 0.1 here.
+    # pages/track.py falls back to 25.0 µm; voxel_xy_um is 0.1 here.
     assert captured["request"].search_radius == pytest.approx(25.0 / 0.1)
-    assert captured["request"].max_gap_distance == pytest.approx(50.0 / 0.1)
 
 
 @pytest.mark.unit

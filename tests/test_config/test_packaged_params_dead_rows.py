@@ -37,6 +37,8 @@ _DEAD_ROWS = (
     "seg_input_channel_handling",
     "seg_input_channel_axis",
     "seg_composite_channel_axis",
+    "track_max_gap_dist",
+    "track_max_gap_dist_um",
 )
 
 

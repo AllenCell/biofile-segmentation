@@ -7145,11 +7145,6 @@ class BFS2CLI:
                 optional_param_float("voxel_z_um")
                 use_physical_units = optional_param_bool("track_physical_units", default=False)
 
-                # track_defaults is only used to read scalar field defaults; pass
-                # the real track_output_dir so BaseRequest's absolute-path validation
-                # doesn't reject the placeholder.
-                track_defaults = TrackingRequest(output_dir=track_output_dir)
-
                 # Declared across both arms: the pixel branch can assign the
                 # "auto" sentinel, the physical-units branch only a float.
                 search_radius: float | str
@@ -7158,21 +7153,14 @@ class BFS2CLI:
                         raise ValueError(
                             "track_physical_units is enabled, but voxel_xy_um is missing from processing_parameters.csv."
                         )
-                    # Blank-cell fallbacks are the GUI's (pages/track.py), not the
-                    # TrackingRequest defaults: those are pixel-domain, so reusing
-                    # max_gap_distance=100.0 here would divide a pixel count by
-                    # voxel_xy_um and silently double the gate.
+                    # A blank cell falls back to the GUI's 25 um (pages/track.py).
                     search_radius = optional_param_float("track_search_radius_um", default=25.0) / voxel_xy_um
-                    max_gap_distance = optional_param_float("track_max_gap_dist_um", default=50.0) / voxel_xy_um
                 else:
                     search_radius_raw = require_param("track_search_radius")
                     if search_radius_raw.lower() == "auto":
                         search_radius = "auto"
                     else:
                         search_radius = require_param_float("track_search_radius")
-                    max_gap_distance = optional_param_float(
-                        "track_max_gap_dist", default=track_defaults.max_gap_distance
-                    )
                 # z_scale is derived from voxel_z_um/voxel_xy_um when
                 # anisotropy_ratio is blank, and raises if sampling is undefined
                 # — never a silent isotropic (z_scale=1) fallback on 3D data.
@@ -7209,9 +7197,9 @@ class BFS2CLI:
                 # Values batch resolves itself, which the CSV cannot express: the
                 # segmentation-variant masks dir, this run's scene selection, and the
                 # channel/search-radius the surrounding code already computed. The
-                # adapter agrees with batch on search_radius and max_displacement in
-                # both the pixel and physical-units branches (verified), so these are
-                # re-applied for provenance rather than to change the value.
+                # adapter agrees with batch on search_radius in both the pixel and
+                # physical-units branches (verified), so it is re-applied for
+                # provenance rather than to change the value.
                 tracking_request = dataclasses.replace(
                     tracking_request,
                     masks_dir=masks_dir,
@@ -7220,7 +7208,6 @@ class BFS2CLI:
                     use_gpu=bool(gpu) and bool(tracking_request.use_gpu),
                     nuclei_channel_index=track_mask_channel_index,
                     search_radius=search_radius,
-                    max_displacement=max_gap_distance,
                     skip_existing=track_skip_existing,
                     selected_scene_keys=selected_scene_keys,
                     # Computed from THIS run's classification output; the adapter can only

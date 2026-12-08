@@ -507,8 +507,6 @@ track_mask_channel_index,,track,Channel index filter for selected tracking mask 
 track_masks_folder,,track,Input mask folder for tracking
 track_max_displacement,0.0,track,Maximum total displacement (0=unlimited)
 track_max_gap,3,track,Maximum gap length
-track_max_gap_dist,100.0,track,Max gap closing distance (pixels)
-track_max_gap_dist_um,50.0,track,Max gap closing distance in micrometers (physical units)
 track_max_gap_frac,0.2,track,Max fraction of track that can be gaps
 track_max_jump_factor,1.8,track,Max jump multiplier for search radius
 track_max_length,0,track,Maximum track length (0=unlimited)

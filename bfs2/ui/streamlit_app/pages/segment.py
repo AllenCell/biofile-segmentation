@@ -8,8 +8,9 @@ ROI detection, object filtering, merged nuclei detection, and custom model suppo
 from __future__ import annotations
 
 import logging
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +21,9 @@ import streamlit as st
 
 from bfs2.config.param_resolution import label_free_channel_indices
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
+from bfs2.segmentation import network_progress
 from bfs2.segmentation.channel_utils import nuclei_mask_stem
+from bfs2.segmentation.network_progress import NetworkProgress
 from bfs2.types.requests import TILE_GRIDS
 from bfs2.utils.folder_naming import (
     AUTO_INPUT_SOURCE,
@@ -3653,14 +3656,17 @@ def run_segmentation_action(params: dict):
 
         Everything the page used to draw goes through ``job``; whatever the
         page needs after the fact comes back in the result dict. While it runs,
-        segmentation milestones from the log are shown on the job panel.
+        segmentation milestones from the log, and how far the network passes
+        over the volume in hand are, are shown on the job panel.
         """
         phase_mirror = _SegmentationPhaseMirror(job)
         segmentation_logger = logging.getLogger("bfs2.segmentation")
         segmentation_logger.addHandler(phase_mirror)
+        network_progress.add_listener(phase_mirror.network_progress)
         try:
             return _segmentation_worker_body(job)
         finally:
+            network_progress.remove_listener(phase_mirror.network_progress)
             segmentation_logger.removeHandler(phase_mirror)
 
     def _segmentation_worker_body(job: JobState) -> dict:
@@ -3792,17 +3798,60 @@ _SEGMENTATION_PHASES: tuple[tuple[str, str], ...] = (
 _PHASE_SEPARATOR = " — "
 
 
+def network_status_text(runs: Iterable[NetworkProgress]) -> str:
+    """One line for the evaluations in flight, nuclei first: each compartment's tiles through the network.
+
+    A compartment whose network passes are all done is building its masks. Several volumes of one
+    compartment (parallel timepoints) are added up, so the line stays one statement per compartment.
+    """
+    by_label: dict[str, list[NetworkProgress]] = {}
+    for run in runs:
+        by_label.setdefault(run.label, []).append(run)
+    parts = []
+    for label in sorted(by_label, key=lambda name: (name != "nuclei", name)):
+        running = [run for run in by_label[label] if run.done < run.total]
+        if not running:
+            parts.append(f"{label}: building masks")
+            continue
+        combined = NetworkProgress(label, sum(run.done for run in running), sum(run.total for run in running))
+        volumes = f", {len(running)} volumes" if len(running) > 1 else ""
+        parts.append(f"{label}: network {combined.percent}% ({combined.done:,} of {combined.total:,} tiles{volumes})")
+    return "; ".join(parts)
+
+
 class _SegmentationPhaseMirror(logging.Handler):
-    """Copies segmentation milestones from the log into ``job.current`` while the job runs."""
+    """Keeps ``job.current`` on what the segmentation is doing while the job runs.
+
+    Milestones come from the log (:data:`_SEGMENTATION_PHASES`); how far the network passes over a
+    volume are comes from :mod:`bfs2.segmentation.network_progress`, about once a second, so the
+    panel keeps moving through the minutes one volume takes.
+    """
 
     def __init__(self, job: JobState) -> None:
         super().__init__(logging.INFO)
         self.job = job
+        self._runs: dict[object, NetworkProgress] = {}
+        self._runs_lock = threading.Lock()  # nuclei and cells report from two threads
+
+    def _shares_the_process(self) -> bool:
+        # Neither a log record nor a network pass names a job, and the inference threads they come
+        # from are shared, so with two segmentation jobs running (two projects) neither can tell
+        # whose it is.
+        mirrors = [
+            h for h in logging.getLogger("bfs2.segmentation").handlers if isinstance(h, _SegmentationPhaseMirror)
+        ]
+        return len(mirrors) > 1
+
+    def _show(self, label: str) -> None:
+        def amended(current: str) -> str:
+            base = (current or "").split(_PHASE_SEPARATOR)[0]
+            return f"{base}{_PHASE_SEPARATOR}{label}" if base and label else base or label
+
+        # In one step: a file that finishes on another thread meanwhile changes the text this is built on.
+        self.job.amend_current(amended)
 
     def emit(self, record: logging.LogRecord) -> None:
-        # A record names no job, and the inference threads that log these milestones are shared, so
-        # with two segmentation jobs running (two projects) neither can tell whose milestone it is.
-        if sum(isinstance(h, _SegmentationPhaseMirror) for h in logging.getLogger("bfs2.segmentation").handlers) > 1:
+        if self._shares_the_process():
             return
         try:
             message = record.getMessage()
@@ -3810,9 +3859,20 @@ class _SegmentationPhaseMirror(logging.Handler):
             return
         for prefix, label in _SEGMENTATION_PHASES:
             if message.startswith(prefix):
-                base = (self.job.current or "").split(_PHASE_SEPARATOR)[0]
-                self.job.update(current=f"{base}{_PHASE_SEPARATOR}{label}" if base else label)
+                self._show(label)
                 return
+
+    def network_progress(self, key: object, progress: NetworkProgress | None) -> None:
+        """A :mod:`network_progress` listener, called on the inference threads: no Streamlit calls in here."""
+        with self._runs_lock:
+            if progress is not None:
+                self._runs[key] = progress
+            elif self._runs.pop(key, None) is None:
+                return  # an evaluation that reported no network pass: the milestone on show stays
+            # Kept up to date even while another job shares the process (nothing is shown then), so
+            # an evaluation that ends meanwhile is not still on the panel once this job is alone again.
+            if not self._shares_the_process():
+                self._show(network_status_text(self._runs.values()))
 
 
 def _preload_model_cache(params: dict, devices: list, use_gpu: bool, slots_per_device: int):

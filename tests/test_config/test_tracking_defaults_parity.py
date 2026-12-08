@@ -99,7 +99,7 @@ def test_run_tracking_getattr_fallbacks_are_the_dataclass_defaults():
         try:
             value = ast.literal_eval(fallback)
         except ValueError:
-            continue  # computed fallback (e.g. request.max_displacement)
+            continue  # computed fallback, not a literal
         if field.value == "gpu_slots_per_device":
             continue  # resolved slot count, see NOT_DEFAULTS
         if value != DATACLASS[field.value]:

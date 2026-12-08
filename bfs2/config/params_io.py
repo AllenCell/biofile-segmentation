@@ -334,6 +334,8 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
     # re-save, so migration must remove the stale rows too.
     obsolete_to_remove = {
         "track_max_tracking_distance",
+        "track_max_gap_dist",
+        "track_max_gap_dist_um",
         "track_save_visualization",
         "track_save_data",
         "track_save_csv",

@@ -608,8 +608,6 @@ def collect_track_widgets() -> dict[str, str]:
         "track_method",
         "track_search_radius",
         "track_search_radius_um",
-        "track_max_gap_dist",
-        "track_max_gap_dist_um",
         "track_physical_units",
         "track_masks_folder",
         "track_mask_channel_index",

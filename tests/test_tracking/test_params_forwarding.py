@@ -102,17 +102,6 @@ def test_physical_units_without_voxel_size_is_refused(request_for):
 
 
 @pytest.mark.unit
-def test_gap_distance_uses_the_um_value_only_in_physical_mode(request_for):
-    """Test that the pixel default is not divided by the voxel size.
-
-    Reusing the pixel-domain default (100 px) in physical mode would divide a
-    pixel count by 0.145 and inflate the gate ~7x.
-    """
-    assert request_for(track_max_gap_dist_um="50.0").max_gap_distance == pytest.approx(50.0 / 0.145)
-    assert request_for(track_physical_units="False", track_max_gap_dist="100").max_gap_distance == pytest.approx(100.0)
-
-
-@pytest.mark.unit
 def test_execution_and_io_knobs_are_forwarded(request_for):
     """Test that worker counts and output format are not silently defaulted."""
     request = request_for(track_workers="12", track_chunk_frames="7", track_output_format="csv")
@@ -160,7 +149,6 @@ def test_batch_supplies_only_run_scoped_fields_itself(request_for):
         "output_dir",  # this run's tracking output
         "nuclei_channel_index",  # resolved with GUI precedence from several keys
         "search_radius",  # computed in the pixel/physical-units branch above
-        "max_displacement",  # same branch
         "skip_existing",  # combined with the CLI --force flag
         "selected_scene_keys",  # which scenes THIS run covers
         "phenotype_split_predictions",  # path to THIS run's classification output

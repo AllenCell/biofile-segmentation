@@ -380,3 +380,27 @@ def test_migrate_heals_dead_registered_rows(tmp_path):
         assert key not in params, f"{key} survived migration"
     # the live canonical sibling survives migration with its value intact
     assert params["pipeline_selected_scenes"] == "scene-1"
+
+
+@pytest.mark.unit
+def test_migrate_drops_the_dead_gap_distance_rows(tmp_path):
+    """track_max_gap_dist / track_max_gap_dist_um reached no tracking code (gap closing gates
+    on the search radius), so an old project CSV loses both rows on migrate."""
+    from bfs2.config.params_io import load_params_csv, migrate_params_csv, save_params_csv
+
+    csv_path = tmp_path / "old.csv"
+    save_params_csv(
+        csv_path,
+        [
+            {"Parameter": "track_max_gap_dist", "Value": "100.0", "Stage": "track", "Description": ""},
+            {"Parameter": "track_max_gap_dist_um", "Value": "50.0", "Stage": "track", "Description": ""},
+            {"Parameter": "track_max_gap_frac", "Value": "0.4", "Stage": "track", "Description": ""},
+        ],
+        backup=False,
+    )
+    migrate_params_csv(csv_path)
+    params = load_params_csv(csv_path)
+    assert "track_max_gap_dist" not in params
+    assert "track_max_gap_dist_um" not in params
+    # the live row beside them keeps its value
+    assert params["track_max_gap_frac"] == "0.4"

@@ -211,6 +211,9 @@ _TRACK_PHANTOM_KEYS = [
     "track_debug_mode",
     "track_async_io",
     "track_io_workers",
+    # Gap-distance rows no tracking code read: gap closing gates on the search radius.
+    "track_max_gap_dist",
+    "track_max_gap_dist_um",
 ]
 
 

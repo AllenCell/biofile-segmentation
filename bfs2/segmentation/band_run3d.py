@@ -132,7 +132,7 @@ from typing import Any
 
 import numpy as np
 
-from bfs2.segmentation import memfix
+from bfs2.segmentation import memfix, network_progress
 from bfs2.types.requests import TILE_GRIDS, TileGrid, as_literal
 from bfs2.utils.wsl import is_wsl
 
@@ -676,7 +676,16 @@ class _PlaneJob:
 class _Batcher:
     """Runs tiles through the network in batches shaped by ``policy`` (see the module docstring)."""
 
-    def __init__(self, net: Any, batch_size: int, policy: str, nchan: int, bsize: int, stats: dict[str, int]):
+    def __init__(
+        self,
+        net: Any,
+        batch_size: int,
+        policy: str,
+        nchan: int,
+        bsize: int,
+        stats: dict[str, int],
+        progress: network_progress.Tracker | None = None,
+    ):
         self.net = net
         self.batch_size = batch_size
         self.policy = policy
@@ -686,6 +695,7 @@ class _Batcher:
         self.cap = batch_size
         self.slotted = False
         self.stats = stats
+        self.progress = progress
 
     def add(self, tile: np.ndarray, job: _PlaneJob, i: int, size: int, slot: int, batch_id: tuple[int, int]) -> None:
         key: object
@@ -717,6 +727,8 @@ class _Batcher:
         self.stats["slotted_forwards"] += int(self.slotted)
         self.stats["tiles"] += len(self.pending)
         self.stats["padding_tiles"] += n - len(self.pending)
+        if self.progress is not None:
+            self.progress.advance(len(self.pending))
         pending, self.pending = self.pending, []
         for job, i, s in pending:
             job.put(i, y[s])
@@ -1060,6 +1072,22 @@ def _new_stats() -> dict[str, int]:
     }
 
 
+def _plan_tiles(plan: Sequence[Block], g: _Grids, z: Range) -> int:
+    """The tiles :func:`_run_blocks` runs for ``plan``: every block's YX, ZY and ZX planes times their selected tiles."""
+
+    def n(r: Range) -> int:
+        return r[1] - r[0]
+
+    total = 0
+    for y, xs in plan:
+        for x in xs:
+            geo = _geometry(y, x, g)
+            total += n(z) * n(geo.yx_rows) * n(geo.yx_cols)
+            total += n(y) * n(g.zy[0].all) * n(geo.zy_cols)
+            total += n(x) * n(g.zx[0].all) * n(geo.zx_cols)
+    return total
+
+
 def _run_plane(
     batcher: _Batcher,
     src: np.ndarray,
@@ -1155,7 +1183,8 @@ def _run_blocks(
     n_planes = (Lz, Ly, Lx)
     ntiles = [len(a.starts) * len(b.starts) for a, b in (g.yx, g.zy, g.zx)]
     stats["cellpose_tiles"] += sum(n * t for n, t in zip(n_planes, ntiles, strict=True))
-    batcher = _Batcher(net, batch_size, batch_policy, nchan, bsize, stats)
+    progress = network_progress.Tracker(_plan_tiles(plan, g, (z0, z1)))
+    batcher = _Batcher(net, batch_size, batch_policy, nchan, bsize, stats, progress)
 
     def info(p: int, plane: int) -> Callable[[int], tuple[int, int, tuple[int, int]]]:
         return lambda t: cellpose_batch_of(plane, t, n_planes[p], ntiles[p], batch_size)
@@ -1756,7 +1785,8 @@ def run_net_2d_anchored(
         h0 = w0 = 0
         rows, cols, plane_y, plane_x = (0, y1 - y0), (0, x1 - x0), slice(y0, y1), slice(x0, x1)
     st = _new_stats() if stats is None else stats
-    batcher = _Batcher(model.net, batch_size, "full", x.shape[3], bsize, st)
+    progress = network_progress.Tracker((z1 - z0) * len(ay.starts) * len(ax.starts))
+    batcher = _Batcher(model.net, batch_size, "full", x.shape[3], bsize, st, progress)
     out = np.zeros((3, z1 - z0, y1 - y0, x1 - x0), np.float32)
 
     for z in range(z0, z1):
