@@ -33,6 +33,12 @@ repos:
         language: system
         files: ^(bfs2/config/_default_params\.py|scripts/gen_param_docs\.py|docs/BFS2_Parameter_Guide\.md)$
         pass_filenames: false
+      - id: gen-readme-stats
+        name: Check the counts quoted in README and docs
+        entry: python scripts/gen_readme_stats.py --check
+        language: system
+        files: ^(tests/.*\.py|bfs2/config/_default_params\.py|bfs2/plugins/plugin_.*\.py|bfs2/recipe_library/.*/recipe\.json|scripts/gen_readme_stats\.py|README\.md|docs/(index|about|TESTING)\.md)$
+        pass_filenames: false
 
   # Type checking. Runs the project's own mypy over the whole package with the
   # exact flags CI uses (.github/workflows/test.yml), so a green commit here

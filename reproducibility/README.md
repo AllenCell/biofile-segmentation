@@ -27,8 +27,8 @@ The three tiers, as [QUICKSTART.md](QUICKSTART.md#3-every-display-item-three-tie
 **BFS main on 2026-11-12 is `1f79d49aa`.** It is release v2.41.0 (`b41d11e6e`) plus a dependency sync (`825ef3e21`)
 and a docs commit, and neither touches `bfs2/`. Each guide has a section "Status on BFS main 1f79d49aa (2026-11-12)",
 linked from the [index](#figure-index). It gives what the published version was built from, the reruns on main,
-each route's status on that date and what remained. Main has no `reproducibility/` folder until PR #841 merges. To
-run on main, use a main checkout and call this branch's scripts by path.
+each route's status on that date and what remained. Main has had the `reproducibility/` folder since v2.44.0
+(PR #841, merged 2026-12-02). To run on main, use a main checkout and call this folder's scripts by path.
 
 **Three ways to run a BFS step.** Each guide's "Run it yourself" section gives the GUI and headless (`bfs batch`)
 routes. Where the guide has a `bfs batch` step it also gives a Beaker route: the same CSV and file list, run by `bfs
@@ -55,7 +55,7 @@ repository and the workstation drives; their logs are on VAST with the other rec
 
 ### Repositories
 
-- **BFS.** This folder is on branch `feat/reproducibility-workflow` (BFS PR #841).
+- **BFS.** This folder is on BFS main since v2.44.0 (PR #841, from branch `feat/reproducibility-workflow`).
 - **Figures.** [AllenCell/bfs2-paper-figures](https://github.com/AllenCell/bfs2-paper-figures) at
   `fcd6c8ee3e760b5063f4b5e72b7c24b50e1d5b18` (`FIGREPO_COMMIT`, main after its PR #2, 2026-12-01). Its history starts with one root commit,
   `6ecee6540bef611c496cc23df5cb119e4e1c86b0` (the code, the committed data tables, the annotation records and Table S5), and one build

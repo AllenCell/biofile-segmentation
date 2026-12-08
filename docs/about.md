@@ -39,9 +39,12 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - **3D Zernike Moments**: Full Canterakis (1999) implementation with multi-plane projections
 - **Colocalization**: Pearson, Manders, Costes, RWC metrics
 - **GPU Acceleration**: CuPy-based computation with custom CUDA kernels
+- **Image Embeddings**: optional DINOv2 (per field of view or object) and CellDINO-3D (per 3-D object) feature columns
+- **Cell Painting Plates**: plate, well and perturbation columns on every object, and a profiling stage (`bfs profile`)
 
 ### Classification
 - **Multiple Classifiers**: Random forest, gradient boost, SVM, ridge, and logistic regression
+- **Classifier Benchmark**: feature sets (GPU, CellProfiler, embeddings) compared on identical scene-grouped folds (`bfs classifier-benchmark`)
 - **Annotation Tools**: GUI-based Napari annotation widget for interactive cell labeling
 - **Template System**: Predefined classification templates (e.g., mitotic stages)
 
@@ -79,7 +82,20 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 For the per-release changelog see [`docs/CHANGELOG.md`](CHANGELOG.md).
 
-### v2.36.x (Current)
+### v2.44.x highlights
+- PyTorch 2.15.0 (CUDA 13.4, `cu134`, the only GPU build; R580+ drivers), TensorRT 11.4, napari 0.10; torch-tensorrt is not installed until a release supports torch 2.15
+- SubCellSeg as a third structure segmentation engine (v2.44)
+- Reproducibility guides for the BFS paper's figures and tables (`reproducibility/`, v2.44)
+- Label-free input resampled to the model's z spacing, and temporal context (`lf_temporal_context`) (v2.43)
+- Custom Cellpose weights from a URL; Data Viewer view modes, curve fits and batch-effect QC; recipes with full file lists and named examples (v2.42)
+- Cell Painting plates, 2-D images through every stage, DINOv2 and CellDINO-3D embeddings, a profiling stage and a classifier benchmark (v2.40-v2.41)
+- TensorRT segmentation engines that match PyTorch, with `seg_tensorrt_exact` for the dino models (v2.39)
+- Tracking profiles (`lattice`, `mouse_organoid`), mitotic resplit and a curated lineage override (v2.37-v2.38)
+- Claude assistant in the GUI that sets up, tests and runs the pipeline, with Undo for every change (v2.35-v2.40)
+- <!-- stat:test_functions -->17,000+<!-- /stat --> test functions across <!-- stat:test_files -->800+<!-- /stat --> files, CI on Ubuntu and Windows (Python 3.13)
+- Parameter guide auto-generated from `bfs2/config/_default_params.py` (<!-- stat:params -->800+<!-- /stat --> parameters)
+
+### v2.36.x highlights
 - PyTorch 2.14.1 (CUDA 13.2, or 13.0 fallback), TensorRT 11.1, torch-tensorrt 2.14, napari 0.9
 - Translation-equivariant Cellpose segmentation, on by default (`seg_tile_grid=anchored`)
 - Out-of-core Cellpose 3-D segmentation and tracking for volumes and frames larger than memory;
@@ -90,8 +106,7 @@ For the per-release changelog see [`docs/CHANGELOG.md`](CHANGELOG.md).
 - CZI from `s3://` without the GPL extra; 2-D CZI; single-plane ND2 without z spacing
 - Branded Windows installer: Start Menu and Desktop shortcuts, own app window, uninstall from Settings > Apps
 - btrack dropped; `seg_compile_model` removed
-- About 12,200 test functions across 648 files, CI on Ubuntu and Windows (Python 3.13)
-- Parameter guide auto-generated from `bfs2/config/_default_params.py` (808 parameters)
+- About 12,200 test functions across 648 files; 808 parameters in the auto-generated guide
 
 ### v2.31.x highlights
 - Blocking `mypy` gate in CI — 454 findings cleared, no per-module overrides
@@ -133,14 +148,17 @@ BFS2 is licensed under the BSD 3-Clause License. See [LICENSE](https://github.co
 
 If you use BFS2 in your research, please cite:
 
+<!-- x-release-please-start-version -->
 ```bibtex
-@software{bfs2_2025,
+@software{bfs2,
   author = {Thirstrup, Derek},
   title = {BFS2: Bioimage Feature Suite 2},
-  year = {2025},
+  year = {2026},
+  version = {2.44.3},
   url = {https://github.com/AllenCell/biofile-segmentation}
 }
 ```
+<!-- x-release-please-end -->
 
 ## Contributors
 

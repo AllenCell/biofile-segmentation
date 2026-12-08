@@ -19,7 +19,7 @@ only when this page sends you there.
 
 | What | Where |
 |---|---|
-| Raw-data manifest, parameter CSVs, file lists, BFS commands, tier-2 scripts, Beaker routes | this folder, BFS branch `feat/reproducibility-workflow` (PR #841) |
+| Raw-data manifest, parameter CSVs, file lists, BFS commands, tier-2 scripts, Beaker routes | this folder, on BFS main since v2.44.0 (PR #841, branch `feat/reproducibility-workflow`) |
 | Figure code, committed figure data tables, annotation records, Table S5, the published figure files, the stagers that turn a BFS run into figure data | [AllenCell/bfs2-paper-figures](https://github.com/AllenCell/bfs2-paper-figures) at commit `fcd6c8ee3e760b5063f4b5e72b7c24b50e1d5b18` |
 
 The figures repository started with two commits. The root commit, `6ecee6540bef611c496cc23df5cb119e4e1c86b0`, holds the code, the data tables and the
@@ -43,8 +43,8 @@ Keep `$FIGREPO` on a Linux file system (for example ext4 under WSL), not on `/mn
 `git status` in each provenance file with a 15 s timeout. On `/mnt/c` under load that call can time out, and the
 checkout is then recorded as clean without being checked.
 
-**BFS.** Run BFS steps from a BFS checkout. For a run on BFS main, `cd` into a main checkout and call this branch's
-scripts by path. Main has no `reproducibility/` folder until PR #841 merges. Before you trust a run, check that
+**BFS.** Run BFS steps from a BFS checkout. For a run on BFS main, `cd` into a main checkout and call this folder's
+scripts by path. Main has had the `reproducibility/` folder since v2.44.0 (PR #841, merged 2026-12-02). Before you trust a run, check that
 `python -c "import bfs2; print(bfs2.__file__)"` points into the checkout you mean. An editable install can point at
 another clone.
 

@@ -7,7 +7,9 @@
       "changelog-path": "docs/CHANGELOG.md",
       "include-component-in-tag": false,
       "extra-files": [
-        "bfs2/__init__.py"
+        "bfs2/__init__.py",
+        "README.md",
+        "docs/about.md"
       ],
       "changelog-sections": [
         {"type": "feat", "section": "Added"},

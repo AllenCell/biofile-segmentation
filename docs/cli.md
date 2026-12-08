@@ -16,7 +16,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 
 | Group | Commands |
 |---|---|
-| Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`) |
+| Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`), `profile` (Cell Painting plate profiles; the `profiling` stage of `batch`) |
 | Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `memory where/export/merge` (the Claude assistant's memory), `tune grid/analyze` |
 | Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
 | Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
@@ -25,7 +25,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | luxar (Gaussian splats) | `luxar_tracks`, `luxar_qc` |
 | Feature catalog | `analytics list/register/unregister/tag/untag/tags/export_training_set`, `query` (per-project SQL) |
 | Cluster | `beaker spec/train_spec/hello/submit/status` |
-| System | `info`, `version`, `formats` (readable microscope formats), `service` (REST API), `tools_path` (workflow wrapper scripts), `assistant_mcp` (the Claude assistant's tools over stdio) |
+| System | `info`, `version`, `formats` (readable microscope formats), `service` (REST API), `tools_path` (workflow wrapper scripts), `assistant_mcp` (the Claude assistant's tools over stdio), `models fetch_embedding` (install an embedding model) |
 
 Each is described below or in the page it links to.
 
@@ -1436,6 +1436,7 @@ See [Pipeline tuning](pipeline-tuning.md).
 | `bfs formats` | List the microscope formats this install can read. |
 | `bfs service --host 127.0.0.1 --port 8000` | Start the REST API (`--workers`, `--reload`). Binding anything other than loopback requires `BFS_API_KEY`, which clients send as the `X-API-Key` header. |
 | `bfs tools-path [--platform windows]` | Print where the numbered workflow wrapper scripts (`.bat` / `.sh`) live in this install. |
+| `bfs models fetch-embedding <name> --accept-license` | Install an embedding model (for example `dinov2_vitb16_jump`) into `models/embeddings/<name>/`, the folder `emb_model_dir` names. It prints the weights' licence first and installs only with `--accept-license`. `--source` takes a local weights file, a folder or a URL instead of the catalogue URL; `--model-dir` changes the folder; `--force` re-downloads. |
 | `bfs assistant_mcp --project <folder>` | Serve the Claude assistant's tools over stdio for a Claude Code session (see [Shipped recipes](#shipped-recipes-training-guide-examples)). |
 
 ---

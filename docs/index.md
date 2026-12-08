@@ -18,10 +18,11 @@ BFS2 is a GPU-accelerated bioimage analysis pipeline for 3D+time microscopy data
 ## What BFS2 Does
 
 - **Preprocessing**: raw extraction, black-reference correction, z-attenuation / photobleaching correction, denoising (self-calibrated recast by default; constant or dynamic recasts and cross-project normalisation when several projects must share one intensity scale), label-free prediction, and cropping
-- **Segmentation**: Cellpose 4 nuclei/cell segmentation with translation-equivariant tiling (`seg_tile_grid=anchored`, the default), optional Nellie structure segmentation and organelle tracking, ROI detection, merged-object handling, and mask harmonization (including `expand_cells` boundary mode)
-- **Feature extraction**: morphology, intensity, texture, CellProfiler/cp_measure features, and GPU-accelerated measurements
+- **Segmentation**: Cellpose 4 nuclei/cell segmentation with translation-equivariant tiling (`seg_tile_grid=anchored`, the default), optional structure segmentation (Nellie, MegaSeg or SubCellSeg) with Nellie organelle tracking, ROI detection, merged-object handling, and mask harmonization (including `expand_cells` boundary mode)
+- **Feature extraction**: morphology, intensity, texture, CellProfiler/cp_measure features, GPU-accelerated measurements, and optional image embeddings (DINOv2, CellDINO-3D)
 - **Classification**: model-driven cell-state prediction from extracted features
 - **Tracking**: frame-to-frame object linking, gap closing, mitosis handling with a learned division veto, physical-unit distance constraints, phenotype-aware splitting, and corrective passes (bead filter with drift fiducials, fragment rejoin, merge-split)
+- **Profiling**: well-level profiles and perturbation-retrieval scores for [Cell Painting plates](workflows/cell-painting-plates.md) (`bfs profile`)
 - **Postprocessing**: OME-Zarr conversion, manifest generation, network copy, and plugin execution
 - **Review**: napari viewer, Quick Preview, export and publication figures, and the interactive [Data Viewer](data-viewer.md) for per-track features
 - **Guided setup**: the [Claude assistant](claude-assistant.md) inspects your data, sets each page's parameters with an Undo for every change, tests on a small subset and runs the pipeline; recipes keep settings that worked for reuse
@@ -102,15 +103,16 @@ When GUI parity matters, use `bfs batch` or pass `--params-csv`. Direct standalo
 - **[Ask Claude (GUI assistant)](claude-assistant.md)** - Setup, controls, tools, recipes and presets
 - **[Step-by-Step Workflows](workflows/index.md)** - Five end-to-end workflows plus [training and example guides](workflows/training/index.md)
 - **[Data Viewer](data-viewer.md)** - Interactive per-track analysis linked to napari
+- **[Cell Painting Plates](workflows/cell-painting-plates.md)** - Plate schema, plate loaders, embeddings and profiling
 - **[CLI Usage](cli.md)** - Complete command-line reference and parity notes
-- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Auto-generated reference for all 800+ parameters
+- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Auto-generated reference for all <!-- stat:params -->800+<!-- /stat --> parameters
 - **[Nellie Structure Tuning](nellie_structure_tuning.md)** - Structure/organelle segmentation tuning
 - **[Plugin System](PLUGINS.md)** - Custom postprocessing plugins
 - **[Troubleshooting](troubleshooting.md)** - Common issues and solutions
 
 ### Developer Guide
 
-- **[Testing Guide](testing/index.md)** - Running and writing tests (12,000+ test functions)
+- **[Testing Guide](testing/index.md)** - Running and writing tests (<!-- stat:test_functions -->17,000+<!-- /stat --> test functions)
 - **[Environment Setup](environment-setup.md)** - Dual environment configuration
 - **[Contributing](contributing.md)** - Contributor workflow
 - **[AllenCell Mirror](allencell-mirror.md)** - Bidirectional sync with `AllenCell/biofile-segmentation`
