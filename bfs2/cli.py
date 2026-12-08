@@ -6246,7 +6246,11 @@ class BFS2CLI:
                         cyto_input_path = preproc_dir / name / seg_input_path.name
                         break
             cyto_files = sorted(f for f in cyto_input_path.glob("*.tif") if cyto_pattern in f.name)
-            from bfs2.segmentation.orchestrator import files_in_timepoint_window, staged_segmentation_window
+            from bfs2.segmentation.orchestrator import (
+                extract_timepoint_from_filename,
+                files_in_timepoint_window,
+                staged_segmentation_window,
+            )
 
             seg_window = staged_segmentation_window(input_path, params)
             if seg_window is not None:
@@ -6305,44 +6309,88 @@ class BFS2CLI:
             scene_name = seg_input_path.name  # e.g., STEM_S0
             scene_output_dir = seg_output_dir / scene_name
             seg_skip_existing = optional_param_bool("seg_skip_if_exists", "seg_skip_existing", default=False)
-            if seg_skip_existing and scene_output_dir.exists() and any(scene_output_dir.glob("*.tif*")):
+
+            def _paired_cyto_file(file_idx: int, nuclei_file: Path) -> Path | None:
+                """The cell input segmented with this nuclei file: its timepoint's, else the one at its place in the list."""
+                nuc_tp = extract_timepoint_from_filename(nuclei_file.name)
+                if nuc_tp is not None:
+                    return next((cf for cf in cyto_files if extract_timepoint_from_filename(cf.name) == nuc_tp), None)
+                return cyto_files[file_idx] if file_idx < len(cyto_files) else None
+
+            # Skip if exists is decided per file, by the rule of the Segment page: a file is left out
+            # only when every mask its run writes is there (the nuclei mask when nuclei are segmented,
+            # and the cell mask when cells are). Any mask in the scene's folder used to skip the whole
+            # scene, so a scene that was stopped part-way was never finished.
+            seg_done_files: set[Path] = set()
+            if seg_skip_existing and scene_output_dir.exists():
+                from bfs2.segmentation.channel_utils import segmented_masks_present
+
+                _nuclei_segmented = optional_param_bool("seg_run_nuclei", default=True)
+                _cells_segmented = optional_param_bool("seg_run_cyto", default=False)
+                _mask_stems = {f.stem.removesuffix("_cp_masks") for f in scene_output_dir.glob("*_cp_masks.tif*")}
+                for file_idx, nuclei_file in enumerate(nuclei_files):
+                    _nuclei_done, _cell_done = segmented_masks_present(
+                        nuclei_file,
+                        _paired_cyto_file(file_idx, nuclei_file) if _cells_segmented else None,
+                        _mask_stems,
+                        params,
+                    )
+                    if _mask_stems and (_nuclei_done or not _nuclei_segmented) and _cell_done:
+                        seg_done_files.add(nuclei_file)
+
+            if seg_structure_enable:
+                from bfs2.segmentation.structure_segmentation import parse_structure_channels
+
+                structure_channels = parse_structure_channels(params)
+                structure_source = optional_param("seg_structure_input_source", default="Raw (no preprocessing)")
+                structure_target_folder = _source_to_folder.get(structure_source or "", "")
+                structure_root = None
+                if structure_target_folder:
+                    for subdir in subdirs:
+                        if subdir.is_dir() and subdir.name in (
+                            structure_target_folder,
+                            f"{structure_target_folder}_Crop",
+                        ):
+                            structure_root = subdir
+                            break
+                if structure_root is None or not structure_channels:
+                    print(
+                        f"  Warning: structure input source '{structure_source}' could not be resolved "
+                        f"or no structure channels selected (channels={structure_channels}); "
+                        "structure segmentation will be skipped"
+                    )
+                    seg_structure_enable = False
+                else:
+                    structure_scene_path = structure_root / scene_name
+                    if not structure_scene_path.exists():
+                        structure_scene_path = structure_root
+                    print(
+                        f"  Structure ({seg_structure_model}): channels {structure_channels} "
+                        f"from {structure_scene_path}"
+                    )
+
+            # Structure segmentation has no skip check of its own and follows the Cellpose files. With
+            # every Cellpose file skipped it still runs when the scene's structure masks are not all there.
+            run_structure = bool(seg_structure_enable and structure_scene_path is not None and structure_channels)
+            if len(seg_done_files) == len(nuclei_files):
                 masks_path_from_run = scene_output_dir
                 print(f"  Segmentation input: {seg_input_path}")
                 print(f"  Segmentation output: {scene_output_dir}")
                 print("  Segmentation output exists, skipping")
+                if run_structure and structure_scene_path is not None:
+                    from bfs2.segmentation.structure_segmentation import structure_masks_missing
+
+                    _missing = structure_masks_missing(structure_scene_path, seg_structure_model, structure_channels)
+                    run_structure = _missing > 0
+                    if run_structure:
+                        print(f"  {_missing} structure mask(s) are missing for this scene; making them")
             else:
                 scene_output_dir.mkdir(parents=True, exist_ok=True)
-
-                if seg_structure_enable:
-                    from bfs2.segmentation.structure_segmentation import parse_structure_channels
-
-                    structure_channels = parse_structure_channels(params)
-                    structure_source = optional_param("seg_structure_input_source", default="Raw (no preprocessing)")
-                    structure_target_folder = _source_to_folder.get(structure_source or "", "")
-                    structure_root = None
-                    if structure_target_folder:
-                        for subdir in subdirs:
-                            if subdir.is_dir() and subdir.name in (
-                                structure_target_folder,
-                                f"{structure_target_folder}_Crop",
-                            ):
-                                structure_root = subdir
-                                break
-                    if structure_root is None or not structure_channels:
-                        print(
-                            f"  Warning: structure input source '{structure_source}' could not be resolved "
-                            f"or no structure channels selected (channels={structure_channels}); "
-                            "structure segmentation will be skipped"
-                        )
-                        seg_structure_enable = False
-                    else:
-                        structure_scene_path = structure_root / scene_name
-                        if not structure_scene_path.exists():
-                            structure_scene_path = structure_root
-                        print(
-                            f"  Structure ({seg_structure_model}): channels {structure_channels} "
-                            f"from {structure_scene_path}"
-                        )
+                if seg_done_files:
+                    print(
+                        f"  {len(seg_done_files)} of {len(nuclei_files)} file(s) already have their masks "
+                        "and are skipped"
+                    )
 
                 print(f"  Segmentation input: {seg_input_path}")
                 print(f"  Segmentation output: {scene_output_dir}")
@@ -6357,7 +6405,6 @@ class BFS2CLI:
                 from bfs2.segmentation.orchestrator import (
                     ModelDependencyError,
                     _trt_cache_for,
-                    extract_timepoint_from_filename,
                     preload_segmentation_models,
                 )
                 from bfs2.utils.gpu_scheduler import (
@@ -6432,16 +6479,9 @@ class BFS2CLI:
 
                 work_items: list[tuple[int, Path, Path | None, Path | None]] = []
                 for file_idx, nuclei_file in enumerate(nuclei_files):
-                    cyto_file = None
-                    if cyto_files:
-                        nuc_tp = extract_timepoint_from_filename(nuclei_file.name)
-                        if nuc_tp is not None:
-                            for cf in cyto_files:
-                                if extract_timepoint_from_filename(cf.name) == nuc_tp:
-                                    cyto_file = cf
-                                    break
-                        elif file_idx < len(cyto_files):
-                            cyto_file = cyto_files[file_idx]
+                    if nuclei_file in seg_done_files:
+                        continue
+                    cyto_file = _paired_cyto_file(file_idx, nuclei_file)
                     structure_file = None
                     if seg_structure_enable and structure_files:
                         nuc_tp = extract_timepoint_from_filename(nuclei_file.name)
@@ -6854,37 +6894,40 @@ class BFS2CLI:
                     return False
                 print(f"  Segmentation complete: {processed_count}/{len(work_items)} timepoints")
 
-                # ---- Structure segmentation (Nellie / MegaSeg / SubCellSeg): per-scene batch ----
-                # Written to segmented/<input folder>_<engine>/<scene>, multi-channel, round-robin GPU.
-                if seg_structure_enable and structure_scene_path is not None and structure_channels:
-                    try:
-                        from bfs2.segmentation.structure_segmentation import (
-                            run_structure_segmentation_batch,
-                            structure_output_dirs,
-                        )
+            # ---- Structure segmentation (Nellie / MegaSeg / SubCellSeg): per-scene batch ----
+            # Written to segmented/<input folder>_<engine>/<scene>, multi-channel, round-robin GPU.
+            if run_structure and structure_scene_path is not None:
+                try:
+                    from bfs2.segmentation.structure_segmentation import (
+                        run_structure_segmentation_batch,
+                        structure_output_dirs,
+                    )
+                    from bfs2.utils.gpu_scheduler import resolve_gpu_devices
 
-                        _struct_out = structure_output_dirs(structure_scene_path, seg_structure_model).values()
-                        print(
-                            f"  Structure segmentation ({seg_structure_model}): "
-                            f"channels {structure_channels} -> {', '.join(map(str, _struct_out))}"
-                        )
-                        _struct_res = run_structure_segmentation_batch(
-                            structure_input_dir=structure_scene_path,
-                            method=seg_structure_model,
-                            channels=structure_channels,
-                            params=params,
-                            gpu_devices=seg_gpu_devices,
-                            slots_per_device=require_param_int("seg_gpu_slots_per_device"),
-                            use_gpu=gpu and require_param_bool("seg_use_gpu"),
-                            megaseg_model_path=optional_param("megaseg_model_path", default="models/megaseg")
-                            or "models/megaseg",
-                        )
-                        print(
-                            f"  Structure segmentation complete: {_struct_res['processed']} mask(s), "
-                            f"{_struct_res['failed']} failed"
-                        )
-                    except Exception as _struct_err:
-                        print(f"  Structure segmentation failed (non-fatal): {_struct_err}")
+                    _struct_out = structure_output_dirs(structure_scene_path, seg_structure_model).values()
+                    print(
+                        f"  Structure segmentation ({seg_structure_model}): "
+                        f"channels {structure_channels} -> {', '.join(map(str, _struct_out))}"
+                    )
+                    _struct_res = run_structure_segmentation_batch(
+                        structure_input_dir=structure_scene_path,
+                        method=seg_structure_model,
+                        channels=structure_channels,
+                        params=params,
+                        gpu_devices=resolve_gpu_devices(
+                            parse_gpu_devices_param("seg_gpu_devices") or [0], fallback=0, use_gpu=gpu
+                        ),
+                        slots_per_device=require_param_int("seg_gpu_slots_per_device"),
+                        use_gpu=gpu and require_param_bool("seg_use_gpu"),
+                        megaseg_model_path=optional_param("megaseg_model_path", default="models/megaseg")
+                        or "models/megaseg",
+                    )
+                    print(
+                        f"  Structure segmentation complete: {_struct_res['processed']} mask(s), "
+                        f"{_struct_res['failed']} failed"
+                    )
+                except Exception as _struct_err:
+                    print(f"  Structure segmentation failed (non-fatal): {_struct_err}")
 
         # Run features if in stages (before classify and track, matching GUI order)
         if "features" in stages:
@@ -7132,12 +7175,37 @@ class BFS2CLI:
             masks_dir = _resolve_tracking_masks_dir(output_path, params, _track_masks_hint)
             track_output_dir = _resolve_tracking_output_dir(output_path, masks_dir)
             track_skip_existing = optional_param_bool("track_skip_existing", default=False)
+            # Same precedence as the GUI's _get_tracking_mask_channel_index
+            # (ui/streamlit_app/pages/track.py): an explicit
+            # track_mask_channel_index wins, then lf_nuclei_channel_index when the
+            # masks come from a label-free source — segment writes those masks at
+            # the virtual nuclei channel, not at nuclei_channel_index.
+            track_mask_channel_index = optional_param_int("track_mask_channel_index")
+            if track_mask_channel_index is None and "labelfree" in masks_dir.name.lower():
+                track_mask_channel_index = optional_param_int("lf_nuclei_channel_index")
+            if track_mask_channel_index is None:
+                track_mask_channel_index = optional_param_int("nuclei_channel_index")
+            # Skip if exists is decided per position: with every position tracked there is
+            # nothing to do; with some tracked, run_tracking tracks the rest and leaves the
+            # tracked ones as they are.
             _skip_track = False
-            if track_skip_existing and track_output_dir.exists():
-                existing_tracking = list(track_output_dir.rglob("tracking_data.json"))
-                if existing_tracking:
+            if track_skip_existing:
+                from bfs2.api import tracking_skip_status
+
+                _tracked_positions, _pending_positions = tracking_skip_status(
+                    masks_dir,
+                    track_output_dir,
+                    nuclei_channel_index=track_mask_channel_index,
+                    selected_scene_keys=selected_scene_keys,
+                )
+                if _tracked_positions and not _pending_positions:
                     print(f"  Tracking output exists in {track_output_dir}, skipping")
                     _skip_track = True
+                elif _tracked_positions:
+                    print(
+                        f"  {len(_tracked_positions)} position(s) already have tracking output in "
+                        f"{track_output_dir} and are skipped; tracking the other {len(_pending_positions)}"
+                    )
             if not _skip_track:
                 voxel_xy_um = optional_param_float("voxel_xy_um")
                 # Called for its side effect: it raises when voxel_z_um is unusable,
@@ -7172,16 +7240,6 @@ class BFS2CLI:
                 from bfs2.utils.tiff_writer import mask_plane_count
 
                 resolve_track_z_scale(params, n_planes=mask_plane_count(masks_dir))
-                # Same precedence as the GUI's _get_tracking_mask_channel_index
-                # (ui/streamlit_app/pages/track.py): an explicit
-                # track_mask_channel_index wins, then lf_nuclei_channel_index when the
-                # masks come from a label-free source — segment writes those masks at
-                # the virtual nuclei channel, not at nuclei_channel_index.
-                track_mask_channel_index = optional_param_int("track_mask_channel_index")
-                if track_mask_channel_index is None and "labelfree" in masks_dir.name.lower():
-                    track_mask_channel_index = optional_param_int("lf_nuclei_channel_index")
-                if track_mask_channel_index is None:
-                    track_mask_channel_index = optional_param_int("nuclei_channel_index")
                 # Build through the SAME adapter the GUI and every other stage use.
                 # Hand-rolling this read 38 of the CSV's tracking keys and silently
                 # ignored 28 others -- including track_gap_closing, track_max_gap,

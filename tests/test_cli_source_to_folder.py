@@ -69,7 +69,7 @@ def _build_existing_seg_output(project_root: Path, base: str) -> None:
     """Pre-create a segmentation output dir so seg_skip_if_exists fires."""
     out = project_root / "segmented" / f"{base}_3d_flows" / "sample_S0"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "existing_cp_masks.tif").touch()
+    (out / "sample_S0_C0_T0001_cp_masks.tif").touch()  # the mask of the scene's one input file
 
 
 @pytest.mark.unit

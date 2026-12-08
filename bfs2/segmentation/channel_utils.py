@@ -9,6 +9,7 @@ Original source: lines 724-788
 
 import logging
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +40,22 @@ def nuclei_mask_stem(input_stem: str, params: dict) -> str:
     if not isinstance(primary, int) or primary < 0:
         return input_stem
     return replace_channel_index(input_stem, primary)
+
+
+def segmented_masks_present(
+    nuclei_input: Path, cell_input: Path | None, existing_mask_stems: Collection[str], params: dict
+) -> tuple[bool, bool]:
+    """Whether the masks a file's segmentation writes already exist: ``(nuclei, cell)``.
+
+    ``existing_mask_stems`` are the stems of the ``*_cp_masks`` files in the file's output folder,
+    without that suffix. The cell entry is True when no cell input is paired with the file, since
+    the run then writes no cell mask. Skip-if-exists may leave a file out only when both are True,
+    which is the rule ``bfs batch`` applies (``_filter_skip_if_exists``): a file with a nuclei mask
+    and no cell mask is segmented again, so the two masks come from one run.
+    """
+    nuclei = nuclei_mask_stem(nuclei_input.stem, params) in existing_mask_stems
+    cell = cell_input is None or nuclei_mask_stem(cell_input.stem, params) in existing_mask_stems
+    return nuclei, cell
 
 
 def channel_token(index: int) -> str:

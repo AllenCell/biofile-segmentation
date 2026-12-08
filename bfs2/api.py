@@ -2120,6 +2120,67 @@ def _fragment_targets_for_group(tracks_dir, group_result, group_params, request)
     return targets
 
 
+def tracking_skip_status(
+    masks_dir: str | Path,
+    output_dir: str | Path,
+    *,
+    nuclei_channel_index: int | None = None,
+    selected_scene_keys: Collection[str] | None = None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Which positions skip-if-exists would leave alone in a tracking run: ``(tracked, pending)``.
+
+    Groups the masks the way :func:`run_tracking` does (channel filter, file-list selection,
+    channel mode) and checks each position's own output folder, so a caller can tell a run with
+    nothing left to do from one with work before it starts. Each entry is a ``(position, channel)`` key.
+
+    When there are no masks at all there is nothing to track from, so the folders under
+    ``output_dir`` stand for the positions (those of the selection, when there is one): one that
+    holds a ``tracking_data.json`` is tracked, and one that was stopped part-way is pending (the run
+    that follows then reports the missing masks, where skipping would pass a half-finished position on).
+    A selection that matches none of the masks reports nothing either way: other positions'
+    output says nothing about the selected ones, and :func:`run_tracking` reports the mismatch.
+    """
+    from .tracking.file_utils import (
+        TRACKING_IN_PROGRESS_FILE,
+        find_mask_files,
+        group_files_by_position_and_channel,
+        split_tracked_groups,
+    )
+
+    masks_dir, output_dir = Path(masks_dir), Path(output_dir)
+    file_groups: dict[tuple[str, str], list[tuple[str, int]]] = {}
+    if masks_dir.is_dir():
+        file_groups = group_files_by_position_and_channel(
+            find_mask_files(masks_dir, channel_filter=nuclei_channel_index)
+        )
+    if not file_groups:
+        if not output_dir.is_dir():
+            return [], []
+
+        def _in_run(folder: Path) -> bool:
+            # <position>, <position>_<channel> when several channels were tracked, or the output
+            # folder itself when its name carries the scene (position_output_dir).
+            return (
+                not selected_scene_keys
+                or folder == output_dir
+                or any(folder.name == key or folder.name.startswith(f"{key}_C") for key in selected_scene_keys)
+            )
+
+        stopped = sorted(f.parent for f in output_dir.rglob(TRACKING_IN_PROGRESS_FILE) if _in_run(f.parent))
+        finished = [
+            f.parent
+            for f in sorted(output_dir.rglob("tracking_data.json"))
+            if _in_run(f.parent) and f.parent not in stopped
+        ]
+        return [(folder.name, "") for folder in finished], [(folder.name, "") for folder in stopped]
+    if selected_scene_keys:
+        selected = set(selected_scene_keys)
+        file_groups = {key: files for key, files in file_groups.items() if key[0] in selected}
+    single_channel = len({channel for _, channel in file_groups}) == 1
+    tracked, pending = split_tracked_groups(file_groups, output_dir, single_channel)
+    return tracked, list(pending)
+
+
 def run_tracking(
     request: TrackingRequest,
     progress_callback: ProgressCallbackType = None,
@@ -2244,7 +2305,14 @@ def run_tracking(
                     )
 
                 # Import and run the tracking orchestrator
-                from .tracking.file_utils import find_mask_files, group_files_by_position_and_channel
+                from .tracking.file_utils import (
+                    find_mask_files,
+                    group_files_by_position_and_channel,
+                    mark_tracking_finished,
+                    mark_tracking_started,
+                    position_output_dir,
+                    split_tracked_groups,
+                )
                 from .tracking.orchestrator import process_position_group
 
                 # Discover mask files (filter by nuclei channel if specified)
@@ -2286,6 +2354,21 @@ def run_tracking(
                 # This affects output directory naming (omit _C# suffix when single channel)
                 unique_channels = {channel for _, channel in file_groups.keys()}
                 single_channel_mode = len(unique_channels) == 1
+
+                # Skip-if-exists is decided per position: one that already has its tracking output
+                # is left as it is, and the rest are tracked. Applied after the channel mode, which
+                # names the output folders and must not depend on what is skipped.
+                skipped_groups: list[tuple[str, str]] = []
+                if getattr(request, "skip_existing", False):
+                    skipped_groups, file_groups = split_tracked_groups(file_groups, tracks_dir, single_channel_mode)
+                    if skipped_groups:
+                        skip_message = (
+                            f"Skip if exists: {len(skipped_groups)} position(s) already have tracking output "
+                            f"and are left as they are; {len(file_groups)} to track."
+                        )
+                        log.info(skip_message)
+                        if output_callback:
+                            output_callback(skip_message)
 
                 # Track each position/channel group
                 all_results = []
@@ -2366,8 +2449,10 @@ def run_tracking(
                     "link_model": getattr(request, "link_model", "default"),
                     "track_ooc": getattr(request, "ooc", False),
                     "track_ooc_ram_gb": getattr(request, "ooc_ram_gb", 8.0),
-                    "intensity_images": _intensity_images_for(
-                        request, [fp for fl in file_groups.values() for fp, _ in fl]
+                    "intensity_images": (
+                        _intensity_images_for(request, [fp for fl in file_groups.values() for fp, _ in fl])
+                        if file_groups
+                        else {}
                     ),
                     # Division handling
                     "allow_division": request.allow_division,
@@ -2531,6 +2616,29 @@ def run_tracking(
                             pass_one_held_back=planning_pass,
                         )
 
+                def _run_group_to_completion(
+                    position_key: tuple[str, str], file_list: list[tuple[str, int]], assigned_device: int | None
+                ):
+                    """Track one position under its in-progress marker, removed when it finishes whole.
+
+                    Pass 1 of a corrective run already writes files that look final, so a position
+                    stopped before its last pass could not otherwise be told from a finished one, and
+                    skip-if-exists would keep the planning pass as the result. A position that raised
+                    or that has failed timepoints keeps the marker and is tracked again; so does one
+                    whose tracks could not be saved, which also fails the run.
+                    """
+                    position_dir = position_output_dir(
+                        tracks_dir, position_key[0], position_key[1], single_channel_mode
+                    )
+                    mark_tracking_started(position_dir)
+                    group_result = _run_group(position_key, file_list, assigned_device)
+                    if group_result.get("tracking_data_error"):
+                        # The tracker only warns; a position whose tracks are not on disk has failed.
+                        raise RuntimeError(f"its tracks could not be saved: {group_result['tracking_data_error']}")
+                    if not group_result.get("failed_timepoints"):
+                        mark_tracking_finished(position_dir)
+                    return group_result
+
                 completed_groups = 0
                 failed_groups: list[str] = []
                 if worker_count > 1 and total_groups > 1:
@@ -2538,7 +2646,7 @@ def run_tracking(
                         futures = {}
                         for position_key, file_list in file_groups.items():
                             assigned_device = scheduler.next_device() if scheduler.enabled else None
-                            future = executor.submit(_run_group, position_key, file_list, assigned_device)
+                            future = executor.submit(_run_group_to_completion, position_key, file_list, assigned_device)
                             futures[future] = position_key
 
                         for future in as_completed(futures):
@@ -2574,7 +2682,7 @@ def run_tracking(
                     for position_key, file_list in file_groups.items():
                         assigned_device = scheduler.next_device() if scheduler.enabled else None
                         try:
-                            group_result = _run_group(position_key, file_list, assigned_device)
+                            group_result = _run_group_to_completion(position_key, file_list, assigned_device)
                         except Exception as group_error:
                             log.error(f"Tracking group failed for {position_key[0]}/{position_key[1]}: {group_error}")
                             failed_groups.append(f"{position_key[0]}/{position_key[1]}: {group_error}")
@@ -2599,7 +2707,7 @@ def run_tracking(
                                 f"Tracking {position_key[0]}/{position_key[1]}",
                             )
 
-                if progress_callback:
+                if progress_callback and total_groups:
                     progress_callback("tracking", total_groups, total_groups, "Tracking complete")
 
                 if failed_groups:
@@ -2625,6 +2733,7 @@ def run_tracking(
                         "num_tracks": num_tracks,
                         "num_frames": num_frames,
                         "groups_processed": len(all_results),
+                        **({"groups_skipped": len(skipped_groups)} if skipped_groups else {}),
                     },
                 )
 
@@ -2642,6 +2751,7 @@ def run_tracking(
                         "gap_frames": request.gap_frames,
                         "use_gpu": request.use_gpu,
                         "groups_processed": len(all_results),
+                        **({"groups_skipped": len(skipped_groups)} if skipped_groups else {}),
                         **({"lineage_override": override_provenance} if override_csv else {}),
                     },
                     started_at=started_at,

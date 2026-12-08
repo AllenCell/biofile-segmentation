@@ -90,3 +90,41 @@ def test_the_csv_cannot_add_a_stage_the_tree_does_not_show(tmp_path):
     # The overwritten CSV must name exactly what the tree shows -- not a merge.
     assert params["stages_completed"] == "preprocessing,load_data", params["stages_completed"]
     assert saves == [True]
+
+
+def _tracked_position(project: Path, folder: str, position: str) -> Path:
+    position_dir = project / "tracked" / folder / position
+    position_dir.mkdir(parents=True)
+    (position_dir / "tracking_data.json").write_text("{}", encoding="utf-8")
+    return position_dir
+
+
+@pytest.mark.unit
+def test_tracking_is_detected_where_tracking_writes_it(tmp_path):
+    """Tracking writes under tracked/, not segmented/: looked for there, a reopened project was never tracked."""
+    assert "tracking" not in state_mod.auto_detect_completed_stages(tmp_path)
+    (tmp_path / "tracked" / "nuc_3d_flows_tracked").mkdir(parents=True)  # the folder alone is not output
+    assert "tracking" not in state_mod.auto_detect_completed_stages(tmp_path)
+    _tracked_position(tmp_path, "nuc_3d_flows_tracked", "plate_S0")
+    assert "tracking" in state_mod.auto_detect_completed_stages(tmp_path)
+
+
+@pytest.mark.unit
+def test_tracking_with_a_position_stopped_part_way_is_not_detected_as_done(tmp_path):
+    from bfs2.tracking.file_utils import mark_tracking_finished, mark_tracking_started
+
+    _tracked_position(tmp_path, "nuc_3d_flows_tracked", "plate_S0")
+    stopped = _tracked_position(tmp_path, "nuc_3d_flows_tracked", "plate_S1")
+    mark_tracking_started(stopped)
+    assert "tracking" not in state_mod.auto_detect_completed_stages(tmp_path)
+    mark_tracking_finished(stopped)
+    assert "tracking" in state_mod.auto_detect_completed_stages(tmp_path)
+
+
+@pytest.mark.unit
+def test_structure_tracking_does_not_stand_in_for_nuclei_tracking(tmp_path):
+    """tracked/<masks>_<kind>_tracked/ is the structure stage's output."""
+    _tracked_position(tmp_path, "Raw_nellie_organelle_tracked", "plate_S0_C2")
+    assert "tracking" not in state_mod.auto_detect_completed_stages(tmp_path)
+    _tracked_position(tmp_path, "nuc_3d_flows_tracked", "plate_S0")
+    assert "tracking" in state_mod.auto_detect_completed_stages(tmp_path)

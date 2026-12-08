@@ -439,7 +439,7 @@ class TestCLIBatchLayout:
 
         existing_output_dir = project_root / "segmented" / "LabelFree_Crop_3d_flows" / "sample_S0"
         existing_output_dir.mkdir(parents=True)
-        (existing_output_dir / "existing_cp_masks.tif").touch()
+        (existing_output_dir / "sample_S0_C1_T0001_cp_masks.tif").touch()  # the mask of the one input file
 
         params = self._load_default_params()
         params.update(
@@ -487,7 +487,7 @@ class TestCLIBatchLayout:
 
         existing_output_dir = project_root / "segmented" / "LabelFree_Crop_3d_flows" / "sample_S0"
         existing_output_dir.mkdir(parents=True)
-        (existing_output_dir / "existing_cp_masks.tif").touch()
+        (existing_output_dir / "sample_S0_C1_T0001_cp_masks.tif").touch()  # the mask of the one input file
 
         params = self._load_default_params()
         params.update(
@@ -930,6 +930,70 @@ class TestCLIBatchLayout:
 
         assert (isinstance(result, dict) and result.get("success")) or result is True
         mock_run_tracking.assert_not_called()
+
+    @staticmethod
+    def _project_with_tracked_positions(tmp_path, tracked: tuple[str, ...]):
+        """Masks for two positions; ``tracked`` are the ones that already have tracking output."""
+        project_root = tmp_path / "project"
+        masks_dir = project_root / "segmented" / "LabelFree_Crop_3d_flows"
+        for scene in ("sample_S0", "sample_S1"):
+            (masks_dir / scene).mkdir(parents=True)
+            (masks_dir / scene / f"{scene}_C2_T0001_cp_masks.tif").touch()
+        for scene in tracked:
+            position_dir = project_root / "tracked" / "LabelFree_Crop_3d_flows_tracked" / scene
+            position_dir.mkdir(parents=True)
+            for name in ("tracking_data.json", "object_id_to_track_id.csv"):
+                (position_dir / name).write_text("{}", encoding="utf-8")
+        params = {
+            "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
+            "track_physical_units": "false",
+            "track_search_radius": "auto",
+            "seg_output_folder": "LabelFree_Crop_3d_flows",
+            "track_skip_existing": "true",
+        }
+        return project_root, params
+
+    @patch("bfs2.cli.run_tracking")
+    def test_batch_track_tracks_the_positions_without_output(self, mock_run_tracking, tmp_path, capsys):
+        """Skip if exists is per position: one tracked position used to skip the stage for all of them."""
+        from bfs2.cli import BFS2CLI
+        from bfs2.types import TrackingResult
+
+        project_root, params = self._project_with_tracked_positions(tmp_path, tracked=("sample_S0",))
+        mock_run_tracking.return_value = TrackingResult(run_id="test", success=True, num_tracks=4)
+
+        result = BFS2CLI()._run_batch_pipeline(
+            input_path=str(tmp_path / "dummy_input.nd2"),
+            output_dir=str(project_root),
+            stages=["track"],
+            params=params,
+            gpu=False,
+            verbose=False,
+        )
+
+        assert (isinstance(result, dict) and result.get("success")) or result is True
+        request = mock_run_tracking.call_args.args[0]
+        assert request.skip_existing is True  # run_tracking leaves sample_S0 as it is
+        assert "1 position(s) already have tracking output" in capsys.readouterr().out
+
+    @patch("bfs2.cli.run_tracking")
+    def test_batch_track_skips_when_every_position_has_output(self, mock_run_tracking, tmp_path, capsys):
+        from bfs2.cli import BFS2CLI
+
+        project_root, params = self._project_with_tracked_positions(tmp_path, tracked=("sample_S0", "sample_S1"))
+
+        result = BFS2CLI()._run_batch_pipeline(
+            input_path=str(tmp_path / "dummy_input.nd2"),
+            output_dir=str(project_root),
+            stages=["track"],
+            params=params,
+            gpu=False,
+            verbose=False,
+        )
+
+        assert (isinstance(result, dict) and result.get("success")) or result is True
+        mock_run_tracking.assert_not_called()
+        assert "Tracking output exists" in capsys.readouterr().out
 
     @patch("bfs2.cli.run_features")
     def test_batch_features_skips_existing_output(self, mock_run_features, tmp_path):
