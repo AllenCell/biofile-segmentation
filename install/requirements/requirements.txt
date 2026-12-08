@@ -197,7 +197,7 @@ elementpath==5.1.4
     # via xmlschema
 executing==2.3.0
     # via stack-data
-fastapi==0.165.1
+fastapi==0.165.2
     # via bfs2 (pyproject.toml)
 fastremap==1.21.0
     # via
@@ -892,7 +892,7 @@ scipy==1.18.1
     #   umap-learn
 segment-anything==1.0
     # via cellpose
-semver==3.2.0
+semver==3.2.1
     # via bioio
 setuptools==84.2.1
     # via
@@ -931,7 +931,7 @@ sympy==1.14.0
     # via torch
 tblib==3.2.2
     # via distributed
-termcolor==3.3.0
+termcolor==3.4.0
     # via fire
 threadpoolctl==3.8.0
     # via scikit-learn

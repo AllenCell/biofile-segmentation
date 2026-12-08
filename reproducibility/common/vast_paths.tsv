@@ -3,8 +3,8 @@
 workstation_folder	archive_folder	archived_files
 /home/derekt/bfs2_handoff_20261117/v2	Fig6_S1_S8-S11_TableS4_organoid_and_scaling/model_training_data/Nikon_40x_WI_l1grad_boundary	2
 /home/derekt/ooctrack_dev	Fig6_S1_S8-S11_TableS4_organoid_and_scaling/published_run_records/WSL_home/ooctrack_dev	81
-C:\Users\derekt\.cellpose	Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/Users/derekt/.cellpose	21
-C:\Users\derekt\Documents	Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/annotations/Users/derekt/Documents	6
+C:\Users\derekt\.cellpose\models	Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/cellpose_models	21
+C:\Users\derekt\Documents\GitHub	Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/annotations	6
 C:\dev\BFS2_2.30.1_3.13\BFS\models\segmentation_models\nuclei\H2B_3D_compare_cpdino	Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/models/Project_3.13_single tp_25%_488_40.6%_640/Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_FineTunedModel/training/H2B_3D_compare_models_200_epoch/model_cpdino/models/models/H2B_3D_compare_cpdino	0
 C:\dev\BFS2_2.34.0_3.13	Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/dev/BFS2_2.34.0_3.13	2
 C:\dev\BFS_cell_fragment_harmonization	Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/dev/BFS_cell_fragment_harmonization	121

@@ -288,7 +288,7 @@ figures repository.
 5. **Data that no longer exists.** `/home/derekt/bfs_local/lattice_aics61_full`, the input of Figure 5 step 2
    (the 2.37.2 re-segmentation), is gone (row `lattice_aics61_full_local`), as the Fig 5 guide says.
 6. **Originals that are in no repository.** The reviewer's lattice sheets
-   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/annotations/Users/derekt/Documents/GitHub/bfs-paper-figures/reviews/lattice-annotations-2026-10-06/user_annotations`)
+   (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/annotations/bfs-paper-figures/reviews/lattice-annotations-2026-10-06/user_annotations`)
    are git-ignored by the figures repo, and the blank Figure 2/3 review packages
    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig2-4_S2-S6_TablesS1-S2_segmentation_benchmarks/annotations/dev/BFS_cell_fragment_harmonization/BFS/review`) are git-ignored in that checkout. Both are copy roots.
 7. **WSL home data.** `/home/derekt/ooctrack_dev` (S8 J–L) lives inside the WSL virtual disk, not on a

@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.44.1
+# Third-party software notices — BFS2 2.44.3
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-04  
+Generated: 2026-12-06  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=c55723021929dc1c2db40c3f0f254cc7b42ddc9b1c7c1aa7c55e946621b300ea options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=0e684cc2b23bf872f02f1287b3c00ab6cd45995bdd8a2a010169adcaf5a89f7f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -215,7 +215,7 @@ release, it will be provided on request.
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
-- semver 3.2.0 — <https://github.com/python-semver/python-semver>
+- semver 3.2.1 — <https://github.com/python-semver/python-semver>
 - sse-starlette 3.7.1 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
@@ -304,7 +304,7 @@ release, it will be provided on request.
 - duckdb 2.0.1 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
-- fastapi 0.165.1 — <https://github.com/fastapi/fastapi>
+- fastapi 0.165.2 — <https://github.com/fastapi/fastapi>
 - filelock 4.3.3 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
@@ -353,7 +353,7 @@ release, it will be provided on request.
 - setuptools 84.2.1 — <https://github.com/pypa/setuptools>
 - six 1.17.0 — <https://github.com/benjaminp/six>
 - stack-data 0.6.3 — <http://github.com/alexmojaki/stack_data>
-- termcolor 3.3.0 — <https://github.com/termcolor/termcolor>
+- termcolor 3.4.0 — <https://github.com/termcolor/termcolor>
 - tomli_w 1.2.0 — declared as "MIT License" — <https://github.com/hukkin/tomli-w>
 - transformnd 0.9.2 — <https://github.com/clbarnes/transformnd>
 - truststore 0.10.5 — <https://github.com/sethmlarson/truststore>
@@ -4278,7 +4278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.165.1 — licenses/LICENSE
+### fastapi 0.165.2 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -33128,7 +33128,7 @@ Public License instead of this License.  But first, please read
    limitations under the License.
 ```
 
-### semver 3.2.0 — licenses/LICENSE.txt
+### semver 3.2.1 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2013, Konstantine Rybnikov
@@ -35258,7 +35258,7 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWIS
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### termcolor 3.3.0 — licenses/COPYING.txt
+### termcolor 3.4.0 — licenses/COPYING.txt
 
 ```text
 Copyright (c) 2008-2011 Volvox Development Team
