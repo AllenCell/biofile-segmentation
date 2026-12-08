@@ -29,7 +29,7 @@ bioio-nd2==3.0.1
 bioio-ome-tiff==2.0.1
 bioio-dv==2.0.1
 mrc==0.4.0
-bioio-ome-zarr==4.1.1
+bioio-ome-zarr==4.1.2
 bioio-tifffile==2.0.1
 tifffile==2026.11.26
 imagecodecs==2026.11.11
