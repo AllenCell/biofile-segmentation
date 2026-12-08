@@ -175,12 +175,16 @@ are; the CTC data are public at celltrackingchallenge.net ([QUICKSTART.md](QUICK
 is kept. The route files name a raw source as `${RAW:<source_id>}`; file lists and settings written earlier still
 name the URL they had then, and `beaker_run.py plan` maps each one to the source's current `public_url`
 ([`common/raw_urls.py`](common/raw_urls.py); every change is listed in the plan's `rewrites.tsv`); `fetch_raw.py`
-reads `public_url` directly. The FMS URLs will be replaced by new public buckets. When they are, list
-`source_id<TAB>new_url` for every moved source and run
-`python3 -I reproducibility/common/move_public_urls.py <moves.tsv>`: it sets `public_url` and keeps the old URL in a
-`previous_urls` column, so every route, file list and guide follows without an edit. Publish the changed manifest as a
+reads `public_url` directly. The FMS URLs will be replaced by new public buckets. When they are, write the
+`source_id<TAB>new_url` list from the new bucket's listing, never from FMS metadata (four plate-3500008054 ND2s carry
+plate 3500008044 in FMS):
+`python3 -I reproducibility/common/moves_from_listing.py <bucket> <release>/raw_nd2/ <release>/raw_czi/` finds each
+FMS source by file name and size, fails on a source it cannot find or finds twice, and writes `moves.tsv`. Then run
+`python3 -I reproducibility/common/move_public_urls.py <moves.tsv>`: it sets `public_url` (in `raw_data_manifest.csv`
+too) and keeps the old URL in a `previous_urls` column, so every route, file list and guide follows without an edit. Publish the changed manifest as a
 dated copy in the archive's `00_index` and update `common/check_manifests.py`'s `PUBLIC_SHA256`, as for any manifest
-change, and run `fetch_raw.py check`. `common/selftest_raw_urls.py` checks the mapping. The same applies to the
+change, and run `fetch_raw.py check`. `common/selftest_raw_urls.py` checks the mapping and
+`common/selftest_moves_from_listing.py` the listing match. The same applies to the
 inputs that are only on VAST today: once they are deposited publicly, the bfs2-paper-figures release inventories carry
 each file's public copy (`destination_s3_uri`) next to its VAST path.
 

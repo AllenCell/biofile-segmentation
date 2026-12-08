@@ -6,15 +6,26 @@ Standard library only; nothing is fetched. It checks that
 1. every public_url in public_data_manifest.csv resolves to itself, and a URL the manifest does not know is
    returned unchanged;
 2. after move_public_urls.py moves one source (on a copy of the manifest), its old URL and its new URL both resolve
-   to the new one, ${RAW:<source_id>} gives the new one, the move is idempotent, and every other row is unchanged;
+   to the new one, ${RAW:<source_id>} gives the new one, the move is idempotent, every other row is unchanged, and
+   raw_data_manifest.csv's rows of that source follow (check_manifests.py requires the two public_urls to agree);
 3. beaker_run.rewrite maps a file-list cell that names the old URL to the new URL, and to its upload when the plan
    streams that URL;
-4. regen.py's route files expand: each ${RAW:...} they use names a source with a public URL.
+4. regen.py's route files expand: each ${RAW:...} they use names a source with a public URL;
+5. with every source in an S3 bucket (FMS today, the public bucket after the real move) moved to another bucket,
+   --recipes (on a copy of bfs2/recipe_library) leaves no old-bucket URL in a file list, example settings file or
+   recipe.json, keeps each recipe's dataset.uris among its full file list's cells, leaves every other file as it
+   was, and changes nothing when run again; --dry-run previews the same changes and writes nothing; a recipe.json
+   that names a moved URL outside dataset.uris (in any JSON spelling or as an object key, even with dataset.uris unchanged) stops the
+   run before either manifest or any recipe file is written; a quoted cell's line break survives.
 """
 
+import contextlib
 import csv
+import io
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,30 +50,30 @@ def main() -> int:
     check(all(raw_urls.current(r["public_url"]) == r["public_url"] for r in public), "1: public URLs map to themselves")
     check(raw_urls.current("https://example.org/x.nd2") == "https://example.org/x.nd2", "1: unknown URL unchanged")
     check(raw_urls.current("F:\\x\\y.tif") == "F:\\x\\y.tif", "1: a path is not a URL")
-    s3 = [
-        r
-        for r in public
-        if r["public_url"].startswith("https://s3.us-west-2.amazonaws.com/production.files.allencell.org/")
-    ]
-    spelled = (
-        "s3://production.files.allencell.org/" + s3[0]["public_url"].split("production.files.allencell.org/", 1)[1]
-    )
-    check(raw_urls.current(spelled) == s3[0]["public_url"], "1: the s3:// spelling of an FMS URL resolves")
+    s3 = next(m for r in public if (m := raw_urls._S3_HTTPS.match(r["public_url"])))  # FMS now, a public bucket later
+    spelled = f"s3://{s3.group(1)}/{s3.group(2)}"
+    check(raw_urls.current(spelled) == s3.group(0), "1: the s3:// spelling of an S3 URL resolves")
 
-    src = public[0]
+    raw_manifest = HERE.parent / "raw_data_manifest.csv"
+    raw_before = list(csv.DictReader(raw_manifest.open(encoding="utf-8", newline="")))
+    in_raw = {r["source_id"] for r in raw_before}
+    src = next(r for r in public if r["source_id"] in in_raw)  # one that raw_data_manifest.csv also names
     new = "https://new-public-bucket.example.org/" + src["public_url"].rsplit("/", 1)[-1]
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         copy = d / "public_data_manifest.csv"
         copy.write_bytes(raw_urls.MANIFEST.read_bytes())
+        raw_copy = d / "raw_data_manifest.csv"
+        raw_copy.write_bytes(raw_manifest.read_bytes())
         moves = d / "moves.tsv"
         moves.write_text(f"source_id\tnew_url\n{src['source_id']}\t{new}\n", encoding="utf-8")
         script = (HERE / "move_public_urls.py").read_text(encoding="utf-8")
         mover = d / "move_public_urls.py"
         (d / "raw_urls.py").write_bytes((HERE / "raw_urls.py").read_bytes())  # move_public_urls imports it
-        mover.write_text(
-            script.replace("Path(__file__).resolve().parents[1] / ", f"Path({str(d)!r}) / "), encoding="utf-8"
-        )
+        moved_script = script.replace("Path(__file__).resolve().parents[1] / ", f"Path({str(d)!r}) / ")
+        if moved_script.count(repr(str(d))) != 2:  # MANIFEST and RAW; else the run would write the real manifests
+            raise SystemExit("move_public_urls.py no longer defines MANIFEST and RAW as this test expects")
+        mover.write_text(moved_script, encoding="utf-8")
         for _ in range(2):  # the second run must change nothing
             subprocess.run([sys.executable, "-I", str(mover), str(moves)], check=True, capture_output=True)
         raw_urls._rows.cache_clear()
@@ -71,13 +82,20 @@ def main() -> int:
         check(raw_urls.url_for(src["source_id"], copy) == new, "2: ${RAW:id} is the new URL")
         after = list(csv.DictReader(copy.open(encoding="utf-8", newline="")))
         moved = [r for r in after if r["source_id"] == src["source_id"]][0]
-        check(moved["previous_urls"] == src["public_url"], "2: the old URL is kept once in previous_urls")
+        # after a real move the manifest already has previous_urls; the new old URL is appended to what was there
+        kept = ";".join(u for u in (src.get("previous_urls", ""), src["public_url"]) if u)
+        check(moved["previous_urls"] == kept, "2: the old URL is kept once in previous_urls")
         same = all(
-            {k: v for k, v in a.items() if k != "previous_urls"} == b
+            a == {**b, "previous_urls": b.get("previous_urls", "")}
             for a, b in zip(after, rows, strict=True)
             if a["source_id"] != src["source_id"]
         )
         check(same and len(after) == len(rows), "2: every other row is unchanged")
+        raw_after = list(csv.DictReader(raw_copy.open(encoding="utf-8", newline="")))
+        mine = [r for r in raw_after if r["source_id"] == src["source_id"]]
+        check(mine and all(r["public_url"] == new for r in mine), "2: raw_data_manifest.csv's rows follow the move")
+        others = [(a, b) for a, b in zip(raw_after, raw_before, strict=True) if a["source_id"] != src["source_id"]]
+        check(all(a == b for a, b in others), "2: every other raw_data_manifest.csv row is unchanged")
 
         # 3: beaker_run.rewrite on the moved manifest
         os.environ.setdefault("BFS_REPRO_VAST_MOUNT", str(d / "mount"))
@@ -106,8 +124,133 @@ def main() -> int:
         except KeyError as e:
             bad.append(str(e))
     check(used and not bad, f"4: the {len(used)} ${{RAW:...}} names in the route files have public URLs {bad}")
+    check_recipes(rows)
     print("PASS" if not FAIL else f"FAIL ({len(FAIL)})")
     return 1 if FAIL else 0
+
+
+def check_recipes(rows: list[dict[str, str]]) -> None:
+    import move_public_urls as mpu  # noqa: E402
+
+    # every source in an S3 bucket (FMS now; the public bucket after the real move) moves to another bucket
+    buckets = {m.group(1) for r in rows if (m := raw_urls._S3_HTTPS.match(r["public_url"]))}
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        lib = shutil.copytree(mpu.LIBRARY, d / "recipe_library")
+        before = {p: p.read_bytes() for p in lib.rglob("*") if p.is_file()}
+        moved = [dict(r) for r in rows]
+        for r in moved:
+            m = raw_urls._S3_HTTPS.match(r["public_url"])
+            if m:  # as move_public_urls.py does: the current URL joins any earlier ones
+                earlier = [u for u in (r.get("previous_urls") or "").split(";") if u]
+                r["previous_urls"] = ";".join([*earlier, r["public_url"]])
+                r["public_url"] = (
+                    "https://s3.us-west-2.amazonaws.com/new.bucket.example/raw/" + m.group(2).split("/")[-1]
+                )
+        manifest = d / "public_data_manifest.csv"
+        with manifest.open("w", encoding="utf-8", newline="") as f:
+            fields = [*rows[0]] + ([] if "previous_urls" in rows[0] else ["previous_urls"])
+            writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(moved)
+        moves = d / "moves.tsv"
+        pairs = [
+            (a["source_id"], b["public_url"])
+            for a, b in zip(rows, moved, strict=True)
+            if a["public_url"] != b["public_url"]
+        ]
+        moves.write_text("source_id\tnew_url\n" + "".join(f"{s}\t{u}\n" for s, u in pairs), encoding="utf-8")
+        unmoved, raw_copy = d / "unmoved.csv", d / "raw_data_manifest.csv"
+        unmoved.write_bytes(raw_urls.MANIFEST.read_bytes())
+        raw_copy.write_bytes((HERE.parent / "raw_data_manifest.csv").read_bytes())
+        saved = mpu.MANIFEST, mpu.RAW, mpu.LIBRARY, sys.argv
+        mpu.MANIFEST, mpu.RAW, mpu.LIBRARY = unmoved, raw_copy, lib
+        try:
+            sys.argv = ["move_public_urls.py", str(moves), "--recipes", "--dry-run"]
+            with contextlib.redirect_stdout(io.StringIO()) as preview:
+                mpu.main()
+            dry_untouched = (
+                unmoved.read_bytes() == raw_urls.MANIFEST.read_bytes()
+                and raw_copy.read_bytes() == (HERE.parent / "raw_data_manifest.csv").read_bytes()
+                and all(p.read_bytes() == b for p, b in before.items())
+            )
+            with contextlib.redirect_stdout(io.StringIO()) as real:
+                mpu.rewrite_recipes(manifest, dry=False)
+            after = {p: p.read_bytes() for p in before}
+            with contextlib.redirect_stdout(io.StringIO()) as again:
+                mpu.rewrite_recipes(manifest, dry=False)
+        finally:
+            mpu.MANIFEST, mpu.RAW, mpu.LIBRARY, sys.argv = saved
+            raw_urls._rows.cache_clear()
+        would = re.search(r"recipes: (\d+) cells would change", preview.getvalue())
+        did = re.search(r"recipes: (\d+) cells changed", real.getvalue())
+        check(
+            dry_untouched and would and did and would.group(1) == did.group(1) != "0",
+            f"5: --dry-run --recipes previews the {did and did.group(1)} cells the move changes, and writes nothing",
+        )
+        named = {p for p, b in before.items() if any(k.encode() in b for k in buckets)}
+        kinds = {p.name.split("_")[0] if p.suffix == ".csv" else p.name for p in named}
+        left = [str(p.relative_to(lib)) for p, b in after.items() if any(k.encode() in b for k in buckets)]
+        check(
+            named and not left,
+            f"5: no old-bucket URL left in the {len(named)} recipe files that named one ({kinds}) {left}",
+        )
+        check(all(after[p] == before[p] for p in before if p not in named), "5: every other recipe file is unchanged")
+        bad = []
+        for recipe in lib.glob("*/recipe.json"):
+            uris = set(json.loads(recipe.read_text(encoding="utf-8"))["dataset"]["uris"])
+            full = recipe.parent / "file_list_full.csv"
+            if full.exists():
+                cells = {r["path"] for r in csv.DictReader(full.open(encoding="utf-8-sig", newline=""))}
+                bad += [f"{recipe.parent.name}: {u}" for u in uris - cells]
+        check(not bad, f"5: each recipe's dataset.uris is still a cell of its full file list {bad}")
+        check(
+            all(p.read_bytes() == after[p] for p in before) and " 0 cells" in again.getvalue(),
+            "5: a second run changes nothing",
+        )
+
+        # a recipe.json that names a moved URL outside dataset.uris stops a real run before anything is written
+        old = next(a["public_url"] for a, b in zip(rows, moved, strict=True) if a["public_url"] != b["public_url"])
+        odd = d / "odd_library"
+        (odd / "r").mkdir(parents=True)
+        recipe = odd / "r" / "recipe.json"
+        file_list = odd / "r" / "file_list.csv"
+        file_list.write_text(f'path,note\n{old},"two\nlines"\n', encoding="utf-8", newline="\n")
+        escaped = json.dumps(old).replace("/", "\\/")  # the same URL as JSON may also spell it
+        variants = {
+            "beside the same URL in dataset.uris": json.dumps({"dataset": {"uris": [old]}, "note": old}, indent=1),
+            "with dataset.uris empty, slashes escaped": '{"dataset": {"uris": []}, "note": ' + escaped + "}",
+            "as an object key": json.dumps({"dataset": {"uris": []}, "lookup": {old: 1}}),
+        }
+        for what, text in variants.items():
+            recipe.write_text(text + "\n", encoding="utf-8", newline="\n")
+            kept = {p: p.read_bytes() for p in (unmoved, raw_copy, recipe, file_list)}
+            mpu.MANIFEST, mpu.RAW, mpu.LIBRARY = unmoved, raw_copy, odd
+            sys.argv = ["move_public_urls.py", str(moves), "--recipes"]
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    mpu.main()
+                refused = False
+            except SystemExit as e:
+                refused = "outside dataset.uris" in str(e)
+            finally:
+                mpu.MANIFEST, mpu.RAW, mpu.LIBRARY, sys.argv = saved
+                raw_urls._rows.cache_clear()
+            check(
+                refused and all(p.read_bytes() == b for p, b in kept.items()),
+                f"5: a moved URL named outside dataset.uris ({what}) stops the run; nothing is written",
+            )
+
+        recipe.unlink()
+        mpu.LIBRARY = odd
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                mpu.rewrite_recipes(manifest, dry=False)
+        finally:
+            mpu.LIBRARY = saved[2]
+            raw_urls._rows.cache_clear()
+        cells = list(csv.reader(file_list.open(encoding="utf-8", newline="")))[1]
+        check(cells[0] != old and cells[1] == "two\nlines", "5: a quoted cell's line break survives a rewrite")
 
 
 if __name__ == "__main__":
