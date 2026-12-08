@@ -86,7 +86,7 @@ def _project_with(tmp_path: Path, folder: str) -> Path:
     (scene / "sample_S0_C0_T0001.tif").touch()
     existing = project / "segmented" / f"{folder}_3d_flows" / "sample_S0"
     existing.mkdir(parents=True)
-    (existing / "existing_cp_masks.tif").touch()
+    (existing / "sample_S0_C0_T0001_cp_masks.tif").touch()  # the mask of the scene's one input file
     return project
 
 

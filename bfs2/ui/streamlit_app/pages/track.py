@@ -2892,7 +2892,7 @@ def run_tracking_action(params: dict):
     import traceback
 
     from bfs2.adapters import params_to_tracking_request
-    from bfs2.api import run_tracking
+    from bfs2.api import run_tracking, tracking_skip_status
     from bfs2.config.voxel_sampling import resolve_track_z_scale
     from bfs2.utils.tiff_writer import mask_plane_count
 
@@ -2958,21 +2958,33 @@ def run_tracking_action(params: dict):
     # Tracking output goes to tracked/ subfolder (like preprocessed/ and segmented/)
     track_output_dir = project_root / "tracked" / track_output_folder
 
-    # Check skip existing (using proper track folder name)
-    if get_param(params, "track_skip_existing", False):
-        # Check if any tracking_data.json exists in the track output folder
-        if track_output_dir.exists():
-            tracking_files = list(track_output_dir.rglob("tracking_data.json"))
-            if tracking_files:
-                st.warning("Tracking output exists. Skipping (disable 'Skip if exists' to override)")
-                note_stage_skipped("tracking")  # nothing left to do is not a refusal: a pipeline run goes on
-                return
-
     # Filelist scene selection: pass selected scene-folder keys to the
     # orchestrator so only selected positions are tracked.
     from bfs2.utils.scene_selection import get_selected_scene_keys
 
     selected_scene_keys = get_selected_scene_keys(get_state("dataset_paths"))
+
+    # Skip if exists, decided per position (using the proper track folder name). With every
+    # position tracked there is nothing to do; with some tracked, the run below tracks the rest
+    # and run_tracking leaves the tracked ones as they are.
+    if get_param(params, "track_skip_existing", False):
+        skip_channel_index = _get_tracking_mask_channel_index(params, masks_folder)
+        tracked_positions, pending_positions = tracking_skip_status(
+            project_root / masks_folder,
+            track_output_dir,
+            nuclei_channel_index=skip_channel_index if skip_channel_index is not None else _resolved_channel_index,
+            selected_scene_keys=selected_scene_keys,
+        )
+        if tracked_positions and not pending_positions:
+            st.warning("Tracking output exists. Skipping (disable 'Skip if exists' to override)")
+            note_stage_skipped("tracking")  # nothing left to do is not a refusal: a pipeline run goes on
+            return
+        if tracked_positions:
+            st.info(
+                f"{len(tracked_positions)} position(s) already have tracking output and are skipped; "
+                f"tracking the other {len(pending_positions)}."
+            )
+
     if selected_scene_keys is not None:
         if not selected_scene_keys:
             st.error("No rows are marked selected in the file list. Mark at least one row to run tracking.")
@@ -3021,6 +3033,7 @@ def run_tracking_action(params: dict):
             "error": result.error_message,
             "result": result.to_dict(),
             "num_tracks": getattr(result, "num_tracks", 0),
+            "groups_skipped": (getattr(result, "summary_metrics", None) or {}).get("groups_skipped", 0),
         }
 
     start_or_attach(
@@ -3046,7 +3059,9 @@ def _tracking_on_complete(job: JobState) -> None:
 def _render_tracking_summary(job: JobState) -> None:
     r = job.result
     if job.status == "completed" and r.get("success"):
-        st.success(f"Tracking complete! {r.get('num_tracks', 0)} tracks found")
+        skipped = r.get("groups_skipped", 0)
+        scope = f" in the positions tracked now ({skipped} already tracked position(s) were skipped)" if skipped else ""
+        st.success(f"Tracking complete! {r.get('num_tracks', 0)} tracks found{scope}")
     elif job.status == "stopped":
         st.warning("Tracking stopped by request")
     else:

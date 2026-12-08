@@ -22,7 +22,7 @@ import streamlit as st
 from bfs2.config.param_resolution import label_free_channel_indices
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.segmentation import network_progress
-from bfs2.segmentation.channel_utils import nuclei_mask_stem
+from bfs2.segmentation.channel_utils import segmented_masks_present
 from bfs2.segmentation.network_progress import NetworkProgress
 from bfs2.types.requests import TILE_GRIDS
 from bfs2.utils.folder_naming import (
@@ -3575,6 +3575,7 @@ def run_segmentation_action(params: dict):
 
         # Build file pairs and add to flattened work item list
         _skipped_count = 0
+        _missing_cell_count = 0  # files with a nuclei mask and no cell mask: segmented again
         for file_idx, nuclei_input_file in enumerate(channel_files):
             cyto_input_file = None
             if run_cyto and cyto_files:
@@ -3604,12 +3605,19 @@ def run_segmentation_action(params: dict):
                 elif len(structure_files) > 0:
                     structure_input_file = structure_files[0]
 
-            # Per-file skip: check if mask output for this file already exists.
-            # Masks are named via nuclei_mask_stem (dual nuclei mode writes the
-            # merged channel's mask under the primary channel's token).
-            if existing_mask_stems and nuclei_mask_stem(nuclei_input_file.stem, params) in existing_mask_stems:
-                _skipped_count += 1
-                continue
+            # Per-file skip: every mask this file's run writes must already exist -- the nuclei
+            # mask when nuclei are segmented, and the cell mask when a cell input is paired with
+            # the file. Masks are named via nuclei_mask_stem (dual nuclei mode writes the merged
+            # channel's mask under the primary channel's token).
+            if existing_mask_stems:
+                _nuclei_done, _cell_done = segmented_masks_present(
+                    nuclei_input_file, cyto_input_file, existing_mask_stems, params
+                )
+                if (_nuclei_done or not run_nuclei) and _cell_done:
+                    _skipped_count += 1
+                    continue
+                if _nuclei_done:
+                    _missing_cell_count += 1
 
             all_work_items.append(
                 (
@@ -3627,33 +3635,61 @@ def run_segmentation_action(params: dict):
         if _skipped_count > 0:
             _disc_log.info(f"Scene '{scene_name}': skipped {_skipped_count}/{len(channel_files)} files (output exists)")
             st.caption(f"  {scene_name}: Skipped {_skipped_count} file(s) with existing output")
+        if _missing_cell_count > 0:
+            _disc_log.info(
+                f"Scene '{scene_name}': {_missing_cell_count}/{len(channel_files)} files have a nuclei mask "
+                "but no cell mask; segmenting them again"
+            )
+            st.caption(
+                f"  {scene_name}: {_missing_cell_count} file(s) have a nuclei mask but no cell mask "
+                "and are segmented again (both masks are rewritten)"
+            )
 
     # --- Phase 2: Process all work items (parallel across scenes + GPUs) ---
     _disc_log.info(f"Work item discovery complete: {len(all_work_items)} item(s) from {len(paths_to_process)} path(s)")
 
     if not all_work_items:
-        if skipped_files and not discovery_failures:
-            # Every file found was skipped because its output exists. Nothing left to do is not a
-            # refusal: a pipeline run goes on as it did before, on what the stage's marker says.
+        if not skipped_files or discovery_failures:
+            st.error("No segmentation inputs found. Ensure preprocessing has been run and input files exist.")
+            return
+        # Every file found was skipped because its output exists. Structure segmentation has no
+        # skip check of its own and only runs in this job, after the Cellpose files: keep the
+        # scenes whose structure masks are not all there, so the job below makes them.
+        if seg_structure_enable and structure_channels:
+            from bfs2.segmentation.structure_segmentation import structure_masks_missing
+
+            structure_jobs = {
+                key: scene_dir
+                for key, scene_dir in structure_jobs.items()
+                if structure_masks_missing(scene_dir, seg_structure_model, structure_channels)
+            }
+        else:
+            structure_jobs = {}
+        if not structure_jobs:
+            # Nothing left to do is not a refusal: a pipeline run goes on as it did before, on
+            # what the stage's marker says.
             st.info(
                 f"All {skipped_files} file(s) were skipped because their output exists. "
                 "Nothing to segment (disable 'Skip if exists' to redo them)."
             )
             note_stage_skipped("segmentation")
             return
-        st.error("No segmentation inputs found. Ensure preprocessing has been run and input files exist.")
-        return
+        st.info(
+            f"All {skipped_files} file(s) already have their Cellpose masks and are not segmented again. "
+            f"Structure masks ({seg_structure_model}) are missing for {len(structure_jobs)} scene(s); making them."
+        )
 
     # Fail fast on static (scene-independent) misconfiguration ONCE here, before
     # the per-timepoint dispatch — otherwise the same config error is re-raised
     # for every work item (Issue #241).
     from bfs2.segmentation.orchestrator import validate_segmentation_config
 
-    try:
-        validate_segmentation_config(params, all_work_items[0][2].parent)
-    except ValueError as cfg_err:
-        st.error(str(cfg_err))
-        return
+    if all_work_items:
+        try:
+            validate_segmentation_config(params, all_work_items[0][2].parent)
+        except ValueError as cfg_err:
+            st.error(str(cfg_err))
+            return
 
     # Cap workers to total GPU slots: each worker needs a model from the
     # pool, so more workers than slots just blocks on _borrow_model_from_pool.
@@ -3696,7 +3732,8 @@ def run_segmentation_action(params: dict):
             completed=0,
             current="Loading segmentation models",
         )
-        model_cache = _preload_model_cache(params, gpu_devices_resolved, use_gpu, slots_per_device)
+        if all_work_items:  # none when every Cellpose file was skipped and only structure masks are made
+            model_cache = _preload_model_cache(params, gpu_devices_resolved, use_gpu, slots_per_device)
         job.update(current="Starting segmentation...")
         job.log(
             "info",
@@ -3715,6 +3752,7 @@ def run_segmentation_action(params: dict):
         failed_scenes = list(discovery_failures) + item_failures
         files_accounted = processed_files + len(item_failures)
         notes: list[str] = []
+        structure_masks = structure_failures = 0
         if stopped:
             job.log("warning", f"Stop requested: halted after {files_accounted}/{num_files} file(s)")
         else:
@@ -3744,10 +3782,22 @@ def run_segmentation_action(params: dict):
                     )
                     job.log("info", line)
                     notes.append(line)
+                    structure_masks += _sres["processed"]
+                    structure_failures += _sres["failed"]
                 except Exception as _serr:  # noqa: BLE001 - one scene's structure seg must not sink the batch
                     line = f"Structure segmentation failed for {_sin}: {_serr}"
                     job.log("warning", line)
                     notes.append(line)
+                    structure_failures += 1
+
+        if not all_work_items and not stopped and (structure_failures or not structure_masks):
+            # This job had only structure masks to make and did not make them all: it failed (the
+            # messages above say why), and the next run finds the scenes that still lack masks.
+            # With Cellpose files in the job a structure failure stays a note.
+            raise RuntimeError(
+                f"structure segmentation made {structure_masks} mask(s) and failed {structure_failures} time(s) "
+                "(see the messages above and the log)"
+            )
 
         # Save aggregate performance report after ALL scenes complete
         report_path = None
@@ -3788,6 +3838,7 @@ def run_segmentation_action(params: dict):
             "seg_output_folder": seg_output_folder,
             "report_path": str(report_path) if report_path else None,
             "notes": notes,
+            "structure_masks": structure_masks,
             "stopped": stopped,
         }
 
@@ -4020,6 +4071,11 @@ def _render_segmentation_summary(job: JobState) -> None:
         st.warning(f"Segmentation completed with {len(failed_scenes)} failed scene(s)")
         for scene_name, error in failed_scenes:
             st.caption(f"  Failed: {scene_name} - {error}")
+    elif job.status == "completed" and not r.get("num_files") and r.get("structure_masks"):
+        st.success(
+            f"Structure segmentation complete: {r['structure_masks']} mask(s). "
+            "Every Cellpose file was skipped because its masks exist."
+        )
     elif job.status == "completed":
         st.success(
             f"Segmentation complete! Found {r.get('total_objects', 0)} total objects "

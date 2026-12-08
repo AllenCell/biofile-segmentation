@@ -18,7 +18,7 @@ import math
 import multiprocessing as mp
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -167,6 +167,24 @@ def _channel_files(structure_dir: Path, channel: int) -> list[Path]:
         if parse_channel_index(f.name) == channel:
             out.append(f)
     return out
+
+
+def structure_masks_missing(structure_input_dir: Path, method: str, channels: Sequence[int]) -> int:
+    """How many of the masks :func:`run_structure_segmentation_batch` writes for a scene are not on disk.
+
+    One mask per input file of each channel and per kind the engine writes (``STRUCTURE_OUTPUTS``).
+    Structure segmentation has no skip check of its own and runs after the Cellpose files of a
+    segmentation run; this is what tells a run with every Cellpose file skipped that it still has
+    structure masks to make.
+    """
+    structure_input_dir = Path(structure_input_dir)
+    output_dirs = structure_output_dirs(structure_input_dir, method)
+    return sum(
+        not (folder / structure_mask_filename(source.stem, kind)).exists()
+        for channel in channels
+        for source in _channel_files(structure_input_dir, channel)
+        for kind, folder in output_dirs.items()
+    )
 
 
 def objects_to_drop(labels: np.ndarray, min_voxels: int = 0, inside: np.ndarray | None = None) -> np.ndarray:

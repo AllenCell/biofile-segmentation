@@ -13,6 +13,7 @@ Lines: 2252-2360, 2429-2444, 3135-3158
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -30,6 +31,7 @@ from scipy.spatial import cKDTree
 from bfs2.tracking.plausibility_gates import detections_are_markers
 from bfs2.tracking.sparse_labels import as_mask_labels
 from bfs2.utils.channel_naming import find_channel_token
+from bfs2.utils.path_utils import win_safe_path
 
 logger = logging.getLogger(__name__)
 
@@ -254,6 +256,88 @@ def group_files_by_position_and_channel(
         grouped_files[key].sort(key=lambda x: x[1])
 
     return dict(grouped_files)
+
+
+#: What a finished position leaves behind: its tracks, and the table that maps each mask label to
+#: its track. ``save_tracking_data`` writes the tracks first and the table after them; it writes no
+#: table for a position that has no tracks.
+TRACKED_POSITION_FILES = ("tracking_data.json", "object_id_to_track_id.csv")
+#: A ``tracking_data.json`` without tracks is a few bytes. One larger than this with no table beside
+#: it was cut off before the table was saved.
+_NO_TRACKS_JSON_MAX_BYTES = 4096
+#: In a position's output folder while that position is being tracked. A position that finishes
+#: whole loses it; one stopped part-way, or left with failed timepoints, keeps it. The files above
+#: cannot tell on their own: pass 1 of a corrective run has already written both.
+TRACKING_IN_PROGRESS_FILE = ".tracking_in_progress"
+
+
+def position_output_dir(output_dir: str | Path, position: str, channel: str, single_channel: bool) -> Path:
+    """The folder one position group's tracking output is written to.
+
+    ``output_dir`` itself when its name already carries a scene id (``..._S0_tracked``), else
+    ``<position>`` in single-channel mode and ``<position>_<channel>`` otherwise.
+    """
+    output_dir = Path(output_dir)
+    if re.search(r"_S\d+", output_dir.name) is not None:
+        return output_dir
+    if single_channel:
+        return output_dir / position
+    return output_dir / f"{position}_{channel}"
+
+
+def position_is_tracked(position_dir: str | Path) -> bool:
+    """Whether a position already has its tracking output, so skip-if-exists may leave it as it is.
+
+    Its tracks and its label table both exist, or its tracks file says there are no tracks (a
+    position without objects, for which the tracker writes no table). A position that still
+    carries the in-progress marker is not tracked, whatever files it holds.
+    """
+    tracks_json, label_table = (win_safe_path(Path(position_dir) / name) for name in TRACKED_POSITION_FILES)
+    if os.path.exists(win_safe_path(Path(position_dir) / TRACKING_IN_PROGRESS_FILE)):
+        return False
+    if not os.path.isfile(tracks_json):
+        return False
+    if os.path.isfile(label_table):
+        return True
+    try:
+        if os.path.getsize(tracks_json) > _NO_TRACKS_JSON_MAX_BYTES:
+            return False
+        with open(tracks_json, encoding="utf-8") as handle:
+            return not json.load(handle)["tracks"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def mark_tracking_started(position_dir: str | Path) -> None:
+    """Leave the in-progress marker in a position's output folder, creating the folder."""
+    os.makedirs(win_safe_path(position_dir), exist_ok=True)
+    with open(win_safe_path(Path(position_dir) / TRACKING_IN_PROGRESS_FILE), "w", encoding="utf-8") as handle:
+        handle.write("Tracking of this position started and has not finished. BFS removes this file when it does.\n")
+
+
+def mark_tracking_finished(position_dir: str | Path) -> None:
+    """Remove the in-progress marker: the position's tracking output is whole."""
+    Path(win_safe_path(Path(position_dir) / TRACKING_IN_PROGRESS_FILE)).unlink(missing_ok=True)
+
+
+def split_tracked_groups(
+    file_groups: dict[tuple[str, str], list[tuple[str, int]]],
+    output_dir: str | Path,
+    single_channel: bool,
+) -> tuple[list[tuple[str, str]], dict[tuple[str, str], list[tuple[str, int]]]]:
+    """Separate the position groups whose output exists from those still to track.
+
+    Returns ``(tracked, pending)``: the ``(position, channel)`` keys of the groups that
+    :func:`position_is_tracked` accepts, and the groups to track, in their original order.
+    """
+    tracked: list[tuple[str, str]] = []
+    pending: dict[tuple[str, str], list[tuple[str, int]]] = {}
+    for key, files in file_groups.items():
+        if position_is_tracked(position_output_dir(output_dir, key[0], key[1], single_channel)):
+            tracked.append(key)
+        else:
+            pending[key] = files
+    return tracked, pending
 
 
 #: Threads that read one TIFF volume, each fetching TIFF_READ_GROUP_BYTES of strips per request.

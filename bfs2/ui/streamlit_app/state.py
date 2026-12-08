@@ -729,6 +729,25 @@ def is_stage_completed(stage: str) -> bool:
     return stage in completed
 
 
+def _nuclei_tracking_done(tracked: Path) -> bool:
+    """Whether ``tracked/`` holds finished nuclei tracking.
+
+    Tracking writes ``tracked/<masks>_tracked/<position>/tracking_data.json`` (never under
+    ``segmented/``, where this used to look, so a reopened project was never marked as tracked).
+    Done means some position has its tracks and none was stopped part-way. Structure tracking
+    folders are another stage's output and are left out.
+    """
+    if not tracked.is_dir():
+        return False
+    from bfs2.segmentation.structure_segmentation import is_structure_tracked_path
+    from bfs2.tracking.file_utils import TRACKING_IN_PROGRESS_FILE
+
+    def _nuclei(name: str) -> bool:
+        return any(not is_structure_tracked_path(found) for found in tracked.rglob(name))
+
+    return _nuclei("tracking_data.json") and not _nuclei(TRACKING_IN_PROGRESS_FILE)
+
+
 def auto_detect_completed_stages(project_root: Path | str) -> list[str]:
     """
     Auto-detect completed stages based on output directories.
@@ -755,8 +774,8 @@ def auto_detect_completed_stages(project_root: Path | str) -> list[str]:
         if "load_data" not in detected:
             detected.append("load_data")
 
-    # Check for tracked masks
-    if segmented.exists() and any(segmented.rglob("*_tracked.tif")):
+    # Check for nuclei tracking output
+    if _nuclei_tracking_done(project / "tracked"):
         detected.append("tracking")
 
     # Check for features output

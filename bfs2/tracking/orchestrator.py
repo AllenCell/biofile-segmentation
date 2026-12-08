@@ -41,6 +41,7 @@ from .file_utils import (
     read_tiff_volume,
     strip_stack,
 )
+from .file_utils import position_output_dir as position_output_dir_for
 from .frame_stream import (
     FrameRead,
     RelabelledStack,
@@ -1249,25 +1250,9 @@ def process_position_group(
             link_model=params.get("link_model", params.get("track_link_model", "default")),
         )
 
-    # Determine output directory structure
-    # Check if we should use single-channel mode (omit _C# suffix)
-    single_channel = params.get("single_channel", False)
-
-    import re
-
-    # Check if output_dir already contains scene identifier (_S#)
-    has_scene_id = re.search(r"_S\d+", output_dir.name) is not None
-
-    if has_scene_id:
-        # output_dir already has scene info (e.g., .../3500006256_S0_tracked)
-        # Write directly to it without creating another subdirectory
-        position_output_dir = output_dir
-    elif single_channel:
-        # Single channel mode: use position only (no channel suffix)
-        position_output_dir = output_dir / position
-    else:
-        # Multi-channel mode: create position_channel subdirectory
-        position_output_dir = output_dir / f"{position}_{channel}"
+    # api.run_tracking's skip-if-exists check (split_tracked_groups) reads the same rule, so it
+    # looks where this writes.
+    position_output_dir = position_output_dir_for(output_dir, position, channel, params.get("single_channel", False))
 
     if write_outputs:
         position_output_dir.mkdir(parents=True, exist_ok=True)
@@ -2622,6 +2607,7 @@ def process_position_group(
         )
 
     # Save tracking data (JSON, pickle) AFTER statistics so trajectories are populated
+    tracking_data_error: str | None = None
     if write_outputs:
         try:
             if position_output_dir == output_dir:
@@ -2630,6 +2616,7 @@ def process_position_group(
                 tracker.save_tracking_data(str(output_dir), position_output_dir.name)
         except Exception as e:
             logger.warning(f"Failed to save tracking data: {e}")
+            tracking_data_error = str(e) or type(e).__name__
 
     # Optional geff export (reads the JSON written just above). CSV/UI values may
     # arrive as strings ("True"/"0.5"), so coerce like the other tracking params.
@@ -2702,6 +2689,9 @@ def process_position_group(
         "failed_timepoints": failed_timepoints,
         "tracker": tracker,
         "geff_export_error": geff_export_error,
+        # Set when the save above failed: the files on disk are then not this pass's result (a
+        # corrective run's first pass may have left its own), so the position is not finished.
+        "tracking_data_error": tracking_data_error,
         # The folder this group's tracking_data.json was written to. The corrective-pass
         # planners read it back from HERE, never from a guessed layout.
         "position_output_dir": str(position_output_dir),
