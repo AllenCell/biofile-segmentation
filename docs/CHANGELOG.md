@@ -5,6 +5,20 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.44.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.1...v2.44.2) (2026-12-04)
+
+
+### Fixed
+
+* **deps:** cap opentelemetry-api below 1.46 until fastapi supports it ([#961](https://github.com/AllenCell/biofile-segmentation/issues/961)) ([98bf779](https://github.com/AllenCell/biofile-segmentation/commit/98bf7795be640582b88946820c08b171fe4a40a9))
+* **features:** take GPU 3D second moments in float64 ([#958](https://github.com/AllenCell/biofile-segmentation/issues/958)) ([929c71d](https://github.com/AllenCell/biofile-segmentation/commit/929c71d0901d151a9cd9e70ba22dbd7f9d7b2f55)), closes [#957](https://github.com/AllenCell/biofile-segmentation/issues/957)
+* **ui:** warm cuBLAS before CuPy in the installed GUI entrypoint ([#959](https://github.com/AllenCell/biofile-segmentation/issues/959)) ([166949c](https://github.com/AllenCell/biofile-segmentation/commit/166949c220569958dd6e4f3f8d723c394b6fa7a6))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([a979b71](https://github.com/AllenCell/biofile-segmentation/commit/a979b71d90fc49dc90267be5d52299edeaddc649))
+
 ## [2.44.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.0...v2.44.1) (2026-12-03)
 
 

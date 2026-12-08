@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.44.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-03  
+Generated: 2026-12-04  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=cca5cedaa66732650a2de26459cedc17c1379e4fe4d5793cefbb79e1cd6a3d07 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=c55723021929dc1c2db40c3f0f254cc7b42ddc9b1c7c1aa7c55e946621b300ea options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -65,7 +65,7 @@ release, it will be provided on request.
 - deprecation 2.1.0 — declared as "Apache 2" — <https://github.com/briancurtin/deprecation>
 - fire 0.7.1 — <https://github.com/google/python-fire>
 - frozenlist 1.8.0 — <https://matrix.to/#/#aio-libs:matrix.org>
-- google-crc32c 1.9.0 — <https://github.com/googleapis/python-crc32c>
+- google-crc32c 1.9.1 — <https://github.com/googleapis/google-cloud-python/tree/main/packages/google-crc32c>
 - importlib_metadata 10.2.0 — <https://github.com/python/importlib_metadata>
 - janus 2.1.1 — <https://gitter.im/aio-libs/Lobby>
 - lazy-importer 0.1.0
@@ -107,7 +107,7 @@ release, it will be provided on request.
 
 ### Apache-2.0 OR BSD-3-Clause  (1)
 
-- cryptography 51.0.0 — <https://github.com/pyca/cryptography>
+- cryptography 51.0.1 — <https://github.com/pyca/cryptography>
 
 ### BSD (clause count not declared)  (38)
 
@@ -176,9 +176,9 @@ release, it will be provided on request.
 - Flask 3.1.3 — <https://github.com/pallets/flask/>
 - flexparser 0.4 — <https://github.com/hgrecco/flexparser>
 - fsspec 2026.9.0 — <https://github.com/fsspec/filesystem_spec>
-- httpcore2 2.17.1 — <https://github.com/pydantic/httpx2>
-- httpx2 2.17.1 — <https://github.com/pydantic/httpx2>
-- idna 3.20 — <https://github.com/kjd/idna>
+- httpcore2 2.18.0 — <https://github.com/pydantic/httpx2>
+- httpx2 2.18.0 — <https://github.com/pydantic/httpx2>
+- idna 3.21 — <https://github.com/kjd/idna>
 - imagecodecs 2026.11.11 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
 - ipykernel 7.4.0 — <https://ipython.org>
@@ -226,7 +226,7 @@ release, it will be provided on request.
 - vispy 0.17.0 — <http://vispy.org>
 - websockets 17.4 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
-- zstandard 0.25.0 — <https://github.com/indygreg/python-zstandard>
+- zstandard 0.26.0 — <https://github.com/indygreg/python-zstandard>
 
 ### BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0  (1)
 
@@ -282,7 +282,7 @@ release, it will be provided on request.
 - bioio-dv 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
 - bioio-nd2 3.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
 - bioio-ome-tiff 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
-- bioio-ome-zarr 4.1.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
+- bioio-ome-zarr 4.1.2 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
 - bioio-tifffile 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
 - blinker 1.9.0 — declared as "MIT License" — <https://github.com/pallets-eco/blinker/>
 - bottle 0.13.5 — <https://github.com/bottlepy/bottle>
@@ -305,7 +305,7 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.165.1 — <https://github.com/fastapi/fastapi>
-- filelock 4.3.2 — <https://github.com/tox-dev/filelock>
+- filelock 4.3.3 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
@@ -363,7 +363,7 @@ release, it will be provided on request.
 - validators 0.36.0 — <https://python-validators.github.io/validators>
 - wcwidth 0.9.6 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
-- xmltodict 1.0.5 — <https://github.com/martinblech/xmltodict>
+- xmltodict 1.0.6 — <https://github.com/martinblech/xmltodict>
 - xsdata 26.11.1 — <https://github.com/tefra/xsdata>
 - zarr 3.4.2 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.2 — <https://github.com/jaraco/zipp>
@@ -1899,7 +1899,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-zarr 4.1.1 — licenses/LICENSE
+### bioio-ome-zarr 4.1.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -3040,7 +3040,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### cryptography 51.0.0 — licenses/LICENSE
+### cryptography 51.0.1 — licenses/LICENSE
 
 ```text
 This software is made available under the terms of *either* of the licenses
@@ -3048,7 +3048,7 @@ found in LICENSE.APACHE or LICENSE.BSD. Contributions to cryptography are made
 under the terms of *both* these licenses.
 ```
 
-### cryptography 51.0.0 — licenses/LICENSE.APACHE
+### cryptography 51.0.1 — licenses/LICENSE.APACHE
 
 ```text
 
@@ -3255,7 +3255,7 @@ under the terms of *both* these licenses.
    limitations under the License.
 ```
 
-### cryptography 51.0.0 — licenses/LICENSE.BSD
+### cryptography 51.0.1 — licenses/LICENSE.BSD
 
 ```text
 Copyright (c) Individual contributors.
@@ -4304,7 +4304,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.3.2 — licenses/LICENSE
+### filelock 4.3.3 — licenses/LICENSE
 
 ```text
 MIT License
@@ -5958,7 +5958,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### google-crc32c 1.9.0 — licenses/LICENSE
+### google-crc32c 1.9.1 — licenses/LICENSE
 
 ```text
 
@@ -6248,7 +6248,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### httpcore2 2.17.1 — licenses/LICENSE.md
+### httpcore2 2.18.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6281,7 +6281,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### httpx2 2.17.1 — licenses/LICENSE.md
+### httpx2 2.18.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6325,7 +6325,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### idna 3.20 — licenses/LICENSE.md
+### idna 3.21 — licenses/LICENSE.md
 
 ```text
 BSD 3-Clause License
@@ -41233,7 +41233,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xmltodict 1.0.5 — licenses/LICENSE
+### xmltodict 1.0.6 — licenses/LICENSE
 
 ```text
 Copyright (C) 2012 Martin Blech and individual contributors.
@@ -41623,7 +41623,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### zstandard 0.25.0 — licenses/LICENSE
+### zstandard 0.26.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2016, Gregory Szorc
