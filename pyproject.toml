@@ -85,7 +85,7 @@ dependencies = [
     # install/bfs2_installer.py: a floor the fork wheel cannot satisfy makes uv
     # replace it with the sdist and fail the build (#804). Raise both together,
     # after the fork release exists.
-    "pylibczirw>=6.1.0,<7",
+    "pylibczirw>=6.1.0,<8",
     "tifffile>=2026.2,<2027",
     "imageio>=2.37",
     "imageio-ffmpeg>=0.6",
