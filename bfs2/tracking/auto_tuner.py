@@ -500,18 +500,6 @@ class MaskAnalyzer:
             )
         )
 
-        # Max gap distance: 2 × search radius
-        max_gap_dist = stats.recommended_max_gap_distance
-        estimates.append(
-            ParameterEstimate(
-                name="track_max_gap_dist",
-                value=round(max_gap_dist, 1),
-                confidence=Confidence.HIGH,
-                rationale=f"2.0 × search radius ({search_radius:.1f}px)",
-                source="static",
-            )
-        )
-
         # Density-based adjustments
         if stats.median_spacing > 0 and stats.effective_3d_diameter > 0:
             spacing_to_diameter = stats.median_spacing / stats.effective_3d_diameter

@@ -1183,8 +1183,6 @@ class MaskStatistics:
     # Recommended parameters
     recommended_search_radius : float
         Recommended search radius (2.5 × median_diameter).
-    recommended_max_gap_distance : float
-        Recommended max gap distance (2 × search_radius).
     estimated_anisotropy_ratio : float | None
         Estimated Z/XY anisotropy ratio from object shapes.
 
@@ -1225,7 +1223,6 @@ class MaskStatistics:
 
     # Recommended parameters
     recommended_search_radius: float = 20.0
-    recommended_max_gap_distance: float = 40.0
     estimated_anisotropy_ratio: float | None = None
 
     # Metadata
@@ -1423,9 +1420,6 @@ def analyze_mask_population(
     # Search radius: 2.5× median diameter for slow-moving cells
     recommended_search_radius = effective_3d_diameter * 2.5
 
-    # Max gap distance: 2× search radius
-    recommended_max_gap_distance = recommended_search_radius * 2.0
-
     return MaskStatistics(
         sample_files=len(sample_files),
         total_objects=len(volumes),
@@ -1447,7 +1441,6 @@ def analyze_mask_population(
         mean_spacing=mean_spacing,
         density_per_volume=density_per_volume,
         recommended_search_radius=recommended_search_radius,
-        recommended_max_gap_distance=recommended_max_gap_distance,
         estimated_anisotropy_ratio=estimated_aniso,
         is_3d=is_3d,
         mask_shape=mask_shape or (),

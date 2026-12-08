@@ -738,11 +738,6 @@ def params_to_tracking_request(
                 f"track_search_radius."
             )
         voxel_xy_um = voxel_xy_value
-        # Pixel-domain defaults are NOT reusable here: dividing a pixel count by
-        # voxel_xy_um would silently inflate the gate by ~7x at 0.145 um voxels.
-        max_gap_distance = float(_get_param(params, "track_max_gap_dist_um", 50.0)) / float(voxel_xy_um)
-    else:
-        max_gap_distance = float(_get_param(params, "track_max_gap_dist", 100.0))
     # resolve_track_z_scale raises when no voxel sampling is defined. cli.py never
     # hits that (a project CSV always carries voxel sizes), but the adapter is also
     # called with minimal param dicts, where the pre-existing behaviour was simply
@@ -825,8 +820,6 @@ def params_to_tracking_request(
         # the ~25 µm size-based auto estimate.
         physical_units=use_physical_units,
         search_radius_um=(float(_get_param(params, "track_search_radius_um", 25.0)) if use_physical_units else None),
-        max_gap_distance=max_gap_distance,
-        max_displacement=max_gap_distance,
         # A missing row falls back to the DATACLASS default, which equals the registry
         # (test_tracking_defaults_parity). These literals used to be the lattice values
         # (1.8 / 10 / 0.05 / 0.5 / 0.03), so a caller passing no CSV silently tracked with

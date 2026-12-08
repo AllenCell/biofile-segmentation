@@ -1319,10 +1319,8 @@ class TrackingRequest(BaseRequest):
     # test_tracking_defaults_parity pins the whole family so the layers cannot drift.
     tracking_method: TrackingMethod = "overlap"  # track_method; see TRACKING_METHODS
     search_radius: float | str = "auto"  # "auto" estimates the radius from the masks
-    max_displacement: float = 100.0
     gap_frames: int = 2
     min_track_length: int = 1
-    max_gap_distance: float = 100.0
     physical_units: bool = False
     search_radius_um: float = 25.0
 

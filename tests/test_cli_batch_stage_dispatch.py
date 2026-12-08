@@ -401,8 +401,8 @@ def test_editing_params_invalidates_the_checkpoint(tmp_path, monkeypatch):
 
     # Edit a tracking parameter: the stage must run again.
     text = params.read_text()
-    assert "track_max_gap_dist," in text
-    params.write_text(text.replace("track_max_gap_dist,100.0", "track_max_gap_dist,55.0"))
+    assert "track_search_radius_um,25.0" in text
+    params.write_text(text.replace("track_search_radius_um,25.0", "track_search_radius_um,55.0"))
     cli.batch(str(params), str(filelist), stages="track", output_dir=str(out), gpu=False)
     assert len(calls) == 2
 
@@ -440,8 +440,8 @@ def test_editing_one_stages_params_keeps_other_stages_checkpointed(tmp_path, mon
     assert _counts(calls) == {"segment": 1, "track": 1}
 
     text = params.read_text()
-    assert "track_max_gap_dist,100.0" in text
-    params.write_text(text.replace("track_max_gap_dist,100.0", "track_max_gap_dist,55.0"))
+    assert "track_search_radius_um,25.0" in text
+    params.write_text(text.replace("track_search_radius_um,25.0", "track_search_radius_um,55.0"))
 
     calls.clear()
     cli.batch(str(params), str(filelist), stages="segment,track", output_dir=str(out), gpu=False)
@@ -578,7 +578,7 @@ def test_project_config_hash_scopes_row_overrides_like_the_per_file_stages():
     denoise-only override (const_ch*) leaves features and track keyed as before."""
     from bfs2.cli import _params_config_hash, _project_config_hash
 
-    params = {"voxel_xy_um": "0.145", "track_max_gap_dist": "5.0"}
+    params = {"voxel_xy_um": "0.145", "track_search_radius_um": "5.0"}
     plain = [{"checkpoint_stem": "a_S0", "row_overrides": {}}, {"checkpoint_stem": "b_S0"}]
     denoise_only = [{"checkpoint_stem": "a_S0", "row_overrides": {"const_ch0_out_min": "120"}}]
     windowed = [{"checkpoint_stem": "a_S0", "row_overrides": {"tp_start": "1", "tp_end": "30"}}]

@@ -1054,6 +1054,10 @@ class PendingPipelineRun:
     stages: list[str]
     in_flight: str
     force_rerun: bool
+    #: Stages of the same run that ended before ``stages[0]`` (a run resumed once already), and how
+    #: many of the stages ended so far failed: what the status line of the resumed run counts from.
+    stages_before: int = 0
+    failed: int = 0
 
     def remaining(self) -> list[str]:
         return self.stages[self.stages.index(self.in_flight) + 1 :]
@@ -1178,14 +1182,31 @@ def render_pending_run(params: dict, project_root: Path) -> None:
         )
         return
     if not remaining:
-        save_run_history(project_root, pending.stages, "completed")
-        record_pipeline_run(project_root, outcome="completed")
-        logger.info("[pipeline] completed after a detached %s: %s", pending.in_flight, ", ".join(pending.stages))
-        st.success("Pipeline completed successfully!")
+        # A stage that failed before the detach (a run that continues on error) makes this a run
+        # with errors, as it would have been had the page stayed open.
+        outcome = "partial" if pending.failed else "completed"
+        save_run_history(project_root, pending.stages, outcome)
+        record_pipeline_run(project_root, outcome=outcome)
+        if pending.failed:
+            logger.warning(
+                "[pipeline] finished with errors after a detached %s: %s", pending.in_flight, ", ".join(pending.stages)
+            )
+            st.warning("Pipeline finished with errors")
+        else:
+            logger.info("[pipeline] completed after a detached %s: %s", pending.in_flight, ", ".join(pending.stages))
+            st.success("Pipeline completed successfully!")
         return
     logger.info("[pipeline] resuming after detached stage %s with %s", pending.in_flight, ", ".join(remaining))
     st.info(f"Resuming the pipeline with {', '.join(remaining)}")
-    run_full_pipeline(params, project_root, "beginning", pending.force_rerun, resume_stages=remaining)
+    run_full_pipeline(
+        params,
+        project_root,
+        "beginning",
+        pending.force_rerun,
+        resume_stages=remaining,
+        stages_before=pending.stages_before + len(pending.stages) - len(remaining),
+        failed_before=pending.failed,
+    )
 
 
 def _run_fallback_stage(
@@ -1280,6 +1301,20 @@ def _filter_stages_from_continue(stages: list[str], continue_from: str) -> list[
     return stages[start:]
 
 
+def stage_status_text(stage: str, position: int, total: int, failed: int = 0) -> str:
+    """The Pipeline page's status line while ``stage``, the run's ``position``-th of ``total`` stages, runs.
+
+    The stage's place in the run and the number of stages done are separate statements: the line
+    used to end "(2/2)" from the moment the last of two stages started, which read as both done.
+    ``failed`` of the stages before this one failed (a run that continues on error).
+    """
+    done = position - 1 - failed
+    earlier = "no stage done yet" if done == 0 else f"{done} stage{'' if done == 1 else 's'} done"
+    if failed:
+        earlier += f", {failed} failed"
+    return f"Running {stage}: stage {position} of {total}, {earlier}"
+
+
 def run_full_pipeline(
     params: dict,
     project_root: Path,
@@ -1287,11 +1322,15 @@ def run_full_pipeline(
     force_rerun: bool,
     *,
     resume_stages: list[str] | None = None,
+    stages_before: int = 0,
+    failed_before: int = 0,
 ):
     """Execute the pipeline via the same code path as the per-step buttons.
 
     ``resume_stages`` (CLI names) is how ``render_pending_run`` continues a run
-    whose script run was torn down: exactly those stages, in that order.
+    whose script run was torn down: exactly those stages, in that order, after
+    ``stages_before`` stages of the same run that ended earlier, ``failed_before``
+    of them in failure (both only feed the status line).
 
     For every stage that has a dedicated per-step action function (preprocess,
     segment, features, track), this calls that action once — matching the exact
@@ -1368,8 +1407,10 @@ def run_full_pipeline(
 
     total_steps = max(1, len(stages) + max(0, len(file_infos) - 1) * sum(1 for s in stages if s not in action_runners))
     step = 0
+    failed_stages = failed_before
 
-    overall_success = True
+    # A resumed run that follows a failed stage ends with errors even if every stage left passes.
+    overall_success = failed_before == 0
     stopped = False
     outcome_recorded = False
     current_stage: str | None = None
@@ -1391,10 +1432,13 @@ def run_full_pipeline(
             record_pipeline_run(project_root, current=stage)
             current_stage = stage
             state_stage = _STAGE_STATE_NAMES.get(stage, stage)
+            running = stage_status_text(
+                stage, stages_before + stages.index(stage) + 1, stages_before + len(stages), failed_stages
+            )
 
             if stage in action_runners:
                 logger.info("[pipeline] stage %s starting (%d/%d)", stage, step + 1, total_steps)
-                status_text.text(f"Running {stage} ({step + 1}/{total_steps})")
+                status_text.text(running)
                 # The action re-reads the session params instead of using this
                 # dict, so both of the things that make a pipeline run differ from
                 # a per-step button travel as run-scoped context instead:
@@ -1413,6 +1457,7 @@ def run_full_pipeline(
                     logger.exception("[pipeline] stage %s raised", stage)
                     save_run_history(project_root, stages, f"failed: {stage}: {e}")
                     overall_success = False
+                    failed_stages += 1
                     if not continue_on_error:
                         # Before the visible write, not after: status_text.error can
                         # itself raise a script-control exception if the session is
@@ -1431,6 +1476,7 @@ def run_full_pipeline(
                         logger.error("[pipeline] stage %s returned without marking itself complete", stage)
                         save_run_history(project_root, stages, f"failed: {stage}")
                         overall_success = False
+                        failed_stages += 1
                         if not continue_on_error:
                             # Recorded before the visible write — see the sibling
                             # handler above.
@@ -1455,7 +1501,7 @@ def run_full_pipeline(
             from bfs2.cli import BFS2CLI
 
             logger.info("[pipeline] stage %s starting (%d file(s), fallback path)", stage, len(file_infos))
-            status_text.text(f"Running {stage} ({step + 1}/{total_steps})")
+            status_text.text(running)
 
             def _fallback_on_complete(job: JobState, _state_stage: str = state_stage) -> None:
                 if job.status == "completed" and job.result.get("ok"):
@@ -1482,6 +1528,7 @@ def run_full_pipeline(
                 logger.error("[pipeline] stage %s failed: %s", stage, err)
                 save_run_history(project_root, stages, f"failed: {stage}: {err}")
                 overall_success = False
+                failed_stages += 1
                 if not continue_on_error:
                     # Recorded before the visible write — see the stage handler above.
                     outcome_recorded = True
@@ -1499,6 +1546,7 @@ def run_full_pipeline(
             failed_inputs = outcome.get("failed", [])
             if failed_inputs:
                 overall_success = False
+                failed_stages += 1
                 save_run_history(project_root, stages, f"failed: {stage} on {', '.join(failed_inputs)}")
                 if not continue_on_error:
                     # Recorded before the visible write — see the stage handler above.
@@ -1551,7 +1599,12 @@ def run_full_pipeline(
         # run so the Run tab resumes the stages after it once the job finishes.
         detached_job = active_job(_job_stage_name(aborted_stage), project_root) if aborted_stage in stages else None
         if detached_job is not None:
-            _remember_pending_run(project_root, PendingPipelineRun(list(stages), aborted_stage, force_rerun))
+            _remember_pending_run(
+                project_root,
+                PendingPipelineRun(
+                    list(stages), aborted_stage, force_rerun, stages_before=stages_before, failed=failed_stages
+                ),
+            )
             logger.warning(
                 "[pipeline] %s keeps running in the background (%d/%d); the remaining stages resume the next "
                 "time the Pipeline page's Run tab is rendered",

@@ -310,14 +310,6 @@ AICS61 lattice denoised data). If either is missing the run says so and tracks w
 - Higher values → better track continuity, but risk incorrect re-linking
 - Lower values → more fragmented tracks, but higher confidence
 
-#### Max Gap Distance (pixels)
-**What it does:** Maximum distance for gap-closing links (can be larger than search radius).
-
-**How to set it:**
-- Typically 1.5-2× search radius
-- Accounts for displacement during gap period
-- Example: Search radius 30px, gap frames 3 → Max gap distance ~60-90px
-
 #### Use Physical Units
 **What it does:** Specify search radius in micrometers instead of pixels.
 
@@ -1703,7 +1695,6 @@ def _render_parameter_estimate(name: str, est, voxel_xy_um: float | None = None)
         # Check if this is a distance parameter that should show µm
         is_distance_param = name in (
             "track_search_radius",
-            "track_max_gap_dist",
             "track_min_displacement",
             "track_max_displacement",
         )
@@ -1760,18 +1751,6 @@ def _apply_autotune_params(result, params: dict, high_confidence_only: bool = Fa
                 search_radius_um = float(value) * voxel_xy_um
                 set_param("track_search_radius_um", search_radius_um, save=True)
                 st.session_state["track_search_radius_um"] = search_radius_um
-            applied_count += 1
-            continue
-
-        if name == "track_max_gap_dist":
-            # Always set both pixel and µm versions
-            set_param("track_max_gap_dist", float(value), save=True)
-            st.session_state["track_max_gap_dist"] = float(value)
-
-            if voxel_xy_um and voxel_xy_um > 0:
-                max_gap_um = float(value) * voxel_xy_um
-                set_param("track_max_gap_dist_um", max_gap_um, save=True)
-                st.session_state["track_max_gap_dist_um"] = max_gap_um
             applied_count += 1
             continue
 
@@ -1848,7 +1827,6 @@ def render_linking_tab(params: dict):
                                 if voxel_xy_um and voxel_xy_um > 0:
                                     avg_diameter_um = avg_diameter_px * voxel_xy_um
                                     estimated_um = estimated_px * voxel_xy_um
-                                    max_gap_um = estimated_um * 2
 
                                     aniso_info = (
                                         f" (anisotropy={anisotropy_ratio:.2f})"
@@ -1861,16 +1839,11 @@ def render_linking_tab(params: dict):
                                     st.info(
                                         f"Recommended search_radius: {estimated_px:.0f} px / {estimated_um:.1f} µm (2.5× diameter)"
                                     )
-                                    st.info(
-                                        f"Recommended max_gap_distance: {estimated_px * 2:.0f} px / {max_gap_um:.1f} µm"
-                                    )
 
                                     # Update physical units params
                                     set_param("track_search_radius_um", float(estimated_um), save=True)
-                                    set_param("track_max_gap_dist_um", float(max_gap_um), save=True)
                                     # Directly set widget session state for immediate UI refresh
                                     st.session_state["track_search_radius_um"] = float(estimated_um)
-                                    st.session_state["track_max_gap_dist_um"] = float(max_gap_um)
                                 else:
                                     aniso_info = (
                                         f" (anisotropy={anisotropy_ratio:.2f})"
@@ -1879,17 +1852,14 @@ def render_linking_tab(params: dict):
                                     )
                                     st.success(f"Estimated effective 3D diameter: {avg_diameter_px:.1f} px{aniso_info}")
                                     st.info(f"Recommended search_radius: {estimated_px:.0f} px (2.5× diameter)")
-                                    st.info(f"Recommended max_gap_distance: {estimated_px * 2:.0f} px")
                                     st.warning(
                                         "Pixel size not set - cannot calculate µm values. Load an image with metadata to auto-populate voxel_xy_um."
                                     )
 
                                 # Update pixel params
                                 set_param("track_search_radius", float(estimated_px), save=True)
-                                set_param("track_max_gap_dist", float(estimated_px * 2), save=True)
                                 # Directly set widget session state for immediate UI refresh
                                 st.session_state["track_search_radius"] = float(estimated_px)
-                                st.session_state["track_max_gap_dist"] = float(estimated_px * 2)
                                 st.rerun()
                             else:
                                 st.warning("Could not estimate - check mask files")
@@ -2135,6 +2105,7 @@ def render_linking_tab(params: dict):
                 help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter",
             )
 
+    with col2:
         # Gap frames (always in frames, not distance)
         sm.number_input(
             "Gap Frames",
@@ -2144,35 +2115,6 @@ def render_linking_tab(params: dict):
             max_value=20,
             help="Maximum frames to skip when linking",
         )
-
-    with col2:
-        if sm.get("track_physical_units"):
-            # Physical units mode - µm inputs are primary
-            sm.number_input(
-                "Max Gap Distance (µm)",
-                "track_max_gap_dist_um",
-                default=50.0,
-                min_value=0.1,
-                max_value=1000.0,
-                step=5.0,
-                help="Maximum distance for gap closing. Recommended: 2-4× search radius",
-            )
-
-            # Show calculated pixel value (read-only)
-            if voxel_xy_um and voxel_xy_um > 0:
-                max_gap_dist_px = sm.get("track_max_gap_dist_um") / voxel_xy_um
-                st.caption(f"= {max_gap_dist_px:.1f} pixels (at {voxel_xy_um} µm/px)")
-        else:
-            # Pixel mode
-            sm.number_input(
-                "Max Gap Distance (pixels)",
-                "track_max_gap_dist",
-                default=100.0,
-                min_value=1.0,
-                max_value=5000.0,
-                step=10.0,
-                help="Maximum distance for gap closing. Recommended: 2-4× search radius",
-            )
 
     st.divider()
     section("Anisotropy Correction")
@@ -3050,7 +2992,7 @@ def run_tracking_action(params: dict):
         if request.physical_units:
             st.info(
                 f"Using physical units: search_radius={request.search_radius_um}µm "
-                f"({float(request.search_radius):.1f}px), max_gap_dist={request.max_gap_distance:.1f}px"
+                f"({float(request.search_radius):.1f}px)"
             )
 
     except Exception as e:  # noqa: BLE001 - a bad request is reported, not raised into Streamlit

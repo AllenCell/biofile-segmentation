@@ -210,3 +210,23 @@ def test_elapsed_is_frozen_once_finished(tmp_path):
     first = job.elapsed()
     time.sleep(0.02)
     assert job.elapsed() == first
+
+
+def test_amend_current_holds_the_lock_so_a_concurrent_update_is_not_overwritten(tmp_path):
+    """A text built from an earlier read must not put back what another thread replaced meanwhile."""
+    job = bj.JobState(key="k", stage="segmentation", project_root=tmp_path)
+    job.update(total=3, completed=1, current="Processed 1/3: a.tif")
+    before = job.last_progress_at
+    other = threading.Thread(target=lambda: job.update(completed=2, current="Processed 2/3: b.tif"))
+
+    def amend(current: str) -> str:
+        other.start()
+        other.join(0.2)
+        assert other.is_alive()  # the other thread's update waits until this one is written
+        return f"{current} — nuclei: building masks"
+
+    job.amend_current(amend)
+    other.join(5)
+    assert not other.is_alive()
+    assert (job.completed, job.current) == (2, "Processed 2/3: b.tif")
+    assert job.last_progress_at >= before

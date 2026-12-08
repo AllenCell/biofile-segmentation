@@ -660,7 +660,6 @@ class TestCLIBatchLayout:
         params = {
             "track_physical_units": "false",
             "track_search_radius": "auto",
-            "track_max_gap_dist": "100",
             "track_gap_frames": "2",
             "track_min_length": "3",
             "track_anisotropy": "true",
@@ -729,7 +728,6 @@ class TestCLIBatchLayout:
             "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
-            "track_max_gap_dist": "100",
         }
 
         cli = BFS2CLI()
@@ -771,7 +769,6 @@ class TestCLIBatchLayout:
             "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
-            "track_max_gap_dist": "100",
             "track_masks_folder": "segmented/LabelFree_Crop_3d_flows",
         }
 
@@ -808,7 +805,6 @@ class TestCLIBatchLayout:
             "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
-            "track_max_gap_dist": "100",
             "seg_output_folder": "LabelFree_Crop_3d_flows",
         }
 
@@ -847,7 +843,6 @@ class TestCLIBatchLayout:
             "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
-            "track_max_gap_dist": "100",
             "track_masks_folder": "segmented/LabelFree",
             "track_mask_channel_index": "2",
             "seg_output_folder": "LabelFree_Crop_3d_flows",
@@ -887,7 +882,6 @@ class TestCLIBatchLayout:
             "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
-            "track_max_gap_dist": "100",
             "seg_output_folder": "LabelFree_Crop_3d_flows",
             "track_skip_existing": "false",
         }
@@ -920,7 +914,6 @@ class TestCLIBatchLayout:
         params = {
             "track_physical_units": "false",
             "track_search_radius": "auto",
-            "track_max_gap_dist": "100",
             "seg_output_folder": "LabelFree_Crop_3d_flows",
             "track_skip_existing": "true",
         }

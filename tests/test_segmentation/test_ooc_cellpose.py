@@ -387,6 +387,51 @@ def test_run_segmentation_ooc_lends_each_model_for_its_own_compartment_only(tmp_
     assert events == [("borrow", "nuclei"), ("return", "nuclei"), ("borrow", "cyto"), ("return", "cyto")]
 
 
+def test_run_segmentation_ooc_reports_each_compartments_network_passes(tmp_path, monkeypatch, cupy_on_numpy):  # noqa: F811
+    """A job watching an out-of-core run on the anchored grid (the default) hears each compartment's tiles
+    under its own label, to the last tile."""
+    import tifffile
+
+    from bfs2.segmentation import network_progress
+    from bfs2.segmentation.network_progress import NetworkProgress
+
+    monkeypatch.setattr(orch, "set_gpu_device", lambda *a, **k: None)
+    monkeypatch.delenv(memfix.ENV, raising=False)
+    monkeypatch.setenv("BFS_SEG_OOC_DIR", str(tmp_path / "scratch"))
+    monkeypatch.setattr(network_progress, "NOTIFY_INTERVAL_S", 0.0)
+    shape = (12, 200, 180)
+    src, cyto = tmp_path / "img_S0_C1_T0001.tif", tmp_path / "img_S0_C0_T0001.tif"
+    tifffile.imwrite(src, _colony(shape, 1, 30), compression="zstd", photometric="minisblack")
+    tifffile.imwrite(cyto, _colony(shape, 2, 38, amp=5000), compression="zstd", photometric="minisblack")
+    heard: dict[object, list[NetworkProgress | None]] = {}
+
+    def listener(key: object, progress: NetworkProgress | None) -> None:
+        heard.setdefault(key, []).append(progress)
+
+    network_progress.add_listener(listener)
+    try:
+        orch.run_segmentation(
+            raw_path=str(src),
+            project_root=str(tmp_path),
+            params={**_BASE, **_CELLS, "seg_memfix": "ooc", "seg_tile_grid": "anchored"},
+            nuclei_input_override=str(src),
+            cyto_input_override=str(cyto),
+            output_dir_override=str(tmp_path / "out"),
+            nuclei_cp_model=_model(),
+            cyto_cp_model=_model(),
+            nuclei_channel=1,
+            cyto_channel=0,
+        )
+    finally:
+        network_progress.remove_listener(listener)
+    reports = list(heard.values())
+    assert [r[0].label for r in reports if r[0] is not None] == ["nuclei", "cells"]
+    for compartment in reports:
+        assert compartment[-1] is None  # the lease, and with it the scope, ended
+        last = compartment[-2]
+        assert last is not None and last.done == last.total > 0
+
+
 def test_run_segmentation_ooc_refuses_an_unreproduced_option(tmp_path, monkeypatch):
     import tifffile
 

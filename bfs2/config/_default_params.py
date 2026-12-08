@@ -3665,18 +3665,6 @@ DEFAULT_PARAMS = [
         "Description": "Search radius in micrometers (physical units)",
     },
     {
-        "Parameter": "track_max_gap_dist",
-        "Value": "100.0",
-        "Stage": "track",
-        "Description": "Max gap closing distance (pixels)",
-    },
-    {
-        "Parameter": "track_max_gap_dist_um",
-        "Value": "50.0",
-        "Stage": "track",
-        "Description": "Max gap closing distance in micrometers (physical units)",
-    },
-    {
         "Parameter": "track_physical_units",
         "Value": "False",
         "Stage": "track",

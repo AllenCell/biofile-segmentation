@@ -72,7 +72,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **901** — io: 22, preprocessing: 95, denoise: 71, segment: 236, track: 116, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1_
+_Total parameters: **899** — io: 22, preprocessing: 95, denoise: 71, segment: 236, track: 114, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1_
 
 ## I/O & Input Selection
 
@@ -528,7 +528,7 @@ _236 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_116 parameter(s) in stage `track`._
+_114 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -564,8 +564,6 @@ _116 parameter(s) in stage `track`._
 | `track_method` | `overlap` | Frame-linking method. overlap (Hungarian assignment on an overlap + distance cost) is the only one implemented; hungarian and hybrid are older names for it and run the same matcher |
 | `track_search_radius` | `auto` | Search radius (auto or pixels) |
 | `track_search_radius_um` | `25.0` | Search radius in micrometers (physical units) |
-| `track_max_gap_dist` | `100.0` | Max gap closing distance (pixels) |
-| `track_max_gap_dist_um` | `50.0` | Max gap closing distance in micrometers (physical units) |
 | `track_physical_units` | `False` | Use physical units (µm) instead of pixels |
 | `track_masks_folder` | `_(empty)_` | Input mask folder for tracking |
 | `track_mask_channel_index` | `_(empty)_` | Channel index filter for selected tracking mask source |

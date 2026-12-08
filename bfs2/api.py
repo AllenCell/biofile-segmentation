@@ -2340,10 +2340,8 @@ def run_tracking(
                     # Linking parameters
                     "tracking_method": request.tracking_method,
                     "search_radius": request.search_radius,
-                    "max_displacement": request.max_displacement,
                     "gap_frames": request.gap_frames,
                     "min_track_length": request.min_track_length,
-                    "max_gap_distance": getattr(request, "max_gap_distance", request.max_displacement),
                     "physical_units": getattr(request, "physical_units", False),
                     "search_radius_um": getattr(request, "search_radius_um", 25.0),
                     # Output directory options

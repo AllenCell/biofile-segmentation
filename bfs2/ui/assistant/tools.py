@@ -2265,8 +2265,8 @@ class AssistantTools(DataTools, PlotTools, ViewerTools, BatchTools, GuideTools):
                     "rationale": est.rationale,
                     "source": est.source,
                 }
-                # The Track page stores both units for these two; convert here, as it does.
-                if name in ("track_search_radius", "track_max_gap_dist") and voxel_xy:
+                # The Track page stores both units for the search radius; convert here, as it does.
+                if name == "track_search_radius" and voxel_xy:
                     row["companion"] = {f"{name}_um": float(est.value) * voxel_xy}
                 estimates.append(row)
             return {

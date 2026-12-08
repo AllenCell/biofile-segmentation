@@ -273,7 +273,14 @@ class TestRenderPendingRun:
         _wait(job)
         self._pending(tmp_path, stages=("segment", "track", "features"))
         pipeline.render_pending_run({"x": 1}, tmp_path)
-        assert resumed == [{"args": ({"x": 1}, tmp_path, "beginning", False), "resume_stages": ["track", "features"]}]
+        assert resumed == [
+            {
+                "args": ({"x": 1}, tmp_path, "beginning", False),
+                "resume_stages": ["track", "features"],
+                "stages_before": 1,
+                "failed_before": 0,
+            }
+        ]
         assert pipeline.pending_run(tmp_path) is None, "claimed once; a second tab must not resume it again"
         assert history == [], "the resumed run records its own outcome"
 

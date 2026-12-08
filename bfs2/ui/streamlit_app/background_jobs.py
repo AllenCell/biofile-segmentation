@@ -111,6 +111,16 @@ class JobState:
             if current is not None:
                 self.current = current
 
+    def amend_current(self, amend: Callable[[str], str]) -> None:
+        """Set ``current`` to ``amend(current)`` in one step.
+
+        A reader that calls :meth:`update` with a text built from an earlier read of ``current``
+        puts back what another thread has replaced in between.
+        """
+        with self._lock:
+            self.last_progress_at = time.time()
+            self.current = amend(self.current)
+
     def set_details(self, **fields: Any) -> None:
         with self._lock:
             self.details = {**self.details, **fields}
