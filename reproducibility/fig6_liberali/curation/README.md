@@ -29,7 +29,8 @@ python run_curation.py --root WORK --link-from $BFS_REPRO_VAST_MOUNT/BFS_paper_2
 - `--checks` also rebuilds the two review queues the reviewer answered, and the M5 -> B2 answer carry-over.
   It adds about 4 minutes.
 - `--override-run` checks that a BFS run made with `track_lineage_override_csv = lineage_override.csv` reproduces
-  the lineage exactly.
+  the lineage exactly. Give it the recorded B7 run, or one tracked on the pinned BFS (see [Inputs](#inputs)): a
+  BFS from #848 on refuses this override.
 
 The driver runs on CPU only and sets `CUDA_VISIBLE_DEVICES=`. The chain takes about 2 minutes, plus about 4 with
 `--checks`. The last lines of the output say whether `lineage_override.csv` and every other output match the
@@ -53,8 +54,39 @@ compare the tables by value before suspecting the chain.
 | `sweeps/seg/G_seg_a/segmented/` | the v4 masks for T1-T6, on which the progenitor block was assigned |
 | `sweeps/seg/H_trk7_v4/preprocessed/` | denoised C0 (only for `--checks`, the queue intensity features) |
 
-Each tracking run's tracked output was re-run on current main on 2026-10-13 and came out byte-identical to the
-original. The tracking projects are in `../projects/`.
+Each tracking run's tracked output was re-run on BFS main on 2026-10-13 and came out byte-identical to the
+original. Main on that date was `d41ef7154` (#830). The tracking projects are in `../projects/`.
+
+**The tracking runs are pinned to that tracker (added 2026-12-05).** Current BFS main does not re-make them byte
+for byte, and that is intended.
+
+- **The pin.** The runs reproduce on BFS main from `d41ef7154` to `a16db1a7d` (2026-10-21, the last commit before
+  #842). No file under `bfs2/tracking` changes between the two, and no release has this code: v2.37.2 is older
+  than #830, and v2.38.0 already contains #842, #849 and #848. On 2026-12-05, B4 at `d41ef7154` and M5 at
+  `a16db1a7d` again wrote the recorded tracked masks and `tracking_data.json` byte for byte. Two other files of
+  a tracked folder can differ even there. `tracking_graph.geff/.zattrs` is expected to differ, and no step reads
+  it. `tracking_statistics.csv` had the recorded bytes only with a GPU visible (checked on B4); on the CPU two
+  of its columns differ in their last digits. Steps 2, 5 and 9 copy that file's rows into the viewer projects
+  that `expected_sha256.txt` lists, so re-make the runs with a GPU visible. The chain was not run on CPU-made
+  runs.
+- **What changed.** From #848 (`60d807851`, 2026-10-28, first released in v2.38.0) gap closing no longer extends a
+  track past its own division. Commits between `a16db1a7d` and #848, most likely #842 and #849, add a smaller
+  difference in later frames (M5: T777–T824). On main `8a67368df`, 311 of B4's 600 tracked masks, 222 of H4's
+  818, 313 of B2's 818 and 495 of M5's 818 equal the records, and each run has 3 to 6 more tracks. Scored against
+  the gold annotation the differences are small and go both ways: TRA moves by at most 0.0001 and the division
+  F1 over T13–T272 rises in all four runs, while BC(2), the held-out division F1 and the founder counts move by
+  one event or a few nuclei, up or down.
+- **What this chain needs.** The recorded runs (`--link-from` the project above), or runs re-made on a commit of
+  the pin. The decisions in `liberali_curation_annotations.csv` name H4, M5 and B2 track ids (`id_space`), and
+  on main those ids no longer denote the same tracks: of the 761 track ids that H4's record and its run on main
+  share, 51 keep their detections and parent (277 of 803 in B2, 337 of 729 in M5). Every hash in
+  `expected_sha256.txt` follows from the recorded runs. The chain was not run on runs tracked on a newer BFS.
+- **The override run.** B7 cannot be made on a BFS from #848 on: BFS refuses `lineage_override.csv` there, because
+  five of its rows name detections the newer run does not have, and keeps the run's own tracking. Use the
+  recorded B7 run, or track it on the pin.
+
+The measurements, the commits and the reason for the refusal are in
+[`../README.md`](../README.md#the-stock-model-tracking-runs-which-bfs-re-makes-them).
 
 Other files:
 - `SOURCE_SHA256.txt` records the sha256 of every original decision file, as it was in the project (`orig`), and of
@@ -157,7 +189,8 @@ Rows by who made them:
    `python explode_annotations.py --out /tmp/x`, check the diff of the changed file, and record its new `lf` hash.
 3. Run `run_curation.py --root <fresh folder> ...`. Every output downstream of the change will differ from
    `expected_sha256.txt`. Check the new `summary.txt` files, re-run the B7 override verification on a new override
-   run, then record the new hashes in `expected_sha256.txt`.
+   run, then record the new hashes in `expected_sha256.txt`. Track the new override run on the pinned BFS (see
+   [Inputs](#inputs)); on a newer BFS the override is refused.
 
 ## The steps
 
@@ -256,7 +289,9 @@ sweeps/seg/H4_minv100/lineage_edits/edits.csv sweeps/seg/H4_minv100/lineage_edit
 
 **Check: the override run.**
 `verify_override_run.py <B7 run> sweeps/seg/B4_bfs_T1_600 sweeps/seg/B4_op/lineage_edits/final/lineage_override.csv`
-reports 0 differences in the LUT, the parents, 600/600 masks and the GEFF division edges.
+reports 0 differences in the LUT, the parents, 600/600 masks and the GEFF division edges. That holds for the
+recorded B7 run. A B7 tracked on a BFS from #848 on holds its own tracking, not the override (see
+[Inputs](#inputs)), and was not put through this check.
 
 **Checks: what the reviewer saw** (`--checks`).
 - The driver rebuilds the M5 queue and the B2 queue with `build_review_queue.py`, and re-runs the M5 -> B2 answer

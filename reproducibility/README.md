@@ -450,6 +450,7 @@ and with `git merge-base --is-ancestor <sha> origin/main`. The archive branches 
 | `defadd9e6`, `df2b8ce56`, `f75a19f2c`, `1f79d49aa` | Fig 2–4, S2–S6 masks; Fig 6 v23 masks; Fig 6 v23 tracking (#903); S7 and the 2026-11-11 reruns (checked 2026-11-12) | yes | yes |
 | `4b66ae47c` | S9's 1.06-Tvox H200 point; the S11 screenshots | yes | yes |
 | `cf593eaf4` | Fig 5 from raw, run 2 (2026-11-09; `f0dec5b6e` + #900 + #902) | no: HTTP 404 on 2026-11-12; only in the local clones | no; #900 and #902 reached main as `10021906b` and `c19af91cd` |
+| `d41ef7154` to `a16db1a7d` | The seven Fig 6 stock-model tracking runs (the curated lineage's inputs and the stock-model arms): the main commits whose tracker re-makes their tracked masks and lineage byte for byte. From #848 (`60d807851`) they differ by design ([fig6_liberali](fig6_liberali/README.md#the-stock-model-tracking-runs-which-bfs-re-makes-them); checked 2026-12-05) | yes | yes |
 
 The CTC benchmark tables behind S7 have their own reproduction in [ctc/](ctc/README.md).
 [`regen_main/`](regen_main/README.md) explains why main's Figure 2–4 masks differ from the published ones. It also
