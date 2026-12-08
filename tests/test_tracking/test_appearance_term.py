@@ -15,7 +15,13 @@ import tifffile
 
 from bfs2.tracking import cost_functions, nucleus_tracker
 from bfs2.tracking.cost_functions import APPEARANCE_CAP, add_appearance_cost, appearance_cost_matrix
-from bfs2.tracking.file_utils import default_intensity_image_folder, match_intensity_images
+from bfs2.tracking.file_utils import (
+    _folders_under,
+    _routes_under,
+    default_intensity_image_folder,
+    intensity_volumes_in,
+    match_intensity_images,
+)
 from bfs2.tracking.nucleus_tracker import Nucleus, NucleusTracker, extract_nuclei_from_mask
 
 SHAPE = (4, 64, 64)
@@ -219,6 +225,227 @@ def test_match_intensity_images_by_stem_then_by_scene_channel_timepoint(tmp_path
         str(masks[0]): images / "plate_S0" / "plate_C0_T0000.tif",
         str(masks[1]): images / "plate_S0" / "plate_S0_C0_T0001.tif",
     }
+
+
+def _symlink_dir_or_skip(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this platform or account cannot create symlinks")
+
+
+@pytest.mark.unit
+def test_intensity_images_are_found_in_a_symlinked_scene_folder(tmp_path):
+    """A scene folder that is a link (to another disk, say) still supplies its volumes."""
+    elsewhere = tmp_path / "other_disk" / "plate_S0"
+    elsewhere.mkdir(parents=True)
+    tifffile.imwrite(elsewhere / "plate_S0_C0_T0001.tif", np.zeros((2, 2), np.uint8))
+    images = tmp_path / "img"
+    images.mkdir()
+    _symlink_dir_or_skip(images / "plate_S0", elsewhere)
+    mask = tmp_path / "seg" / "plate_S0" / "plate_S0_C0_T0001_cp_masks.tif"
+    image = images / "plate_S0" / "plate_S0_C0_T0001.tif"
+    assert match_intensity_images([mask], images) == {str(mask): image}
+    assert intensity_volumes_in(images) == [image]
+
+
+@pytest.mark.unit
+def test_intensity_image_search_does_not_follow_a_link_back_to_a_parent(tmp_path):
+    """A link that leads back up the tree would list every volume again at each level."""
+    images = tmp_path / "img"
+    (images / "plate_S0").mkdir(parents=True)
+    image = images / "plate_S0" / "plate_S0_C0_T0001.tif"
+    tifffile.imwrite(image, np.zeros((2, 2), np.uint8))
+    _symlink_dir_or_skip(images / "plate_S0" / "loop", images)
+    mask = tmp_path / "seg" / "plate_S0" / "plate_S0_C0_T0001_cp_masks.tif"
+    assert [Path(folder) for folder, *_ in _folders_under(images)] == [images, images / "plate_S0"]
+    assert [route.path for route in _routes_under(images)] == [image]
+    assert match_intensity_images([mask], images) == {str(mask): image}
+    assert intensity_volumes_in(images) == [image]
+
+
+@pytest.mark.unit
+def test_intensity_image_search_does_not_circle_through_a_linked_scene_folder(tmp_path):
+    """A linked scene folder that links back to the image folder is listed once.
+
+    Its real parent is the other disk, so the way back is not one of its own parents;
+    listed again at every level, the volume had several candidates and matched nothing.
+    """
+    elsewhere = tmp_path / "other_disk" / "plate_S0"
+    elsewhere.mkdir(parents=True)
+    tifffile.imwrite(elsewhere / "plate_S0_C0_T0001.tif", np.zeros((2, 2), np.uint8))
+    images = tmp_path / "img"
+    images.mkdir()
+    _symlink_dir_or_skip(images / "plate_S0", elsewhere)
+    _symlink_dir_or_skip(elsewhere / "back", images)
+    mask = tmp_path / "seg" / "plate_S0" / "plate_S0_C0_T0001_cp_masks.tif"
+    image = images / "plate_S0" / "plate_S0_C0_T0001.tif"
+    assert [Path(folder) for folder, *_ in _folders_under(images)] == [images, images / "plate_S0"]
+    assert [route.path for route in _routes_under(images)] == [image]
+    assert match_intensity_images([mask], images) == {str(mask): image}
+    assert intensity_volumes_in(images) == [image]
+
+
+@pytest.mark.unit
+def test_a_linked_copy_of_a_scene_folder_leaves_its_image_matched(tmp_path):
+    """A mask whose image is in a real folder keeps it when a link to that folder sits beside it.
+
+    Entering the link reaches the volume a second time under a folder of the same name; as two
+    candidates it matched nothing, where the search that skipped links had matched it. It is
+    one file, and the route that enters no link is the one returned.
+    """
+    images = tmp_path / "img"
+    (images / "plate_S0").mkdir(parents=True)
+    (images / "archive").mkdir()
+    image = images / "plate_S0" / "plate_S0_C0_T0001.tif"
+    tifffile.imwrite(image, np.zeros((2, 2), np.uint8))
+    _symlink_dir_or_skip(images / "archive" / "plate_S0", images / "plate_S0")
+    mask = tmp_path / "seg" / "plate_S0" / "plate_S0_C0_T0001_cp_masks.tif"
+    assert match_intensity_images([mask], images) == {str(mask): image}
+    assert intensity_volumes_in(images) == [image]
+
+
+@pytest.mark.unit
+def test_real_and_linked_scene_folders_are_both_matched_in_mask_order(tmp_path):
+    """One scene in a real folder, one in a linked folder: each mask gets its own image."""
+    elsewhere = tmp_path / "other_disk" / "plate_S1"
+    elsewhere.mkdir(parents=True)
+    tifffile.imwrite(elsewhere / "plate_S1_C0_T0001.tif", np.zeros((2, 2), np.uint8))
+    images = tmp_path / "img"
+    (images / "plate_S0").mkdir(parents=True)
+    tifffile.imwrite(images / "plate_S0" / "plate_S0_C0_T0001.tif", np.zeros((2, 2), np.uint8))
+    _symlink_dir_or_skip(images / "plate_S1", elsewhere)
+    linked_mask = tmp_path / "seg" / "plate_S1" / "plate_S1_C0_T0001_cp_masks.tif"
+    real_mask = tmp_path / "seg" / "plate_S0" / "plate_S0_C0_T0001_cp_masks.tif"
+    matches = match_intensity_images([linked_mask, real_mask], images)
+    assert list(matches.items()) == [
+        (str(linked_mask), images / "plate_S1" / "plate_S1_C0_T0001.tif"),
+        (str(real_mask), images / "plate_S0" / "plate_S0_C0_T0001.tif"),
+    ]
+    assert intensity_volumes_in(images) == [
+        images / "plate_S0" / "plate_S0_C0_T0001.tif",
+        images / "plate_S1" / "plate_S1_C0_T0001.tif",
+    ]
+
+
+@pytest.mark.unit
+def test_a_mask_in_a_linked_scene_is_not_given_the_real_scene_s_image(tmp_path):
+    """Two scenes whose volumes share a file name: the folder name decides, linked or not.
+
+    With the linked scene unseen, the real scene's volume was the only candidate and was
+    accepted for the other scene's mask.
+    """
+    elsewhere = tmp_path / "other_disk" / "plate_S1"
+    elsewhere.mkdir(parents=True)
+    tifffile.imwrite(elsewhere / "sample_C0_T0001.tif", np.ones((2, 2), np.uint8))
+    images = tmp_path / "img"
+    (images / "plate_S0").mkdir(parents=True)
+    tifffile.imwrite(images / "plate_S0" / "sample_C0_T0001.tif", np.zeros((2, 2), np.uint8))
+    _symlink_dir_or_skip(images / "plate_S1", elsewhere)
+    masks = [tmp_path / "seg" / scene / "sample_C0_T0001_cp_masks.tif" for scene in ("plate_S0", "plate_S1")]
+    assert match_intensity_images(masks, images) == {
+        str(masks[0]): images / "plate_S0" / "sample_C0_T0001.tif",
+        str(masks[1]): images / "plate_S1" / "sample_C0_T0001.tif",
+    }
+
+
+@pytest.mark.unit
+def test_scene_folders_that_link_to_other_folders_of_the_image_folder_name_their_scenes(tmp_path):
+    """``plate_S0 -> raw_A`` and ``plate_S1 -> raw_B``: the link names are the scene names.
+
+    Both volumes share a file name, so only a folder named like the mask's scene tells them
+    apart; with the links unseen neither mask had an image.
+    """
+    images = tmp_path / "img"
+    for raw, value in (("raw_A", 0), ("raw_B", 1)):
+        (images / raw).mkdir(parents=True)
+        tifffile.imwrite(images / raw / "sample_C0_T0001.tif", np.full((2, 2), value, np.uint8))
+    _symlink_dir_or_skip(images / "plate_S0", images / "raw_A")
+    _symlink_dir_or_skip(images / "plate_S1", images / "raw_B")
+    masks = [tmp_path / "seg" / scene / "sample_C0_T0001_cp_masks.tif" for scene in ("plate_S0", "plate_S1")]
+    assert match_intensity_images(masks, images) == {
+        str(masks[0]): images / "plate_S0" / "sample_C0_T0001.tif",
+        str(masks[1]): images / "plate_S1" / "sample_C0_T0001.tif",
+    }
+    assert intensity_volumes_in(images) == [
+        images / "raw_A" / "sample_C0_T0001.tif",
+        images / "raw_B" / "sample_C0_T0001.tif",
+    ]
+
+
+@pytest.mark.unit
+def test_two_links_to_one_scene_folder_are_one_image(tmp_path):
+    """Two routes to one file are not two candidates; the first route by path is returned."""
+    elsewhere = tmp_path / "other_disk" / "plate_S0"
+    elsewhere.mkdir(parents=True)
+    tifffile.imwrite(elsewhere / "plate_S0_C0_T0001.tif", np.zeros((2, 2), np.uint8))
+    images = tmp_path / "img"
+    for name in ("a", "b"):
+        (images / name).mkdir(parents=True)
+        _symlink_dir_or_skip(images / name / "plate_S0", elsewhere)
+    mask = tmp_path / "seg" / "plate_S0" / "plate_S0_C0_T0001_cp_masks.tif"
+    image = images / "a" / "plate_S0" / "plate_S0_C0_T0001.tif"
+    assert match_intensity_images([mask], images) == {str(mask): image}
+    assert intensity_volumes_in(images) == [image]
+
+
+@pytest.mark.unit
+def test_a_linked_folder_that_names_no_scene_does_not_unmatch_a_mask(tmp_path):
+    """A linked folder holding another volume of the same name, and no folder named like the mask's.
+
+    Nothing says the linked volume is meant, so the mask keeps the image it had before links
+    were searched: the one in the folder that is not a link.
+    """
+    elsewhere = tmp_path / "other_disk" / "old"
+    elsewhere.mkdir(parents=True)
+    tifffile.imwrite(elsewhere / "sample_C0_T0001.tif", np.ones((2, 2), np.uint8))
+    images = tmp_path / "img"
+    (images / "scene").mkdir(parents=True)
+    image = images / "scene" / "sample_C0_T0001.tif"
+    tifffile.imwrite(image, np.zeros((2, 2), np.uint8))
+    _symlink_dir_or_skip(images / "other", elsewhere)
+    mask = tmp_path / "seg" / "unrelated" / "sample_C0_T0001_cp_masks.tif"
+    assert match_intensity_images([mask], images) == {str(mask): image}
+
+
+@pytest.mark.unit
+def test_a_linked_folder_of_another_name_does_not_replace_a_mask_s_image(tmp_path):
+    """The scene folder's image stays, though a linked ``archive`` holds a file with the mask's stem.
+
+    The mask carries a scene token its image does not, so the image is found by scene folder,
+    channel and timepoint. A file that matches the stem exactly in a linked folder not named
+    like the scene is no reason to take that one instead.
+    """
+    elsewhere = tmp_path / "other_disk" / "old"
+    elsewhere.mkdir(parents=True)
+    tifffile.imwrite(elsewhere / "sample_S0_C0_T0001.tif", np.ones((2, 2), np.uint8))
+    images = tmp_path / "img"
+    (images / "plate_S0").mkdir(parents=True)
+    image = images / "plate_S0" / "sample_C0_T0001.tif"
+    tifffile.imwrite(image, np.zeros((2, 2), np.uint8))
+    _symlink_dir_or_skip(images / "archive", elsewhere)
+    mask = tmp_path / "seg" / "plate_S0" / "sample_S0_C0_T0001_cp_masks.tif"
+    assert match_intensity_images([mask], images) == {str(mask): image}
+
+
+@pytest.mark.unit
+def test_a_mask_whose_scene_folders_disagree_gets_no_image_from_another_scene(tmp_path):
+    """Two linked folders named like the mask's scene hold different files of its name.
+
+    Which is meant cannot be told, and the only other candidate is another scene's volume,
+    which the search that skipped links had given the mask.
+    """
+    images = tmp_path / "img"
+    (images / "plate_S0").mkdir(parents=True)
+    tifffile.imwrite(images / "plate_S0" / "sample_C0_T0001.tif", np.zeros((2, 2), np.uint8))
+    for name, value in (("a", 1), ("b", 2)):
+        elsewhere = tmp_path / "other_disk" / name
+        elsewhere.mkdir(parents=True)
+        tifffile.imwrite(elsewhere / "sample_C0_T0001.tif", np.full((2, 2), value, np.uint8))
+        (images / name).mkdir()
+        _symlink_dir_or_skip(images / name / "plate_S1", elsewhere)
+    masks = [tmp_path / "seg" / scene / "sample_C0_T0001_cp_masks.tif" for scene in ("plate_S0", "plate_S1")]
+    assert match_intensity_images(masks, images) == {str(masks[0]): images / "plate_S0" / "sample_C0_T0001.tif"}
 
 
 @pytest.mark.unit

@@ -18,10 +18,11 @@ import os
 import re
 import threading
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -733,17 +734,75 @@ def resolve_bead_image_folder(
     )
 
 
+def _folders_under(root: str | Path) -> Iterator[tuple[str, Path, bool, list[str]]]:
+    """``root`` and every folder under it, following symlinked folders.
+
+    Yields ``(path, real path, direct, file names)`` per folder; ``direct`` is False once the
+    walk has entered a link. A folder that leads back to one already walked through to reach
+    it, or to a parent of one, is not entered, so a loop of links ends.
+    """
+    # For each folder still to be listed: the real paths walked through to reach it (its own
+    # last), and whether the walk got there without entering a link.
+    reached: dict[str, tuple[tuple[Path, ...], bool]] = {os.fspath(root): ((Path(root).resolve(),), True)}
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+        chain, direct = reached.pop(dirpath)
+        kept = []
+        for name in dirnames:
+            # Resolved for every folder, not only symlinks: a Windows junction loops the same way.
+            real = Path(dirpath, name).resolve()
+            if not any(folder.is_relative_to(real) for folder in chain):
+                reached[os.path.join(dirpath, name)] = ((*chain, real), direct and real == chain[-1] / name)
+                kept.append(name)
+        dirnames[:] = kept
+        yield dirpath, chain[-1], direct, filenames
+
+
+class _Route(NamedTuple):
+    """One way to a file under a folder: its path, the file it is, whether it enters no link."""
+
+    path: Path
+    file: tuple[Path, str]  # real folder, file name: two routes to one file share it
+    direct: bool
+
+
+def _routes_under(root: str | Path) -> list[_Route]:
+    """Every route to every file under ``root``, at any depth, following symlinked folders.
+
+    ``Path.rglob`` does not descend into a symlinked folder, so a scene folder that is a link
+    (to another disk, say) held no volumes as far as tracking could see, and the appearance
+    term and the image gates were dropped without an error. A folder reached by its own path
+    and by a link to it gives each of its files two routes; they are one file.
+    """
+    return sorted(
+        _Route(Path(dirpath) / name, (real, name), direct)
+        for dirpath, real, direct, names in _folders_under(root)
+        for name in names
+    )
+
+
+def _preferred(routes: Sequence[_Route]) -> _Route:
+    """Of routes to one file: the one that enters no link (``Path.rglob``'s), else the first by path."""
+    return min(routes, key=lambda route: (not route.direct, route.path))
+
+
 def intensity_volumes_in(folder: str | Path) -> list[Path]:
     """The TIFF volumes in ``folder``: its own, or when it holds none, those of its scene folders.
 
     A project's preprocessed folder keeps each scene in a subfolder, while a folder the
-    user names is usually one scene's volumes directly. Masks are never included.
+    user names is usually one scene's volumes directly. Masks are never included. Scene
+    folders that are links are searched too, and a volume is listed once however many
+    routes lead to it (see ``_routes_under``).
     """
     root = Path(folder)
     own = sorted(p for p in root.glob("*.tif*") if _MASK_SUFFIX not in p.name)
     if own:
         return own
-    return sorted(p for p in root.rglob("*.tif*") if p.is_file() and _MASK_SUFFIX not in p.name)
+    routes: dict[tuple[Path, str], list[_Route]] = defaultdict(list)
+    for route in _routes_under(root):
+        name = route.path.name
+        if fnmatch(name, "*.tif*") and route.path.is_file() and _MASK_SUFFIX not in name:
+            routes[route.file].append(route)
+    return sorted(_preferred(to_one_file).path for to_one_file in routes.values())
 
 
 def match_intensity_images(mask_files: Sequence[str | Path], image_folder: str | Path) -> dict[str, Path]:
@@ -754,35 +813,70 @@ def match_intensity_images(mask_files: Sequence[str | Path], image_folder: str |
     token to the stem, so a mask without an exact match falls back to the one image in a
     folder of the same name (the scene folder) with the same channel and timepoint.
     Masks with no unambiguous image are left out.
-    """
-    images = [
-        p
-        for p in Path(image_folder).rglob("*")
-        if p.is_file() and p.suffix.lower() in (".tif", ".tiff") and _MASK_SUFFIX not in p.name
-    ]
-    by_stem: dict[str, list[Path]] = defaultdict(list)
-    by_key: dict[tuple[str, str, int], list[Path]] = defaultdict(list)
-    for p in images:
-        by_stem[_image_stem(p)].append(p)
-        info = parse_filename(p.name)
-        if info is not None:
-            by_key[(p.parent.name, info["channel"], info["timepoint"])].append(p)
 
+    The folders that are not links decide, as they did before linked folders were searched
+    (see ``_routes_under``). A linked folder supplies the image only for a mask they leave
+    without one, or when it is named like the mask's scene folder and holds a different file:
+    a link changes a match only where its name says which image is meant. When several
+    folders named like the scene hold different files for the mask, an image from a folder of
+    another name is not kept either. Two routes to one file are one image.
+    """
+    routes = [
+        route
+        for route in _routes_under(image_folder)
+        if route.path.is_file()
+        and route.path.suffix.lower() in (".tif", ".tiff")
+        and _MASK_SUFFIX not in route.path.name
+    ]
+    masks = [Path(mask) for mask in mask_files]
+    direct = [route for route in routes if route.direct]
+    plain, _ = _match_images(masks, direct)
+    if len(direct) == len(routes):
+        return {mask: route.path for mask, route in plain.items()}
+    linked, undecided = _match_images(masks, routes)
     matches: dict[str, Path] = {}
-    for mask in mask_files:
-        mask = Path(mask)
+    for mask in masks:
+        old, new = plain.get(str(mask)), linked.get(str(mask))
+        named = new is not None and new.path.parent.name == mask.parent.name
+        chosen = new if old is None or (named and new.file != old.file) else old
+        if new is None and str(mask) in undecided and old is not None and old.path.parent.name != mask.parent.name:
+            chosen = None  # its scene's folders disagree: another folder's image is not the answer
+        if chosen is not None:
+            matches[str(mask)] = chosen.path
+    return matches
+
+
+def _match_images(masks: Sequence[Path], routes: Sequence[_Route]) -> tuple[dict[str, _Route], set[str]]:
+    """Each mask's one image among the files ``routes`` lead to, by the route to return for it.
+
+    Also the masks left without one because folders named like their scene hold several files for them.
+    """
+    by_stem: dict[str, list[_Route]] = defaultdict(list)
+    by_key: dict[tuple[str, str, int], list[_Route]] = defaultdict(list)
+    for route in routes:
+        by_stem[_image_stem(route.path)].append(route)
+        info = parse_filename(route.path.name)
+        if info is not None:
+            by_key[(route.path.parent.name, info["channel"], info["timepoint"])].append(route)
+
+    matches: dict[str, _Route] = {}
+    undecided: set[str] = set()
+    for mask in masks:
         stem = _image_stem(mask)
         stem = stem[: -len(_MASK_SUFFIX)] if stem.endswith(_MASK_SUFFIX) else stem
         found = by_stem.get(stem, [])
-        if len(found) > 1:
-            found = [p for p in found if p.parent.name == mask.parent.name]
+        if len({route.file for route in found}) > 1:
+            found = [route for route in found if route.path.parent.name == mask.parent.name]
         if not found:
             info = parse_filename(mask.name)
             if info is not None:
                 found = by_key.get((mask.parent.name, info["channel"], info["timepoint"]), [])
-        if len(found) == 1:
-            matches[str(mask)] = found[0]
-    return matches
+        files = {route.file for route in found}
+        if len(files) == 1:
+            matches[str(mask)] = _preferred(found)
+        elif files:  # more than one file is left only after the scene folder's name was applied
+            undecided.add(str(mask))
+    return matches, undecided
 
 
 # Search radius for marker detections, in units of the median distance from a marker to

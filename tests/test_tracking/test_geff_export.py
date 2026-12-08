@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from bfs2.tracking.geff_export import tracking_data_to_digraph, write_geff
+from bfs2.tracking.geff_export import _order_props_metadata, tracking_data_to_digraph, write_geff
 
 
 def _division_tracking_data() -> dict:
@@ -364,9 +364,16 @@ def test_write_geff_passes_axis_metadata_for_each_space(tmp_path, monkeypatch, s
     import sys
     import types
 
+    import zarr
+
     calls = {}
+
+    def fake_write(graph, store, **kw):
+        calls.update(kw, graph=graph)
+        zarr.open_group(store, mode="w", zarr_format=2).attrs["geff"] = {}  # write_geff reopens the store
+
     fake = types.ModuleType("geff")
-    fake.write = lambda graph, store, **kw: calls.update(kw, graph=graph)  # type: ignore[attr-defined]
+    fake.write = fake_write  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "geff", fake)
 
     write_geff(
@@ -382,3 +389,72 @@ def test_write_geff_passes_axis_metadata_for_each_space(tmp_path, monkeypatch, s
     assert calls["axis_scales"] == scales
     assert calls["scaled_units"] == scaled
     assert sorted({d["t"] for _, d in calls["graph"].nodes(data=True)}) == [0, 1, 2, 3]
+
+
+def _props_order(store, key="node_props_metadata"):
+    """The property names of a geff store's metadata, in the order they are written on disk.
+
+    Read through zarr: the attributes are in ``.zattrs`` in a zarr v2 store and in
+    ``zarr.json`` in a v3 one, and geff's default format differs between its releases.
+    """
+    import zarr
+
+    return list(zarr.open_group(str(store), mode="r").attrs["geff"][key])
+
+
+@pytest.mark.unit
+def test_order_props_metadata_writes_property_entries_in_name_order(tmp_path):
+    """geff lists properties from a set; the store must not depend on the hash seed's order."""
+    import zarr
+
+    store = tmp_path / "t.geff"
+    group = zarr.open_group(str(store), mode="w", zarr_format=2)
+    group.attrs["geff"] = {
+        "geff_version": "1.2",
+        "node_props_metadata": {"y": {"dtype": "float64"}, "t": {"dtype": "int64"}, "area": {"dtype": "int64"}},
+        "edge_props_metadata": {"w": {"dtype": "float64"}, "a": {"dtype": "float64"}},
+    }
+
+    _order_props_metadata(store)
+
+    assert _props_order(store) == ["area", "t", "y"]
+    assert _props_order(store, "edge_props_metadata") == ["a", "w"]
+    meta = dict(zarr.open_group(str(store), mode="r").attrs["geff"])
+    assert meta["geff_version"] == "1.2"
+    assert meta["node_props_metadata"]["t"] == {"dtype": "int64"}
+
+
+@pytest.mark.unit
+def test_write_geff_orders_the_property_metadata(tmp_path, monkeypatch):
+    """CI installs no geff: a stand-in writes the metadata in a scrambled order, as a set can."""
+    import sys
+    import types
+
+    import zarr
+
+    def fake_write(graph, store, **kw):
+        names = sorted({k for _, d in graph.nodes(data=True) for k in d}, reverse=True)
+        zarr.open_group(store, mode="w", zarr_format=2).attrs["geff"] = {
+            "node_props_metadata": {name: {"identifier": name} for name in names}
+        }
+
+    fake = types.ModuleType("geff")
+    fake.write = fake_write  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "geff", fake)
+
+    out = write_geff(_three_frame_tracking_data(), tmp_path / "t.geff", voxel_xy_um=0.5, voxel_z_um=2.0)
+
+    order = _props_order(out)
+    assert len(order) > 2
+    assert order == sorted(order)
+
+
+@pytest.mark.unit
+def test_write_geff_property_metadata_is_in_name_order_with_real_geff(tmp_path):
+    """With eight properties a set comes out in name order about once in 40,000 seeds."""
+    pytest.importorskip("geff")
+    out = write_geff(_division_tracking_data(), tmp_path / "tracking_graph.geff", voxel_xy_um=0.5, voxel_z_um=2.0)
+
+    order = _props_order(out)
+    assert len(order) >= 6
+    assert order == sorted(order)
