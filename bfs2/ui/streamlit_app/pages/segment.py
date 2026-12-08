@@ -47,7 +47,13 @@ from ..model_discovery import (
 from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, directory_has_tifs
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
-from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
+from ..state import (
+    add_completed_stage,
+    get_state,
+    note_stage_skipped,
+    restore_completed_stages_from_disk,
+    set_state,
+)
 from ..state_manager import sm
 from ..ui_kit import advanced_expander, page_header, run_bar, section, subsection
 
@@ -3441,6 +3447,7 @@ def run_segmentation_action(params: dict):
     # Scenes the discovery pass could not build a work item for; reported with
     # the per-file failures in the run summary.
     discovery_failures: list[tuple[str, str]] = []
+    skipped_files = 0  # files left out because their mask exists (skip-if-exists)
     _disc_log.info(
         f"Work item discovery: {len(paths_to_process)} path(s) to process, "
         f"skip_existing={skip_existing}, nuclei_channel_pattern='{nuclei_channel_pattern}'"
@@ -3616,6 +3623,7 @@ def run_segmentation_action(params: dict):
                 )
             )
 
+        skipped_files += _skipped_count
         if _skipped_count > 0:
             _disc_log.info(f"Scene '{scene_name}': skipped {_skipped_count}/{len(channel_files)} files (output exists)")
             st.caption(f"  {scene_name}: Skipped {_skipped_count} file(s) with existing output")
@@ -3624,6 +3632,15 @@ def run_segmentation_action(params: dict):
     _disc_log.info(f"Work item discovery complete: {len(all_work_items)} item(s) from {len(paths_to_process)} path(s)")
 
     if not all_work_items:
+        if skipped_files and not discovery_failures:
+            # Every file found was skipped because its output exists. Nothing left to do is not a
+            # refusal: a pipeline run goes on as it did before, on what the stage's marker says.
+            st.info(
+                f"All {skipped_files} file(s) were skipped because their output exists. "
+                "Nothing to segment (disable 'Skip if exists' to redo them)."
+            )
+            note_stage_skipped("segmentation")
+            return
         st.error("No segmentation inputs found. Ensure preprocessing has been run and input files exist.")
         return
 
@@ -3981,6 +3998,10 @@ def _segmentation_on_complete(job: JobState) -> None:
             set_param("seg_output_folder", seg_output_folder)
             set_state("seg_output_folder", seg_output_folder)
         add_completed_stage("segmentation")
+    elif job.status == "completed" and not r.get("processed_files"):
+        # No file went through. A stopped run did not fail, and a run in which some files went
+        # through and found nothing is left to the stage's marker, as before.
+        job.stage_failed = True
 
 
 def _render_segmentation_summary(job: JobState) -> None:

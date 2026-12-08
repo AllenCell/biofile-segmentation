@@ -22,7 +22,14 @@ from ..background_jobs import JobState
 from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, scan_channel_indices
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
-from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
+from ..state import (
+    add_completed_stage,
+    get_state,
+    is_stage_completed,
+    note_stage_skipped,
+    restore_completed_stages_from_disk,
+    set_state,
+)
 from ..state_manager import sm
 from ..ui_kit import advanced_expander, page_header, run_bar, section, subsection
 
@@ -2208,6 +2215,7 @@ def run_features_action(params: dict):
             st.warning(
                 "All selected sources already have feature outputs. Skipping (disable 'Skip if exists' to override)."
             )
+            note_stage_skipped("features")  # nothing left to do is not a refusal: a pipeline run goes on
             return
         source_jobs = remaining_jobs
 
@@ -2330,6 +2338,8 @@ def _features_on_complete(job: JobState) -> None:
     if job.status == "completed" and r.get("last_result") is not None and not r.get("any_failed"):
         set_state("features_result", r["last_result"])
         add_completed_stage("features")
+    elif job.status == "completed" and r.get("any_failed"):  # not a run that had nothing to extract
+        job.stage_failed = True
 
 
 def _render_features_summary(job: JobState) -> None:

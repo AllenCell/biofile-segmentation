@@ -17,7 +17,13 @@ from ..assistant_panel import pressed_by_assistant
 from ..background_jobs import JobState
 from ..params import get_param, get_params, set_param
 from ..stage_jobs import active_job, attach_to_job, render_job_panel, start_or_attach, stop_active_job
-from ..state import add_completed_stage, get_state, is_stage_completed, set_state
+from ..state import (
+    add_completed_stage,
+    get_state,
+    is_stage_completed,
+    note_stage_skipped,
+    set_state,
+)
 from ..state_manager import sm
 from ..ui_kit import advanced_expander, page_header, run_bar, section, subsection
 
@@ -2959,6 +2965,7 @@ def run_tracking_action(params: dict):
             tracking_files = list(track_output_dir.rglob("tracking_data.json"))
             if tracking_files:
                 st.warning("Tracking output exists. Skipping (disable 'Skip if exists' to override)")
+                note_stage_skipped("tracking")  # nothing left to do is not a refusal: a pipeline run goes on
                 return
 
     # Filelist scene selection: pass selected scene-folder keys to the
@@ -3032,6 +3039,8 @@ def _tracking_on_complete(job: JobState) -> None:
     if job.status == "completed" and r.get("success"):
         set_state("tracking_result", r["result"])
         add_completed_stage("tracking")
+    elif job.status == "completed":  # a stopped run did not fail
+        job.stage_failed = True
 
 
 def _render_tracking_summary(job: JobState) -> None:

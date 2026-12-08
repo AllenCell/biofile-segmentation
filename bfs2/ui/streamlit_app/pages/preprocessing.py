@@ -3779,6 +3779,7 @@ def _preprocessing_on_complete(job: JobState, *, primary_nuc_idx: int) -> None:
     """
     r = job.result
     if job.status != "completed" or not r.get("success"):
+        job.stage_failed = job.status == "completed"  # a stopped run did not fail
         return
     set_state("preprocess_result", r["result"])
     # Store the preprocessing folder name for downstream steps

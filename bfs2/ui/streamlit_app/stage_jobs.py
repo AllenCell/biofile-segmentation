@@ -181,6 +181,11 @@ def log_detached_job(job: JobState, script_control: BaseException) -> None:
     )
 
 
+#: How long a script run waits for another run's completion hook. A hook writes a few params and
+#: session values; the bound only keeps a hook that hangs from holding a second page with it.
+_HOOK_WAIT_S = 5.0
+
+
 def apply_completion(job: JobState) -> bool:
     """Run the finished job's ``on_complete`` hook exactly once.
 
@@ -189,9 +194,21 @@ def apply_completion(job: JobState) -> bool:
     sees the job finished. Returns True on the run that applied them.
     """
     if not job.claim_completion():
+        # Another script run claimed it. Callers read what the hook decides (the stage marker,
+        # ``stage_failed``) as soon as this returns, so let that run finish applying it first.
+        if job.acknowledged:
+            job.completion_applied.wait(_HOOK_WAIT_S)
         return False
-    if job.status != "failed" and job.on_complete is not None:
-        job.on_complete(job)
+    try:
+        if job.status != "failed" and job.on_complete is not None:
+            job.on_complete(job)
+    except BaseException:
+        # Some of the hook's writes are missing (a session torn down mid-hook raises here too):
+        # the stage is not one for a pipeline run to build on.
+        job.stage_failed = True
+        raise
+    finally:
+        job.completion_applied.set()
     return True
 
 

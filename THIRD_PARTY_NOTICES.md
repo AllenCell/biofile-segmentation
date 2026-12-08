@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.44.2
+# Third-party software notices — BFS2 2.44.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-08  
+Generated: 2026-12-04  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=72000d93930d18176925e5a8c03ef870689dd693f39bc36d399c231c1590df97 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=c55723021929dc1c2db40c3f0f254cc7b42ddc9b1c7c1aa7c55e946621b300ea options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -109,8 +109,9 @@ release, it will be provided on request.
 
 - cryptography 51.0.1 — <https://github.com/pyca/cryptography>
 
-### BSD (clause count not declared)  (37)
+### BSD (clause count not declared)  (38)
 
+- altair 6.3.0 — declared as "BSD License" — <https://github.com/vega/altair>
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
 - bioio 4.0.1 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
 - bioio-base 4.0.3 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
@@ -164,9 +165,8 @@ release, it will be provided on request.
 
 - llvmlite 0.50.0 — <https://github.com/numba/llvmlite>
 
-### BSD-3-Clause  (61)
+### BSD-3-Clause  (60)
 
-- altair 6.4.0 — <https://github.com/vega/altair>
 - app-model 0.5.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/app-model>
 - click 8.5.1 — <https://github.com/pallets/click/>
 - cloudpickle 3.1.3 — <https://github.com/cloudpipe/cloudpickle>
@@ -176,8 +176,8 @@ release, it will be provided on request.
 - Flask 3.1.3 — <https://github.com/pallets/flask/>
 - flexparser 0.4 — <https://github.com/hgrecco/flexparser>
 - fsspec 2026.9.0 — <https://github.com/fsspec/filesystem_spec>
-- httpcore2 2.18.1 — <https://github.com/pydantic/httpx2>
-- httpx2 2.18.1 — <https://github.com/pydantic/httpx2>
+- httpcore2 2.18.0 — <https://github.com/pydantic/httpx2>
+- httpx2 2.18.0 — <https://github.com/pydantic/httpx2>
 - idna 3.21 — <https://github.com/kjd/idna>
 - imagecodecs 2026.11.11 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
@@ -215,14 +215,14 @@ release, it will be provided on request.
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.9.1 — <https://scikit-learn.org>
-- semver 3.2.1 — <https://github.com/python-semver/python-semver>
+- semver 3.2.0 — <https://github.com/python-semver/python-semver>
 - sse-starlette 3.7.1 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
 - tifffile 2026.11.26 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
-- uvicorn 0.56.0 — <https://uvicorn.dev/>
+- uvicorn 0.55.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
 - websockets 17.4 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
@@ -296,7 +296,7 @@ release, it will be provided on request.
 - dash-iconify 0.1.2 — <https://github.com/snehilvj/dash-iconify>
 - dash_ag_grid 35.3.0 — <https://github.com/plotly/dash-ag-grid>
 - dash_dynamic_grid_layout 0.1.3
-- dash_mantine_components 3.1.0 — <https://github.com/snehilvj/dash-mantine-components>
+- dash_mantine_components 3.0.0 — <https://github.com/snehilvj/dash-mantine-components>
 - debugpy 1.8.22 — <https://github.com/microsoft/debugpy>
 - Deprecated 3.0.1 — <https://github.com/laurent-laporte-pro/deprecated>
 - docstring_parser 0.18.0 — <https://github.com/rr-/docstring_parser>
@@ -304,7 +304,7 @@ release, it will be provided on request.
 - duckdb 2.0.1 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
-- fastapi 0.165.2 — <https://github.com/fastapi/fastapi>
+- fastapi 0.165.1 — <https://github.com/fastapi/fastapi>
 - filelock 4.3.3 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
@@ -325,7 +325,7 @@ release, it will be provided on request.
 - mcp-types 2.3.0 — <https://modelcontextprotocol.io>
 - mdurl 0.1.2 — declared as "MIT License" — <https://github.com/executablebooks/mdurl>
 - napari-plugin-engine 0.2.1 — <https://github.com/napari/napari-plugin-engine>
-- narwhals 2.31.0 — <https://github.com/narwhals-dev/narwhals>
+- narwhals 2.30.0 — <https://github.com/narwhals-dev/narwhals>
 - natsort 8.4.0 — <https://github.com/SethMMorton/natsort>
 - numcodecs 0.17.1 — <https://github.com/zarr-developers/numcodecs>
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
@@ -353,7 +353,7 @@ release, it will be provided on request.
 - setuptools 84.2.1 — <https://github.com/pypa/setuptools>
 - six 1.17.0 — <https://github.com/benjaminp/six>
 - stack-data 0.6.3 — <http://github.com/alexmojaki/stack_data>
-- termcolor 3.4.0 — <https://github.com/termcolor/termcolor>
+- termcolor 3.3.0 — <https://github.com/termcolor/termcolor>
 - tomli_w 1.2.0 — declared as "MIT License" — <https://github.com/hukkin/tomli-w>
 - transformnd 0.9.2 — <https://github.com/clbarnes/transformnd>
 - truststore 0.10.5 — <https://github.com/sethmlarson/truststore>
@@ -363,7 +363,7 @@ release, it will be provided on request.
 - validators 0.36.0 — <https://python-validators.github.io/validators>
 - wcwidth 0.9.6 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
-- xmltodict 1.1.0 — <https://github.com/martinblech/xmltodict>
+- xmltodict 1.0.6 — <https://github.com/martinblech/xmltodict>
 - xsdata 26.11.1 — <https://github.com/tefra/xsdata>
 - zarr 3.4.2 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.2 — <https://github.com/jaraco/zipp>
@@ -1362,7 +1362,7 @@ Apache License
    limitations under the License.
 ```
 
-### altair 6.4.0 — licenses/LICENSE
+### altair 6.3.0 — licenses/LICENSE
 
 ```text
 Copyright (c) 2015-2025, Vega-Altair Developers
@@ -3774,7 +3774,7 @@ SOFTWARE.
 ```text
 ```
 
-### dash_mantine_components 3.1.0 — licenses/LICENSE
+### dash_mantine_components 3.0.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -4278,7 +4278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.165.2 — licenses/LICENSE
+### fastapi 0.165.1 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -6248,7 +6248,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### httpcore2 2.18.1 — licenses/LICENSE.md
+### httpcore2 2.18.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -6281,7 +6281,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### httpx2 2.18.1 — licenses/LICENSE.md
+### httpx2 2.18.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2026 to present Pydantic Services Inc. and individual contributors.
@@ -10373,7 +10373,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### narwhals 2.31.0 — licenses/LICENSE.md
+### narwhals 2.30.0 — licenses/LICENSE.md
 
 ```text
 MIT License
@@ -33128,7 +33128,7 @@ Public License instead of this License.  But first, please read
    limitations under the License.
 ```
 
-### semver 3.2.1 — licenses/LICENSE.txt
+### semver 3.2.0 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2013, Konstantine Rybnikov
@@ -35258,7 +35258,7 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWIS
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### termcolor 3.4.0 — licenses/COPYING.txt
+### termcolor 3.3.0 — licenses/COPYING.txt
 
 ```text
 Copyright (c) 2008-2011 Volvox Development Team
@@ -40458,7 +40458,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### uvicorn 0.56.0 — licenses/LICENSE.md
+### uvicorn 0.55.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).
@@ -41233,7 +41233,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xmltodict 1.1.0 — licenses/LICENSE
+### xmltodict 1.0.6 — licenses/LICENSE
 
 ```text
 Copyright (C) 2012 Martin Blech and individual contributors.

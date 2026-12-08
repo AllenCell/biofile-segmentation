@@ -38,6 +38,8 @@ __all__ = [
     "STAGES",
     "add_completed_stage",
     "is_stage_completed",
+    "note_stage_skipped",
+    "stage_reports",
     "reset_all_stages",
     "auto_detect_completed_stages",
     "restore_completed_stages_from_disk",
@@ -654,6 +656,7 @@ def add_completed_stage(stage: str, save_to_csv: bool = True) -> None:
         stage: Stage name to mark complete
         save_to_csv: Whether to persist to params CSV
     """
+    _count_stage_report(stage)
     completed = _normalize_completed_stages(get_state("stages_completed", []))
     if stage not in completed:
         completed.append(stage)
@@ -681,6 +684,35 @@ def add_completed_stage(stage: str, save_to_csv: bool = True) -> None:
                     stage,
                     exc,
                 )
+
+
+#: Session key: how many times each stage's action has answered for its stage (see stage_reports).
+_STAGE_REPORTS = "_stage_reports"
+
+
+def _count_stage_report(stage: str) -> None:
+    reports = dict(st.session_state.get(_STAGE_REPORTS, {}))
+    reports[stage] = reports.get(stage, 0) + 1
+    st.session_state[_STAGE_REPORTS] = reports
+
+
+def note_stage_skipped(stage: str) -> None:
+    """A stage's action found nothing left to do (skip-if-exists) and is about to return.
+
+    It marks nothing: whether the stage is complete is still what its marker says. It tells a
+    pipeline run that the action answered for the stage, where an action that turns its inputs
+    down returns without a word.
+    """
+    _count_stage_report(stage)
+
+
+def stage_reports(stage: str) -> int:
+    """How many times ``stage``'s action has answered for it in this session: completed, or nothing left to do.
+
+    ``is_stage_completed`` cannot say what happened in the run at hand: an earlier run, or outputs
+    found on disk, may have marked the stage. A count that rises across a run can.
+    """
+    return int(st.session_state.get(_STAGE_REPORTS, {}).get(stage, 0))
 
 
 def is_stage_completed(stage: str) -> bool:

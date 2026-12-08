@@ -166,6 +166,9 @@ def _pipeline_fakes(monkeypatch, tmp_path, *, stages, actions=None, history=None
     monkeypatch.setattr(
         pipeline, "add_completed_stage", lambda s, *_a, **_k: completed.append(s) if completed is not None else None
     )
+    # An action that appends to ``completed`` is one that reported its stage complete in this run
+    # (add_completed_stage counts as the action's answer for its stage).
+    monkeypatch.setattr(pipeline, "stage_reports", lambda s: (completed if completed is not None else []).count(s))
     monkeypatch.setattr(pipeline, "get_param", lambda _p, _k, default=None: default)
     monkeypatch.setattr(pipeline, "set_state", lambda k, v: store.__setitem__(k, v))
     monkeypatch.setattr(pipeline, "get_state", lambda k, default=None: store.get(k, default))
