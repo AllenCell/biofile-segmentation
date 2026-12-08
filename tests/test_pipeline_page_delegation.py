@@ -13,6 +13,7 @@ the same code path used by ``bfs batch`` — so headless and UI cannot drift.
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -258,6 +259,9 @@ def _patch_pipeline_common(monkeypatch, pipeline_mod, dataset_paths=None):
     # overridden by the test itself.
     monkeypatch.setattr(pipeline_mod, "add_completed_stage", lambda _stage: None)
     monkeypatch.setattr(pipeline_mod, "is_stage_completed", lambda _stage: True)
+    # ... and it reported itself complete during the call: a count that rises on every reading.
+    reports = itertools.count()
+    monkeypatch.setattr(pipeline_mod, "stage_reports", lambda _stage: next(reports))
     monkeypatch.setattr(pipeline_mod, "save_run_history", lambda *_a, **_kw: None)
 
     fake_state_module = SimpleNamespace(add_log_message=lambda *_a, **_kw: None)

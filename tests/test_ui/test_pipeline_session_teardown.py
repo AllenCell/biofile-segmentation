@@ -17,6 +17,7 @@ stopped.
 from __future__ import annotations
 
 import inspect
+import itertools
 
 import pytest
 
@@ -208,6 +209,8 @@ def _drive_pipeline(monkeypatch, tmp_path, *, action, progress, history, status=
     monkeypatch.setattr(pipeline, "_stage_action_runners", lambda: {"preprocess": action})
     monkeypatch.setattr(pipeline, "is_stage_completed", lambda _s: True)
     monkeypatch.setattr(pipeline, "add_completed_stage", lambda *_a, **_k: None)
+    reports = itertools.count()  # the action reported its stage complete during the call
+    monkeypatch.setattr(pipeline, "stage_reports", lambda _s: next(reports))
     monkeypatch.setattr(pipeline, "get_param", lambda _p, _k, default=None: default)
     monkeypatch.setattr(pipeline, "set_state", lambda k, v: store.__setitem__(k, v))
     monkeypatch.setattr(pipeline, "get_state", lambda k, default=None: store.get(k, default))
@@ -281,6 +284,8 @@ def test_completed_run_reaped_on_the_final_render_stays_completed(monkeypatch, t
     monkeypatch.setattr(pipeline, "_stage_action_runners", lambda: {"preprocess": lambda _p: None})
     monkeypatch.setattr(pipeline, "is_stage_completed", lambda _s: True)
     monkeypatch.setattr(pipeline, "add_completed_stage", lambda *_a, **_k: None)
+    reports = itertools.count()  # the action reported its stage complete during the call
+    monkeypatch.setattr(pipeline, "stage_reports", lambda _s: next(reports))
     monkeypatch.setattr(pipeline, "get_param", lambda _p, _k, default=None: default)
     monkeypatch.setattr(pipeline, "set_state", lambda k, v: store.__setitem__(k, v))
     monkeypatch.setattr(pipeline, "get_state", lambda k, default=None: store.get(k, default))

@@ -82,6 +82,14 @@ class JobState:
     #: The page applies completion side effects (params, session state, stage
     #: markers) exactly once; this records that it did.
     acknowledged: bool = False
+    #: Set by ``on_complete`` when a job that ended "completed" did not do its stage's work (the
+    #: API reported failure, every scene failed). With ``status == "failed"`` it is how the Pipeline
+    #: page knows this run of the stage failed: the stage's marker cannot say, because an earlier
+    #: run may have set it.
+    stage_failed: bool = False
+    #: Set once the claimed completion hook has run. A second script run that sees the same finish
+    #: waits for it before reading what the hook decides (the stage marker, ``stage_failed``).
+    completion_applied: threading.Event = field(default_factory=threading.Event, repr=False)
     stop_requested: bool = False
     #: Facts the worker publishes for the page while it runs (an assistant run's output folder and
     #: the stages it has finished so far). Replaced whole by :meth:`set_details`, so a reader's copy

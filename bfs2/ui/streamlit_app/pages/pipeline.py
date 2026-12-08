@@ -25,8 +25,23 @@ from ..params import batch_update_params, get_param, get_params, reload_params_f
 from ..script_control import SCRIPT_CONTROL_EXCEPTIONS as _SCRIPT_CONTROL_EXCEPTIONS
 from ..stage_context import apply_force_rerun, widgets_offscreen
 from ..stage_context import force_rerun as force_rerun_scope
-from ..stage_jobs import active_job, finish_render, render_job_panel, start_or_attach, stop_active_job
-from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
+from ..stage_jobs import (
+    active_job,
+    apply_completion,
+    finish_render,
+    render_job_panel,
+    start_or_attach,
+    stop_active_job,
+)
+from ..state import (
+    STAGES,
+    add_completed_stage,
+    get_state,
+    is_stage_completed,
+    reset_all_stages,
+    set_state,
+    stage_reports,
+)
 from ..state_manager import sm
 from ..ui_kit import page_header, section, subsection
 
@@ -1029,6 +1044,21 @@ _STAGE_STATE_NAMES = {
 _FALLBACK_ONLY_STAGES = {"classify", "profiling", "plugins", "postprocess"}
 
 
+def _stage_job_failed(job: JobState | None) -> bool:
+    """The stage's finished job is not one to build on.
+
+    It failed, its completion hook refused the result, or the hook has not been applied yet: another
+    script run claimed it and was still inside it when this run stopped waiting, so what it decides
+    (the stage marker, ``stage_failed``) and the params it saves are not there to read.
+    """
+    if job is None or job.is_active:
+        return False
+    # The event first: read after it, ``stage_failed`` is the hook's final word.
+    if not job.completion_applied.is_set():
+        return True
+    return job.status == "failed" or job.stage_failed
+
+
 def _job_stage_name(stage: str) -> str:
     """Key the stage's background job is registered under.
 
@@ -1160,24 +1190,40 @@ def render_pending_run(params: dict, project_root: Path) -> None:
         )
         render_job_panel(job_stage, project_root, label=pending.in_flight)
         return
+    # The stage's completion hook decides what is read below (its marker, job.stage_failed). If
+    # another script run is still applying it, come back on the next draw: the run stays pending.
+    apply_completion(job)
+    if not job.completion_applied.is_set():
+
+        @st.fragment(run_every=2)
+        def _until_recorded() -> None:
+            # Nothing else redraws this page in this state: without the poll the run would sit
+            # pending until someone clicked.
+            st.info(f"**{pending.in_flight}** has finished; its results are still being recorded.")
+            if job.completion_applied.is_set():
+                st.rerun(scope="app")
+
+        _until_recorded()
+        return
     if _take_pending_run(project_root, pending) is None:
         return  # another script run claimed it first, or a newer run detached in its place
     st.markdown(f"**{pending.in_flight}** finished in the background: {job.status}")
     finish_render(job)
     state_stage = _STAGE_STATE_NAMES[pending.in_flight]
-    if job.status != "completed" or not is_stage_completed(state_stage):
+    if job.status != "completed" or job.stage_failed or not is_stage_completed(state_stage):
+        ended = "failed" if job.stage_failed else job.status
         save_run_history(
-            project_root, pending.stages, f"failed: {pending.in_flight} ({job.status}) after the UI session ended"
+            project_root, pending.stages, f"failed: {pending.in_flight} ({ended}) after the UI session ended"
         )
-        record_pipeline_run(project_root, outcome=f"failed: {pending.in_flight} ({job.status})")
+        record_pipeline_run(project_root, outcome=f"failed: {pending.in_flight} ({ended})")
         logger.error(
             "[pipeline] detached stage %s ended as %s; the remaining stages (%s) were not run",
             pending.in_flight,
-            job.status,
+            ended,
             ", ".join(remaining) or "none",
         )
         st.error(
-            f"{pending.in_flight} ended as {job.status}; the remaining stages were not run. "
+            f"{pending.in_flight} ended as {ended}; the remaining stages were not run. "
             f"Fix the cause and resume with Continue From = {state_stage}."
         )
         return
@@ -1450,6 +1496,11 @@ def run_full_pipeline(
                 #  * force_rerun_scope -- "Force Rerun All" has to override
                 #    skip-if-exists flags that live on those other pages.
                 stage_params = dict(params)
+                # The job this stage's action starts (or attaches to) says how this run of the stage
+                # ended. A job left from an earlier run says nothing about this one.
+                earlier_job = get_job(_job_stage_name(stage), project_root)
+                attaches = earlier_job is not None and earlier_job.is_active
+                reports_before = stage_reports(state_stage)
                 try:
                     with widgets_offscreen(), force_rerun_scope(force_rerun):
                         action_runners[stage](stage_params)
@@ -1472,8 +1523,37 @@ def run_full_pipeline(
                     # they failed silently (st.error + early return), the stage
                     # won't be marked complete. We still advance the progress
                     # bar either way so the user gets feedback.
-                    if not is_stage_completed(state_stage):
-                        logger.error("[pipeline] stage %s returned without marking itself complete", stage)
+                    #
+                    # The marker alone cannot say a re-run failed: a stage an earlier
+                    # run completed (or whose outputs were found on disk) is marked
+                    # already. What this run did can:
+                    #  * a job the action started (or attached to) that failed, or whose
+                    #    completion hook refused its result;
+                    #  * no job at all, and no word from the action either: it turned
+                    #    its inputs down (an st.error and an early return). An action
+                    #    with nothing left to do (skip-if-exists) says so before it
+                    #    returns (note_stage_skipped), and the marker decides as before.
+                    stage_job = get_job(_job_stage_name(stage), project_root)
+                    ran_now = stage_job is not earlier_job or attaches
+                    failed_job = stage_job if ran_now and _stage_job_failed(stage_job) else None
+                    refused = not ran_now and stage_reports(state_stage) == reports_before
+                    if failed_job is not None or refused or not is_stage_completed(state_stage):
+                        if failed_job is not None:
+                            logger.error(
+                                "[pipeline] stage %s failed in this run (%s)",
+                                stage,
+                                "its job failed"
+                                if failed_job.status == "failed"
+                                else "its job ended with no usable result"
+                                if failed_job.stage_failed
+                                else "another page was still recording its results",
+                            )
+                        elif refused:
+                            logger.error(
+                                "[pipeline] stage %s did not run: its action returned without starting it", stage
+                            )
+                        else:
+                            logger.error("[pipeline] stage %s returned without marking itself complete", stage)
                         save_run_history(project_root, stages, f"failed: {stage}")
                         overall_success = False
                         failed_stages += 1
