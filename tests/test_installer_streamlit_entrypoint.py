@@ -98,6 +98,32 @@ def test_ui_launcher_falls_back_to_the_wrapper_and_says_so_when_the_entrypoint_i
 
 
 @pytest.mark.unit
+def test_ui_fallback_wrapper_warms_cublas_before_importing_the_app(tmp_path):
+    """The wrapper is a Streamlit entry script too: the app import pulls in CuPy, so it must warm first."""
+    import ast
+
+    bfs_dir = tmp_path / "BFS"
+    (bfs_dir / ".venv" / "bin").mkdir(parents=True)
+    with patch.object(inst_mod, "IS_WINDOWS", False):
+        _installer()._create_linux_launchers(bfs_dir)
+
+    tree = ast.parse((bfs_dir / "BFS.py").read_text(encoding="utf-8"))
+    warm = next(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "warmup_cublas_before_cupy_import"
+    )
+    app_import = next(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "bfs2.ui.streamlit_app.app"
+    )
+    assert warm < app_import
+
+
+@pytest.mark.unit
 def test_every_ui_launcher_lets_the_gui_open_native_dialogs(tmp_path):
     """The generated launchers serve a browser on this machine, so the GUI may open the system's dialogs."""
     from bfs2.ui.streamlit_app.native_dialog import NATIVE_DIALOGS_ENV

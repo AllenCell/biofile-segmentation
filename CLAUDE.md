@@ -212,10 +212,10 @@ PRs on the mirror; `NEVER_SYNC_RE` lives in five places; failures must land in `
 - Parity tests must cover the whole `_TRACKING_TUNING_PARAMS` family with non-default values.
 
 **`bfs2/segmentation/CLAUDE.md`** — Cellpose 4 takes `pretrained_model=`, never `model_type=`; four silent
-lattice defects (deleted `seg_method` key, bf16 TensorRT, cuBLAS warmup, flat layouts); TensorRT 11 is
+lattice defects (deleted `seg_method` key, bf16 TensorRT, cuBLAS warmup in every Streamlit entry script, flat layouts); TensorRT 11 is
 strongly typed (precision at ONNX export, fp32 islands, profile the engine).
 
-**`bfs2/training/CLAUDE.md`** — Windows + Blackwell: warm PyTorch cuBLAS before the first CuPy import.
+**`bfs2/training/CLAUDE.md`** — Windows (Blackwell and Ada): warm PyTorch cuBLAS before the first CuPy import.
 
 **`bfs2/preprocessing/CLAUDE.md`** — Cellpose 3 denoise is CPU/GIL-bound; `tile=False` is ignored; the GPU
 tiler is not bit-identical (never switch mid-timelapse).

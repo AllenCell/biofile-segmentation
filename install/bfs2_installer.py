@@ -3847,7 +3847,10 @@ class BFS2Installer:
         self.log("  WARNING: packaged streamlit_entrypoint.py not found; writing an unthemed BFS.py wrapper")
         launcher = bfs_dir / "BFS.py"
         launcher.write_text(
-            "from bfs2.ui.streamlit_app.app import main\n\nif __name__ == '__main__':\n    main()\n",
+            "from bfs2.utils.cublas_warmup import warmup_cublas_before_cupy_import\n\n"
+            "warmup_cublas_before_cupy_import()  # before the app import below: it imports CuPy\n\n"
+            "from bfs2.ui.streamlit_app.app import main  # noqa: E402\n\n"
+            "if __name__ == '__main__':\n    main()\n",
         )
         self.log(f"  Created: {launcher}")
         return launcher

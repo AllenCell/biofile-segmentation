@@ -225,14 +225,14 @@ def test_warmup_cublas_before_cupy_noop_when_gpu_disabled(monkeypatch):
 
 @pytest.mark.unit
 def test_warmup_cublas_before_cupy_warms_target_device(monkeypatch):
-    """With a GPU available it warms matmul AND bmm on the requested device."""
+    """With a GPU available it warms matmul, bmm AND cuBLASLt (Linear with bias) on the requested device."""
     import contextlib
     import sys
     import types
 
     from bfs2.training import trainer
 
-    calls = {"matmul": 0, "bmm": 0, "sync": None, "device": None}
+    calls = {"matmul": 0, "bmm": 0, "linear_bias": 0, "sync": None, "device": None}
 
     @contextlib.contextmanager
     def _device_ctx(d):
@@ -254,10 +254,16 @@ def test_warmup_cublas_before_cupy_warms_target_device(monkeypatch):
     fake_torch.empty = lambda *a, **k: _FakeTensor()
     fake_torch.matmul = lambda a, b: calls.__setitem__("matmul", calls["matmul"] + 1)
 
+    def _linear(x, w, b=None):
+        if b is not None:
+            calls["linear_bias"] += 1
+
+    fake_torch.nn = types.SimpleNamespace(functional=types.SimpleNamespace(linear=_linear))
+
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     trainer.warmup_cublas_before_cupy(2, use_gpu=True)
 
-    assert calls["matmul"] == 1 and calls["bmm"] == 1
+    assert calls["matmul"] == 1 and calls["bmm"] == 1 and calls["linear_bias"] == 1
     assert calls["device"] == 2 and calls["sync"] == 2
 
 
