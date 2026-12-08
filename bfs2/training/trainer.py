@@ -81,8 +81,14 @@ def warmup_cublas_before_cupy(device: int | None, use_gpu: bool = True) -> None:
             bg = torch.empty((1, 256 * 256, 3), device=f"cuda:{dev}", dtype=torch.float32)
             th = torch.empty((1, 3, 2), device=f"cuda:{dev}", dtype=torch.float32)
             bg.bmm(th)  # batched cublasSgemm handle (the torchvision-augmentation path)
+            x = torch.empty((64, 256), device=f"cuda:{dev}", dtype=torch.float32)
+            w = torch.empty((512, 256), device=f"cuda:{dev}", dtype=torch.float32)
+            b = torch.empty((512,), device=f"cuda:{dev}", dtype=torch.float32)
+            # cuBLASLt handle: a Linear with bias, the call segmentation fails on
+            # (``cublasLtMatmulAlgoGetHeuristic``); plain matmul/bmm do not reach it.
+            torch.nn.functional.linear(x, w, b)
             torch.cuda.synchronize(dev)
-        logger.info("Initialized PyTorch cuBLAS (matmul+bmm) on cuda:%d before CuPy import.", dev)
+        logger.info("Initialized PyTorch cuBLAS (matmul+bmm+cuBLASLt) on cuda:%d before CuPy import.", dev)
     except Exception as e:
         logger.debug("PyTorch cuBLAS pre-warm skipped: %s", e)
 

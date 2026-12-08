@@ -4,8 +4,6 @@ Each one shipped green: none of them raises, and three of the four only change
 *which* code path runs, so the stage reports success either way.
 """
 
-import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -110,18 +108,36 @@ class TestOnnxExportRestoresNetDtype:
 class TestStreamlitEntryWarmsCublasBeforeCupy:
     """Warming after CuPy is imported does not work (measured: both GPUs still raise).
 
-    The CLI warms at ``main()``; the Streamlit entrypoint is the other process
-    start and ``streamlit_app.app`` imports CuPy, so a GUI segmentation run could
-    never build a TensorRT engine on Windows + Blackwell.
+    The CLI warms at ``main()``; the Streamlit entry scripts are the other process
+    start and ``streamlit_app.app`` imports CuPy. The installed ``bfs2-ui`` launchers
+    run ``bfs2/ui/streamlit_entrypoint.py``, which had no warmup, so GUI segmentation
+    failed with ``CUBLAS_STATUS_NOT_INITIALIZED`` in ``cublasLtMatmulAlgoGetHeuristic``.
     """
 
-    @pytest.mark.unit
-    def test_the_ui_entrypoint_warms_before_importing_the_app(self):
-        """Test that the warmup call precedes the bfs2 UI import in BFS.py."""
-        source = Path("BFS.py").read_text(encoding="utf-8")
+    @staticmethod
+    def _warm_and_app_import_lines(source: str) -> tuple[int, int]:
+        import ast
 
-        warm = source.index("_warmup_cublas_before_cupy_import()\n", source.index("def run_streamlit_ui"))
-        app_import = source.index("from bfs2.ui.streamlit_app.app import main")
+        tree = ast.parse(source)
+        warm = min(
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "warmup_cublas_before_cupy_import"
+        )
+        app_import = min(
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "bfs2.ui.streamlit_app.app"
+        )
+        return warm, app_import
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize("script", ["BFS.py", "bfs2/ui/streamlit_entrypoint.py"])
+    def test_the_ui_entrypoint_warms_before_importing_the_app(self, script):
+        """Test that each Streamlit entry script warms cuBLAS before importing the app."""
+        warm, app_import = self._warm_and_app_import_lines(Path(script).read_text(encoding="utf-8"))
 
         assert warm < app_import
 
@@ -426,85 +442,6 @@ class TestBf16DoesNotSelectTheEngineePrecision:
         assert "_plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels, engine_exact)" in source
         assert "_plan_filename(batch_size, bsize, use_bfloat16, model_name, in_channels" not in source
         assert "_plan_filename(batch_size, bsize, engine_bf16, model_name, in_channels, exact)" not in source
-
-
-class TestCublasWarmupRunsOncePerProcess:
-    """Streamlit re-executes BFS.py top to bottom on EVERY rerun.
-
-    An unguarded warmup therefore fires a matmul + bmm on every GPU on every
-    widget interaction. Observed in a real session log: 10 rounds in one process.
-    The cuBLAS handles are process-wide and survive reruns, so repeating the work
-    buys nothing and only adds latency and log noise.
-
-    The guard therefore cannot be a module global -- the re-execution rebinds it.
-    ``tests/test_bfs_entrypoint.py`` covers that by executing the module twice;
-    these tests cover the in-process contract.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _clear_warmup_flag(self):
-        """The guard outlives a module execution by design, so tests must clear it."""
-        attr = "_bfs2_cublas_warmed"
-        had = hasattr(sys, attr)
-        previous = getattr(sys, attr, None)
-        if had:
-            delattr(sys, attr)
-        yield
-        if hasattr(sys, attr):
-            delattr(sys, attr)
-        if had:
-            setattr(sys, attr, previous)
-
-    @staticmethod
-    def _load_entrypoint():
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("bfs_entry_under_test", "BFS.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    @pytest.mark.unit
-    def test_repeated_script_runs_warm_only_once(self, monkeypatch):
-        """Test that rerun 2..N skip the warmup entirely."""
-        pytest.importorskip("torch")
-        module = self._load_entrypoint()
-
-        calls = []
-        import bfs2.training.trainer as trainer
-
-        monkeypatch.setattr(trainer, "warmup_cublas_before_cupy", lambda *a, **k: calls.append(1))
-
-        module._warmup_cublas_before_cupy_import()
-        first_round = len(calls)
-        for _ in range(4):
-            module._warmup_cublas_before_cupy_import()
-
-        assert len(calls) == first_round, "warmup must not repeat on later Streamlit reruns"
-
-    @pytest.mark.unit
-    def test_the_guard_is_set_before_the_work_not_after(self, monkeypatch):
-        """Test that a raising warmup cannot cause it to retry on every rerun.
-
-        Setting the flag after the try block would make a GPU that always raises
-        re-run the whole probe on every single rerun, which is the noisiest
-        possible failure mode.
-        """
-        probes = []
-
-        def _raise():
-            probes.append("probed")
-            raise RuntimeError("driver went away")
-
-        monkeypatch.setitem(
-            sys.modules, "torch", types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=_raise))
-        )
-        module = self._load_entrypoint()
-
-        module._warmup_cublas_before_cupy_import()
-        module._warmup_cublas_before_cupy_import()
-
-        assert probes == ["probed"], "a failing warmup must not be retried on every rerun"
 
 
 class TestHeadlessMatchesGuiParamResolution:

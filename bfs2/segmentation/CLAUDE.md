@@ -60,6 +60,15 @@ None of these raises on its own and CI sees none of them (no GPU, no cellpose). 
   **Measured: warming AFTER the CuPy import does not work** — import the orchestrator, then warm,
   then `a @ a` still raises on both devices. It must run at process start, before the first bfs2
   import that pulls CuPy.
+- **…and fixing `BFS.py` never reached installed users.** The installed launchers (`bfs2-ui.bat`,
+  `bfs2-ui.ps1`, the `bfs2-ui` command) run `bfs2/ui/streamlit_entrypoint.py`, not `BFS.py`, and the
+  installer's fallback wrapper is a third entry script. 2.44.1 shipped the warmup in `BFS.py` only, so
+  the GUI on an RTX 4090 failed every segmentation: the model-pool preload logs `could not measure the
+  per-tile GPU cost`, the TRT build falls back, and eager inference then fails in
+  `cublasLtMatmulAlgoGetHeuristic`. The failed build is also recorded, so later runs skip TensorRT
+  until `BFS2_TRT_RETRY=1`. The warmup now lives in `bfs2.utils.cublas_warmup` (never import CuPy
+  there) and every entry script calls it before importing `bfs2.ui.streamlit_app`; it includes an
+  `F.linear` with bias because plain matmul/bmm never reach cuBLASLt.
 - **A flat preprocessed layout resolved to zero scenes.** `_resolve_batch_scene_inputs` only accepted
   `{file_stem}_S*` subdirectories, but the TIFF-folder + crop chain writes stage folders flat with
   the scene folded into the filename, and the denoise stage renames the stem to its *input folder*
