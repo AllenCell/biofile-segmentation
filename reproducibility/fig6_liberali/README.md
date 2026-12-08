@@ -144,6 +144,23 @@ Methods name v23's commits.
   the published preprocessed images as above; the runners are archived under `../regen_main/` (`s11/`,
   `s11_lag1/`).
 
+**Update 2026-12-05: the stock-model tracking runs need the tracker of October 2026; the figure does not.**
+Checked on BFS main `8a67368df`:
+
+- **The published figure is not affected.** Re-tracking v23's masks on main gives v23's tracking in both BFS arms
+  ([What reproduces exactly](#what-reproduces-exactly)).
+- **Seven older tracking runs no longer reproduce byte for byte on main.** They are `B4_bfs_T1_600`,
+  `B7_bfs_T1_600_override_resolved`, `H4_minv100`, `B2_bfs_mitotic_group` and `M5_mitofix` (the runs behind the
+  curated lineage) and `bfs_dn_mouse` and `bfs_raw_mouse` (the stock-model arms). None of them is one of the
+  figure's four arms; the figure pipeline and the curation chain read their recorded outputs. Those outputs,
+  `expected/tracked_*.sha256`, are the output of BFS main from `d41ef7154` to `a16db1a7d`. From #848
+  (`60d807851`, first released in v2.38.0) an intended tracker fix gives the runs slightly different tracks, and
+  BFS refuses B7's lineage override. Scores against the gold references move by one event or a few nuclei, in
+  both directions.
+- **What to do.** Use the archived runs, or re-make them on a commit in that range. On a newer BFS compare
+  scores, not bytes. The commits, the measured differences and the override:
+  [The stock-model tracking runs](#the-stock-model-tracking-runs-which-bfs-re-makes-them).
+
 ## Regenerate: three tiers
 
 - **Figures repository:** [AllenCell/bfs2-paper-figures](https://github.com/AllenCell/bfs2-paper-figures) at
@@ -176,6 +193,8 @@ lists; another Arial or sans font gives different bytes with the same content). 
 ## Status on BFS main 1f79d49aa (2026-11-12)
 
 > **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For Figure 6: `fig6_window`, `fig6_ft_dn`, `fig6_ft_raw` and `fig6_hoct` were all collected. They reproduce the 2026-10-31 rerun, not v23. Those results have not been compared in this guide yet.
+
+> **Update 2026-12-05.** Two statements of this section are out of date. "`bfs2/tracking` has no commit after `f75a19f2c`" described `1f79d49aa`; main `8a67368df` has five later commits that change code under `bfs2/tracking` (#915, #920, #921, #926 and #945), and re-tracking v23's masks on it still gives v23's tracking ([What reproduces exactly](#what-reproduces-exactly)). The "Curated lineage" row of the route table speaks only of the segmentation reruns; the tracking reruns it starts from also differ on main, from #848 on ([The stock-model tracking runs](#the-stock-model-tracking-runs-which-bfs-re-makes-them)).
 
 BFS main is `1f79d49aa` (v2.41.0). Nothing was run on the GPU for this section: Figure 6 has no run on
 `1f79d49aa`, and the checks below are CPU checks made on 2026-11-12.
@@ -273,7 +292,7 @@ A rerun on `1f79d49aa` with v23's plans should therefore give v23's masks and tr
 | Score and draw (Step 4: `figure_pipeline/run_all.py --in-place`) | figure build | fixed | `figure_pipeline/` was v9's `config.py` and README with v22's scripts. It is now the v23 build's code: all 41 files of the published `code_manifest.csv` match. Not run today (about 30 CPU-minutes, and the possible figure freeze). |
 | Manuscript text (`manuscript_text.py`) | figure build | fixed | It named `172e3ef74` for segmentation and tracking. It now reads both commits from the build. Rerun on `v9_main_lag1`: only that sentence, "separate `bfs batch` invocations" and the legend's first sentence changed. |
 | Fine-tune (`bfs train`) | 2 | valid_static | Every flag used here exists on `BFS2CLI.train`, and `CSVParityBFS2CLI` defines `train`. GPU training is not bit-reproducible: use the shipped weights. |
-| Curated lineage (`curation/run_curation.py`; `setup_work.py` with `projects/`) | 2 (supplementary tables) | valid_static | The CPU chain was not rerun today (2–6 minutes). The stock-model reruns copy v4 plans, which main does not use, so on main they are not byte-identical. |
+| Curated lineage (`curation/run_curation.py`; `setup_work.py` with `projects/`) | 2 (supplementary tables) | valid_static | The CPU chain was not rerun today (2–6 minutes). The stock-model reruns copy v4 plans, which main does not use, so on main they are not byte-identical. Update 2026-12-05: the tracking reruns (`setup_work.py tracking`) are not byte-identical on main either, from #848 on, and a B7 run made there does not hold the curated lineage. The chain needs the archived runs, or runs re-made on the pinned commits ([The stock-model tracking runs](#the-stock-model-tracking-runs-which-bfs-re-makes-them)). |
 | Napari comparison (`scripts/compare_tracking_napari.py`) | inspection | not_available on main | It is added by this branch (PR #841) and is not on `1f79d49aa`. |
 
 Notes on the regen routes:
@@ -306,9 +325,9 @@ Notes on the regen routes:
 | Reviewed T300 founder reference (two review rounds, 14 corrections, nothing pending) | `…\final_sweep\tools\founder_reference.json` | yes |
 | Gold masks T12–T262 (251 frames) | `…\final_sweep\goldmask_fix10\segmented\FixedOffsetCorrected_Crop_3d_flows\fused.ome_S0\` | yes |
 | Curated reference lineage (supplementary tables only) | `<PROJ>\sweeps\seg\B4_op\lineage_edits\final\` | yes; how it was built: `curation/README.md` |
-| BFS tracking run the curated lineage was built on (read by stage `01_load_and_cache`) | `<PROJ>\sweeps\seg\B4_bfs_T1_600\` (its masks are symlinks into `G_seg_b`) | yes (`../datasets.csv`: `fig6_run_B4_T1_600`, `fig6_run_G_seg_b`) |
-| Lineage-override run (read by stage `03b_ctc` and the override check in `run_all.py`) | `<PROJ>\sweeps\seg\B7_bfs_T1_600_override_resolved\` | yes (`../datasets.csv`: `fig6_run_B7_override`) |
-| BFS | commit `172e3ef74` (PR #848, branch `feat/mitotic-mask-correction`) for v9. v23: segmentation on main `df2b8ce56`, tracking on main `f75a19f2c`. Current main: `1f79d49aa` | GitHub |
+| BFS tracking run the curated lineage was built on (read by stage `01_load_and_cache`). Use the archived run: BFS from #848 on tracks it differently ([pin](#the-stock-model-tracking-runs-which-bfs-re-makes-them)) | `<PROJ>\sweeps\seg\B4_bfs_T1_600\` (its masks are symlinks into `G_seg_b`) | yes (`../datasets.csv`: `fig6_run_B4_T1_600`, `fig6_run_G_seg_b`) |
+| Lineage-override run (read by stage `03b_ctc` and the override check in `run_all.py`). Use the archived run: BFS from #848 on refuses the override ([pin](#the-stock-model-tracking-runs-which-bfs-re-makes-them)) | `<PROJ>\sweeps\seg\B7_bfs_T1_600_override_resolved\` | yes (`../datasets.csv`: `fig6_run_B7_override`) |
+| BFS | commit `172e3ef74` (PR #848, branch `feat/mitotic-mask-correction`) for v9. v23: segmentation on main `df2b8ce56`, tracking on main `f75a19f2c`. Main at the 2026-11-12 status check: `1f79d49aa`; main at the 2026-12-05 checks: `8a67368df`. The stock-model tracking runs: main `d41ef7154` to `a16db1a7d` ([pin](#the-stock-model-tracking-runs-which-bfs-re-makes-them)) | GitHub |
 | Python environments | `bfs2-trt11` (torch 2.14.1+cu132, TensorRT 11.1, Cellpose 4.2.1.1), `bfs2-cp3` (Cellpose 3.1.1.3, TensorRT 11.1), `hoct`. On BFS main: `bfs2-t114` (torch 2.15.0+cu134, TensorRT 11.4) and `bfs2-cp3-t114` | `../env/*.pip.txt` |
 | Figure pipeline (scoring + artwork) | `<PROJ>\figure_preprocessing_ablation\v9_main_lag1\` (v23; v9 was `…\v9\`) | `figure_pipeline/` here |
 | Project scripts the figure pipeline calls (sha256 as read 2026-11-12) | `<PROJ>\analysis\verify_override_run.py` (`9b130229…`, called by `run_all.py`), `<PROJ>\sweeps\divfix\score_div.py` (`efc027c0…`, called by `05c_resolved_summary.py`), `<PROJ>\sweeps\ablation\ctc_to_json.py` (`6cb640d8…`, called by `tests/test_metrics.py`) | not listed in `../datasets.csv`; `curation/verify_override_run.py` is a different version |
@@ -600,22 +619,149 @@ Tested on the analysis workstation (two RTX PRO 5000 Blackwell GPUs, the shipped
 - **Tracking repeats exactly.** The panel g reruns tracked the same masks again. HOCT wrote byte-identical
   output (601 files per arm). BFS wrote byte-identical output except `tracking_graph.geff/.zattrs`, whose
   node-property entries come out in a different order; parsed as JSON the two files are equal. The other 661
-  files per arm (tracked masks, `tracking_data.json`, CSVs, GEFF arrays) are identical.
+  files per arm (tracked masks, `tracking_data.json`, CSVs, GEFF arrays) are identical. Since BFS #962
+  (`2529bc3ed`, 2026-12-05) BFS writes those entries in name order, so the order no longer changes from run to
+  run. The `.zattrs` hashes in `expected/` were recorded before #962, and the file also holds the format version
+  of the installed geff package, so it remains the one file in which a rerun is expected to differ from
+  `expected/`.
 - **GUI and headless give the same outputs** (Step 2, `gui_parity/`).
 - **Re-tracking with #903 repeats exactly.** On the published masks, with `track_reclaim_lag_frames` absent or 0
   the BFS tracks equal the published v9 arms; with 1, two runs of each arm wrote byte-identical outputs (662 files)
   apart from the GEFF `.zattrs` key order above (`expected/ft_tracked_bfs_{dn,raw}_lag1.sha256`).
 - **v23's tracking code repeats v22 on v22's masks.** BFS main `f75a19f2c` with `track_reclaim_lag_frames=1` gave
   v22's tracks, object-to-track table and tracked masks exactly (600/600 per arm), on the CPU and with a GPU visible.
+- **v23's tracking repeats on main `8a67368df` (2026-12-05, CPU).** Both BFS arms were tracked again on v23's
+  masks; the logged tracking request equals v23's. 661 of 662 files per arm equal
+  `expected/ft_tracked_bfs_{dn,raw}_main_lag1.sha256`: all 600 tracked masks, `tracking_data.json`, the CSVs and
+  the GEFF arrays. The file that differs is `tracking_graph.geff/.zattrs`: the geff package of the `bfs2`
+  environment that ran the check writes `geff_version` 1.2 and no `polygon` entry, and the published files have
+  1.3 and the entry. That main has five commits under `bfs2/tracking` that are later than `f75a19f2c`, v23's
+  tracking commit. The commits that tracked the figure's arms (`172e3ef74`, `e003064fc`, `f75a19f2c`) all have
+  #848's gap-closing fix, which is why the figure is not among
+  [the runs that changed](#the-stock-model-tracking-runs-which-bfs-re-makes-them).
 - **The figure pipeline repeats exactly.** Two builds wrote byte-identical scored CSVs for 72 of 75 files. The
   other three hold the timing source, the acceptance-check wording and the code manifest, which changed between
   the builds. Every build re-checks its inputs against `data/source_manifest.csv`.
 - **Expected outputs.** `expected/ft_*.sha256` hold the sha256 of every output of the four arms that the figure
   reads: preprocessed C0 and C1 (1,200 files per arm), masks (1,200 per arm), BFS `tracked/` (662 files) and
   HOCT `RES/` (601 files); `hash_ft.log` is the hashing run. A rerun on this workstation with the shipped plans
-  should match them, apart from the `.zattrs` above.
+  should match them, apart from the `.zattrs` above. `expected/tracked_*.sha256` are the seven stock-model
+  tracking runs, which match only on the BFS commits given in the next section.
 - **On another GPU**, BFS builds new TensorRT plans, so the denoised images and the masks differ slightly at
   object boundaries and every later step inherits that. Compare the scores (`data/*.csv`), not the bytes.
+
+### The stock-model tracking runs: which BFS re-makes them
+
+Seven tracking runs made on stock-model masks in October 2026 are inputs here: none of them is one of the
+figure's four arms. `setup_work.py tracking` with `projects/track_*.csv` lays them out again, and
+`expected/tracked_*.sha256` are their recorded outputs.
+
+| Run | Frames | What reads it |
+|---|---|---|
+| `B4_bfs_T1_600` | T1–T600 | the curation chain (`curation/README.md`) and figure pipeline stage `01_load_and_cache` |
+| `B7_bfs_T1_600_override_resolved` | T1–T600 | B4's masks tracked with the curated lineage as a lineage override: stage `03b_ctc` and the override checks |
+| `H4_minv100`, `B2_bfs_mitotic_group`, `M5_mitofix` | T7–T824 | the curation chain |
+| `bfs_dn_mouse`, `bfs_raw_mouse` | T1–T600 | the stock-model arms of the table under "Update 2026-11-10" |
+
+- **The pin.** The recorded outputs are those of BFS main from `d41ef7154` (#830, 2026-10-13, which added the
+  `mouse_organoid` profile and the lineage override) to `a16db1a7d` (2026-10-21, the last commit before #842). No
+  file under `bfs2/tracking` changes between the two. No release has this code: v2.37.2 is older than #830, and
+  v2.38.0 already contains #842, #849 and #848. To re-make a run, run its tracking step with the working
+  directory in a checkout of `a16db1a7d`, or of any commit back to `d41ef7154` (the working directory decides
+  which bfs2 is imported, as in Step 2). That gives the recorded tracked masks and `tracking_data.json` byte for
+  byte, on the CPU or with a GPU visible. Two files of the recorded lists are exceptions (next item):
+  `tracking_graph.geff/.zattrs` is expected to differ, and `tracking_statistics.csv` has the recorded bytes only
+  with a GPU visible.
+- **Checked on 2026-12-05.** Runs were tracked again on copies of the record's masks and images, with the
+  record's CSV.
+  - **Masks and lineage.** `B4_bfs_T1_600` at `d41ef7154`, and `M5_mitofix` and `bfs_raw_mouse` at `a16db1a7d`,
+    wrote the record's tracked masks (600/600, 818/818 and 600/600) and `tracking_data.json` byte for byte, on
+    the CPU. B4 gave the same on `af04a0d79`, a commit of the #830 branch, on the CPU in the `bfs2` and
+    `bfs2-trt11` environments and with a GPU visible.
+  - **The whole tracked folder.** Against `expected/tracked_*.sha256` these CPU runs match 659 of 661, 877 of
+    879 and 659 of 661 files. The two files that differ are `tracking_graph.geff/.zattrs` (see "Tracking repeats
+    exactly") and `tracking_statistics.csv`. In B4 the CSV differs in the last digits of two columns:
+    `integrated_distance` by at most 0.0006 and `linearity` by at most 1.5e-7. With a GPU visible (the
+    `af04a0d79` run) B4's CSV has the record's bytes and 660 of 661 files match.
+  - **Not re-run.** The other four runs were not tracked again on an old commit. `curation/README.md` records
+    that H4, B2, M5 and B4 were byte-identical on `d41ef7154` on 2026-10-13.
+- **From #848 on the runs differ, by design.** #848 (`60d807851` on main, 2026-10-28, first released in v2.38.0)
+  includes a tracker fix: gap closing no longer extends a track past its own division. Before the fix, a track
+  that had divided could be carried on across a missed frame to another nucleus. The code comment gives the case
+  that showed it: on the gold masks of this organoid, track 26 divided at T217 and was carried on to another
+  mother's daughter at T218. Main `8a67368df` with only that change taken out again (the test in
+  `bfs2/tracking/gap_closing.py` that picks the tracks to extend, as it was before #848) tracks B4,
+  `bfs_dn_mouse` and B7 as their records: the same tracks and 600/600 tracked masks, with B7's override applied.
+  For those three runs, taking the fix out removes the whole difference.
+- **Four runs also change between `a16db1a7d` and #848.** With the gap-closing change taken out of main,
+  `bfs_raw_mouse`, `M5_mitofix`, `H4_minv100` and `B2_bfs_mitotic_group` still differ from their records (last
+  column below). For `M5_mitofix` and `bfs_raw_mouse` that output is also the output of `a8f405eee`, the commit
+  before #848, and the record's output comes back at `a16db1a7d`. Between those two commits `bfs2/tracking`
+  changes in #842 (`2f8bea617`, 2026-10-22), #847, #849 (`1ad611a15`, 2026-10-26) and #855, all first released
+  in v2.38.0. #847 and #855 are file-writing fixes by their titles, which leaves #842 and #849 as the likely
+  source. No run separates them, and `H4_minv100` and `B2_bfs_mitotic_group` were not run on those commits. B4
+  shows that these commits act together: it differs from its record from T165 on at `2f8bea617` (#842), and at
+  `1ad611a15` (#849) it has the record's tracks and tracked masks again (its `tracking_data.json` differs in
+  bytes from then on).
+
+Main `8a67368df` against the records (CPU):
+
+| Run | Tracked masks equal to the record | Frames whose tracked mask differs | Tracks / detections, record → main | With the gap-closing change taken out of main |
+|---|---|---|---|---|
+| `B4_bfs_T1_600` | 311 of 600 | T6–T13, T229–T323, T415–T600 | 386 / 25,362 → 389 / 25,365 | 600 of 600, the record's tracks |
+| `bfs_dn_mouse` | 311 of 600 | T6–T13, T229–T323, T415–T600 | 386 / 25,362 → 389 / 25,365 | 600 of 600, the record's tracks |
+| `B7_bfs_T1_600_override_resolved` | 0 of 600 | all (the override is refused, below) | 391 / 25,362 → 389 / 25,365 | 600 of 600, the record's tracks |
+| `bfs_raw_mouse` | 313 of 600 | T31, T315–T600 | 407 / 25,396 → 410 / 25,396 | 313 of 600: T31 and T315–T600 still differ |
+| `M5_mitofix` | 495 of 818 | T229–T323, T597–T824 | 744 / 51,865 → 747 / 51,861 | 770 of 818: T777–T824 still differ |
+| `H4_minv100` | 222 of 818 | T229–T824 | 803 / 51,527 → 806 / 51,534 | 715 of 818: T722–T824 still differ |
+| `B2_bfs_mitotic_group` | 313 of 818 | T229–T323, T415–T824 | 828 / 51,359 → 834 / 51,366 | 487 of 818: T459–T686 and T722–T824 still differ |
+
+**Compare scores, not bytes.** The figure pipeline's own scoring stages (`03_tracking`, `03d_gold`,
+`03g_gold_scores`) scored each record and the same run on main `8a67368df` against the gold lineage, the gold
+divisions and the founder references:
+
+| Run, record → main | TRA / BC(2), gold lineage T12–T262 | Division F1, T13–T272 (found/gold, false) | Division F1, T273–T400 | Founders T262 / T300 (reviewed) |
+|---|---|---|---|---|
+| `B4_bfs_T1_600` | 0.9801 / 0.538 → 0.9802 / 0.566 | 0.528 (14/27, 12) → 0.593 (16/27, 11) | 0.364 (8/15, 21), unchanged | 6/30 / 6/27 → 9/30 / 11/27 |
+| `bfs_dn_mouse` | 0.9801 / 0.577 → 0.9802 / 0.566 | 0.566 (15/27, 11) → 0.593 (16/27, 11) | 0.364 (8/15, 21), unchanged | 9/30 / 12/27 → 9/30 / 11/27 |
+| `bfs_raw_mouse` | 0.9583 / 0.327, unchanged | 0.421 (12/27, 18), unchanged | 0.350 (7/15, 18) → 0.390 (8/15, 18) | 0/30 / 0/27, unchanged |
+| `M5_mitofix` | 0.9808 / 0.588 → 0.9808 / 0.577 | 0.566 (15/27, 11) → 0.604 (16/27, 10) | 0.356 (8/15, 22), unchanged | 11/30 / 12/27, unchanged |
+| `H4_minv100` | 0.9790 / 0.510 → 0.9790 / 0.500 | 0.491 (13/27, 13) → 0.528 (14/27, 12) | 0.311 (7/15, 23) → 0.304 (7/15, 24) | 8/30 / 10/27 → 7/30 / 10/27 |
+| `B2_bfs_mitotic_group` | 0.9801 / 0.577 → 0.9802 / 0.566 | 0.556 (15/27, 12) → 0.593 (16/27, 11) | 0.364 (8/15, 21), unchanged | 10/30 / 12/27 → 9/30 / 11/27 |
+| `B7_bfs_T1_600_override_resolved` | 0.9800 / 0.552 → 0.9802 / 0.566 | 0.623 (19/27, 15) → 0.593 (16/27, 11) | 0.327 (8/15, 26) → 0.364 (8/15, 21) | 10/30 / 13/27 → 9/30 / 11/27 |
+
+In the six runs without an override, TRA moves by at most 0.0001 and DET does not move. The division F1 over
+T13–T272 rises in five of them and is unchanged in `bfs_raw_mouse`. BC(2), the held-out division F1 and the founder
+counts move by one event or a few nuclei, up in some runs and down in others. B7 on main is B4 on main, so its row
+shows the loss of the curated lineage, not a change in tracking quality.
+
+- **B7's lineage override cannot be applied on a BFS from #848 on.** The override
+  (`<PROJ>\sweeps\seg\B4_op\lineage_edits\final\lineage_override.csv`, 25,362 rows) names every detection by
+  `(timepoint, object_id)`, and the object ids are those of the run after its corrective passes. BFS applies an
+  override only if the run has every detection it names. On main the corrective passes cut different merged
+  nuclei around one mitosis: the October tracker split an object at T415 into objects 61 and 62, and main splits
+  objects 10, 18 and 8 at T421, T422 and T423 instead. Five override rows then name a detection the run does not
+  have (T415 objects 61 and 62, T421 object 10, T422 object 18, T423 object 8). BFS logs
+  `[lineage-override] … refused, the run's own tracking is kept` as an error, writes its own tracking (389
+  tracks, where the override has 391) and exits 0, so read the log. With the gap-closing change taken out of
+  main the override applies and B7 equals its record. Applying the curated lineage on a newer tracker would mean
+  carrying it onto that run's detections, as curation step 7 does from B2 to B4, and checking it again. That has
+  not been done.
+- **What to do.**
+  - **To use the runs as inputs** (the curation chain, stages `01_load_and_cache` and `03b_ctc`, the override
+    checks), take the recorded runs, or re-make them on the pinned commits with a GPU visible. The curation
+    decisions and `curation/expected_sha256.txt` follow from the recorded runs, and the chain copies each run's
+    `tracking_statistics.csv` into outputs that the file lists.
+  - **On a BFS from #848 on,** a re-made run is not expected to match `expected/tracked_*.sha256`. Compare its
+    scores with the "main" values above. B7 cannot be re-made there.
+  - **When comparing bytes on the pinned commits,** expect `tracking_graph.geff/.zattrs` to differ, for the
+    reasons given under "Tracking repeats exactly", and `tracking_statistics.csv` to match only with a GPU
+    visible.
+- **Where the 2026-12-05 runs are.** The workstation folder `D:\BFS_tracking_fix_paper_check_20261205`, which is
+  not archived: `fig6_drift\out\run_matrix.md` (every run and its comparison with the record and with main),
+  `fig6_drift\out\scores_record_vs_main.md`, `fig6_drift\out\plandiff_B4_record_vs_main.txt` (the corrective
+  plans), `fig6_drift\out\patches\main_revert_848_gap_closing_hunk.diff` and `fig6\out\SUMMARY.md` (the nine runs
+  on main, v23's two arms among them).
 
 ## The fine-tuned model
 
@@ -656,6 +802,9 @@ within 2 frames of them are left out of the held-out score (T273–T400).
   there, as a display-only reference.
 - **Curated reference lineage** (`B4_op/lineage_edits/final`): built from stock-model denoised BFS tracking
   plus the reviewer's answers (`curation/README.md`). `setup_work.py` and `projects/` re-make the stock-model runs it
-  starts from, and `expected/` holds their hashes (`hash.log` is the hashing run). It is not independent of BFS. No main
-  panel scores against it; it remains in the supplementary tables, gives the four T7 founder identities, and draws
-  the shared T1–T7 display context.
+  starts from, and `expected/` holds their hashes (`hash.log` is the hashing run). The tracking runs match those
+  hashes only on BFS main from `d41ef7154` to `a16db1a7d`. Even there `tracking_graph.geff/.zattrs` differs, and
+  `tracking_statistics.csv` matches only with a GPU visible
+  ([The stock-model tracking runs](#the-stock-model-tracking-runs-which-bfs-re-makes-them)). It is not independent
+  of BFS. No main panel scores against it; it remains in the supplementary tables, gives the four T7 founder
+  identities, and draws the shared T1–T7 display context.

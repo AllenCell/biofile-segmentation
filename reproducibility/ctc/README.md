@@ -52,6 +52,8 @@ lists; another Arial or sans font gives different bytes with the same content). 
 
 > **Update 2026-11-16.** This section stands as written on 2026-11-12. The Beaker regen queue has since finished ([README](../README.md#the-beaker-regen-queue-v2400-2026-11-09-to-11-16); status page `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_runs/2026-11-08_regen_queue/REGEN_QUEUE.md`). For S7: `s7_ctc` was collected on 2026-11-10 as described below; its post step exited 1. Those results have not been compared in this guide yet.
 
+> **Update 2026-12-05.** The cause of the four changed sequences is now known: #848's gap-closing fix (without it, main writes the `2f8bea617` outputs). The "Cause" bullet and the first item of "What remains" below were rewritten on that date; the rest of the section stands as written on 2026-11-12.
+
 BFS main is `1f79d49aa`: v2.41.0 plus one docs-only commit. This section covers Figure S7. Evidence is in
 `EVIDENCE.md`, last section. Where a later section calls `df2b8ce56`, `f30b1d277` or `d41ef7154` "current main",
 that was main on the date it gives.
@@ -75,11 +77,25 @@ Figures #27 (merged as `a503df4`, 2026-11-11) republished S7 on BFS main. On fig
 - **The four that changed** were scored fresh with py-ctcmetrics 1.3.3. They keep their track counts and lose
   daughters: Fluo-N2DL-HeLa 02 440 → 439, Fluo-N3DH-CE 01 692 → 691, PhC-C2DL-PSC 01 1,326 → 1,324 and PhC-C2DL-PSC
   02 859 → 857.
-- **Cause.** The cause of the four changes was not isolated. The 2026-10-30 record
+- **Cause.** #848's gap-closing fix: gap closing no longer extends a track past its own division. It is on main as
+  `60d807851` (2026-10-28, first released in v2.38.0; `4cb622581` on the PR's branch). CPU runs of 2026-12-05
+  isolate it:
+  - Main `8a67368df` writes the same CTC export, `tracking_data.json` and tracked masks as the `1f79d49aa` run, on
+    38/38 sequences.
+  - Main `8a67368df` with `bfs2/tracking/gap_closing.py` put back to its content before #848, and nothing else
+    changed, writes the `2f8bea617` CTC export of all four sequences byte for byte: `res_track.txt` and every
+    `mask*.tif` (92 in Fluo-N2DL-HeLa 02, 195 in Fluo-N3DH-CE 01 and 300 in each PhC-C2DL-PSC sequence). Only the
+    two settings records in each result folder, `bfs_params.json` and `run_config.json`, differ.
+  - Between those two, the fix removes 3 lineage edges and adds 2 in Fluo-N2DL-HeLa 02 and in Fluo-N3DH-CE 01,
+    removes 12 and adds 10 in PhC-C2DL-PSC 01, and removes 6 and adds 4 in PhC-C2DL-PSC 02. With the fix, 37 of
+    the 92 masks, 170 of the 195, 237 of the 300 and 281 of the 300 keep the `2f8bea617` bytes, in that order.
+
+  The run without the gap-closing fix still has #849 (`track_sister_refusion_max_frames` at its default, 1) and
+  every other change made since `2f8bea617`, and it reproduces `2f8bea617`: together those changes leave the four
+  sequences as they were, and the difference needs the gap-closing fix. No run varied #849 by itself, with or
+  without the fix. The 2026-10-30 record
   ([`../regen_main/MAIN_2_39_RERUNS.md`](../regen_main/MAIN_2_39_RERUNS.md#figure-s7)) and figures #27's data README
-  call #849 (`track_sister_refusion_max_frames` = 1) the likely cause. #848 (`60d807851`) also carries a tracking
-  fix: gap closing no longer extends a track past its own division. Figures #30's commit message names that one
-  instead. No run separates the two.
+  had called #849 the likely cause; figures #30's commit message named the gap-closing fix.
 - **Settings.** Main's defaults differ from `2f8bea617`'s by 59 settings, the same in every sequence: 58 added rows,
   and `seg_use_bfloat16` True → False, which tracking does not read.
 
@@ -163,9 +179,10 @@ recorded tables still name the D: path. For this package that affects four thing
 
 **What remains.**
 
-- **The four changed sequences.** Their cause is still open. A CPU run of the four with
-  `track_sister_refusion_max_frames=0` would show whether #849 accounts for them. #848's gap-closing fix has no
-  setting, so testing it needs the commit before it (`60d807851^`).
+- **The four changed sequences.** Closed on 2026-12-05: the changes disappear when #848's gap-closing fix is
+  taken out of main, with #849 left in ("Cause", above). #849 was not varied by itself. The fix has no setting,
+  so a BFS from `60d807851` on cannot write the `2f8bea617` outputs of these four sequences. To re-make the
+  previous S7, check out its own commit, `2f8bea617`.
 - **Tier 1 for the current S7** was not re-run here.
 - **The Beaker plan** names a moved TRIC path (`../regen/`).
 - **HOCT** was not rerun.
@@ -405,7 +422,9 @@ benchmark_ctc_tracking.py run --ctc-root <root> --out <out> --methods bfs --data
 - **Code.** The published 38-sequence column of the September tables is BFS `175cfb187` (branch
   `exp/combined-r6`). The published TRIF column is `dd9e9218` (`exp/fixes-on-780`). Neither commit is on
   `origin/main`. (S7's BFS column has been BFS main `1f79d49aa` since 2026-11-11; [Status on BFS main 1f79d49aa](#status-on-bfs-main-1f79d49aa-2026-11-12).)
-  Main reproduces both except for the intended label-order fix (see [Expected numbers](#expected-numbers)).
+  Main reproduces both except for two intended fixes: the label-order fix (#777, on main as `fe69ff6c1`, first
+  released in v2.35.0) and, from `60d807851` (first released in v2.38.0) on, #848's gap-closing fix (see
+  [Expected numbers](#expected-numbers)).
 
 ## 4. Run HOCT
 
@@ -509,11 +528,31 @@ Main as of 2026-10-13 (d41ef7154) moves only PSC (`$BFS_REPRO_VAST_MOUNT/BFS_pap
 - **Summary:** All, 3D and 2D CLB means are unchanged at four decimals (All 0.935706 → 0.935697).
   CLB W/T/L goes All 19/13/6 → 18/14/6 and 2D 9/6/5 → 8/7/5. BFS ≥ HOCT stays at 32/38. The BIO
   and CT counts drop by one each.
-- **TRIF:** not re-run on d41. On f67d99673, the most recent TRIF run on main, 02 is identical and
-  01 moves by one link: CLB 0.781800 → 0.781697 and AOGM 524 → 526.5. BFS is still ahead of HOCT on
-  CLB, LNK and BIO in both sequences.
+- **TRIF:** not re-run on d41. On f67d99673, 02 is identical and 01 moves by one link: CLB 0.781800 → 0.781697 and
+  AOGM 524 → 526.5 (12 of its lineage edges differ from the published run).
+- **TRIF on main `8a67368df` (2026-12-05, CPU):** 02 has the published lineage and every published score. 01
+  moves again, from `60d807851` (#848) on. Against the published run, 17 of its lineage edges differ (11 only in
+  the published run, 6 only on main), all between frames 48 and 57, and most scores rise slightly: CLB 0.781800 →
+  0.785130, LNK 0.968237 → 0.968449, BIO(0) 0.595363 → 0.601812, BC(0) 0.518519 → 0.538462 (false divisions
+  22 → 20), TF 0.921281 → 0.921295, TRA 0.995915 → 0.995943 and AOGM 524 → 520.5. CT goes 0.346290 → 0.345679:
+  main exports 350 tracks where the published run has 349. BFS is still ahead of HOCT on CLB, LNK and BIO in both
+  sequences.
+- **TRIF bytes on main.** Every exported mask and `res_track.txt` of both sequences differs in bytes from the
+  published run, 02 included, because the tracks are numbered in a different order. In 02 the 407 tracks have the
+  published first and last frames, and only 14 of the 407 `res_track.txt` rows are unchanged. That was already so
+  at f67d99673, where none of 01's 61 exported files has the published bytes, so it predates the gap-closing fix;
+  the label-order fix changes the order in which each frame's nuclei are tracked. Compare lineages and scores,
+  not bytes. The published bytes need the published commit: `dd9e9218` on the CPU wrote the published 01
+  `res_track.txt` again on 2026-12-05.
 
-All of these changes come from the intended label-order fix (bisected in `work/fig5_parity/PROGRESS.md`).
+Two intended fixes account for these changes. The PSC changes and the f67d99673 TRIF change come from the
+label-order fix (bisected in `work/fig5_parity/PROGRESS.md`). The later TRIF 01 change comes from #848's
+gap-closing fix, the fix behind S7's four changed sequences
+([Status on BFS main 1f79d49aa](#status-on-bfs-main-1f79d49aa-2026-11-12)): main `8a67368df` with
+`bfs2/tracking/gap_closing.py` put back to its content before #848 writes f67d99673's 01 export byte for byte,
+`res_track.txt` and all 60 masks. The 2026-12-05 runs and comparisons are in the workstation folder
+`D:\BFS_tracking_fix_paper_check_20261205\trif_drift` (`compare\score_table.md`, `compare\run_matrix.md`,
+`compare\edges_pub_vs_main.txt`, `compare\f67d99673_01_RES.sha256`), which is not archived.
 
 ## Runtime and RAM (single measurements, the workstation's 2× RTX PRO 5000 / 204 GB)
 

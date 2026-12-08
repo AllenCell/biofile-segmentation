@@ -78,7 +78,9 @@ BFS, because a timed benchmark had the machine. The results are in each guide's 
    the `1f79d49aa` run unless the path is set.
 5. **S7's four changed sequences.** Their cause is not isolated. This page names #849
    (`track_sister_refusion_max_frames`); figures #30's commit message names #848's gap-closing fix (`60d807851`).
-   No run separates them.
+   No run separates them. **Closed 2026-12-05:** main without the gap-closing fix, #849 still included, writes the
+   `2f8bea617` outputs of the four sequences, so the changes need the fix. #849 was not varied by itself
+   ([`../ctc/README.md`](../ctc/README.md#status-on-bfs-main-1f79d49aa-2026-11-12), "Cause").
 6. **The published-masks arm of Figure 5.** It matched v33 at `d41ef7154` and has not matched it since
    `df2b8ce56` (T3_4: 72/92 in frozen mode). The commit was not isolated.
 7. **Moved inputs.** `D:\BFS_tracking_figure` moved to VAST on 2026-11-09
@@ -334,7 +336,9 @@ HOCT is not rerun; S7's HOCT column is the published runs.
   `seg_use_bfloat16` (True → False). The new tracking ones include
   #849's `track_sister_refusion_max_frames` (absent → 1) and `track_reclaim_stolen_daughters` (False). #849 drops
   divisions whose daughter re-fuses into its sister. It is the likely cause of the four changes, but no run with it
-  off isolates that.
+  off isolates that. (Update 2026-12-05: with #848's gap-closing fix taken out of main and #849 left in, the
+  four changes are gone: [`../ctc/README.md`](../ctc/README.md#status-on-bfs-main-1f79d49aa-2026-11-12),
+  "Cause".)
 - **Control.** The original S7 scores rebuild the figures-repo tables with 0 differing cells.
 - **Tables from the rerun.** 68 cells differ, in 4 of 38 sequences:
 

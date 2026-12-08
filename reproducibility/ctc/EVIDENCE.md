@@ -121,6 +121,30 @@ written under `D:` run folders or in the figures repo; the figures repo was read
   `../regen_main/MAIN_2_39_RERUNS.md` "Figure S7". Both are tracking commits between `2f8bea617` and `df2b8ce56`, and
   #848 holds "fix(tracking): do not extend a track past its own division in gap closing" → `git log 2f8bea617..df2b8ce56
   -- bfs2/tracking` and `git show 60d807851` (its squashed commit list).
+- **The cause is #848's gap-closing fix** (isolated on 2026-12-05, on the CPU; the README's "Cause" bullet now
+  says this instead of the line above) → the workstation folder `D:\BFS_tracking_fix_paper_check_20261205`, which
+  is not archived:
+  - `trif_drift\compare\s7_four_sequences_gapfix.txt`. For each of the four sequences, the `2f8bea617` run against
+    main `8a67368df` with `bfs2/tracking/gap_closing.py` at its content before #848: 0 differing lineage edges and
+    the same `res_track.txt` sha256. Against main `8a67368df` unchanged: 3 edges only before the fix and 2 only
+    after it (Fluo-N3DH-CE 01), 3 and 2 (Fluo-N2DL-HeLa 02), 12 and 10 (PhC-C2DL-PSC 01), 6 and 4
+    (PhC-C2DL-PSC 02).
+  - `trif_drift\patches\main_minus_gapfix.diff` is the reverted change. It is the reverse of
+    `git diff 60d807851^ 60d807851 -- bfs2/tracking/gap_closing.py`, and that file has not changed on main since
+    (`git rev-parse 60d807851:bfs2/tracking/gap_closing.py 8a67368df:bfs2/tracking/gap_closing.py`).
+  - `trif_drift\compare\run_matrix.md` lists the runs (rows `s7_main_minus_gapfix.*`).
+  - The whole CTC export, not only the lineage: sha256 of every file in the four `<seq>_RES` folders of
+    `trif_drift\runs\s7_main_minus_gapfix\bfs` against the `2f8bea617` run
+    (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/supp7_validation_20261022/bfs_ctc/bfs`).
+    `res_track.txt` and all masks are identical (Fluo-N3DH-CE 01 195/195, Fluo-N2DL-HeLa 02 92/92, PhC-C2DL-PSC
+    01 300/300, PhC-C2DL-PSC 02 300/300); `bfs_params.json` and `run_config.json` differ. The same comparison
+    against `ctc\runs\main\bfs_ctc\bfs` (main `8a67368df` unchanged): 170/195, 37/92, 237/300 and 281/300 masks
+    identical, and `res_track.txt` differs in all four. This was run by hand on 2026-12-05; the output was not
+    saved.
+  - `ctc\compare\all_summaries.txt`, first section: main `8a67368df` against the `1f79d49aa` run
+    (`BFS_s7_main_20261111`), CTC export, `tracking_data.json` and tracked masks equal on 38/38 sequences.
+  - #849 is on main `8a67368df` (`git merge-base --is-ancestor 1ad611a15 8a67368df`) and not in `2f8bea617`, so it
+    is in the run that reproduces `2f8bea617`. No run varied #849 by itself.
 - **59 settings** → `settings_changes.json` there and `report.txt` section 3.
 - **Outputs equal the `df2b8ce56` rerun but for `bfs_params.json`** → `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/published_run_records/BFS_repro_main_20261111/s7/compare_vs_oct30/outputs.txt`
   (9,569 files: 9,531 identical, 38 `bfs_params.json` differ).
