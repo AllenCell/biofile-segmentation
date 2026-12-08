@@ -5,6 +5,22 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.44.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.2...v2.44.3) (2026-12-06)
+
+
+### Fixed
+
+* **tracking:** find intensity images in symlinked scene folders and write geff metadata in a fixed order ([#962](https://github.com/AllenCell/biofile-segmentation/issues/962)) ([2529bc3](https://github.com/AllenCell/biofile-segmentation/commit/2529bc3edaa54ddbe767b304639241dd88136430))
+* **tracking:** remove the gap distance settings that tracking never read ([#963](https://github.com/AllenCell/biofile-segmentation/issues/963)) ([ccd9df4](https://github.com/AllenCell/biofile-segmentation/commit/ccd9df4e86355a14b967754f62fbc60fc1bf631a))
+* **ui:** show which pipeline stage is running and progress within a volume during segmentation ([#967](https://github.com/AllenCell/biofile-segmentation/issues/967)) ([7b99aa9](https://github.com/AllenCell/biofile-segmentation/commit/7b99aa93013c2e39cc89cd6839fc6582e1a84a28))
+* **ui:** stop counting a stage as done when its re-run fails ([#968](https://github.com/AllenCell/biofile-segmentation/issues/968)) ([22e7f24](https://github.com/AllenCell/biofile-segmentation/commit/22e7f243e4a68cd71b92e6675a344f5d3730638b))
+
+
+### Documentation
+
+* **reproducibility:** pin the tracker version for the Figure 6 and TRIF records ([#966](https://github.com/AllenCell/biofile-segmentation/issues/966)) ([8f3341b](https://github.com/AllenCell/biofile-segmentation/commit/8f3341bf8f9c0dced8c7f17677fd7e631d96d4c1))
+* **workflows:** regenerate HTML [skip ci] ([8a67368](https://github.com/AllenCell/biofile-segmentation/commit/8a67368df2b79a31ab606499ba579552e0ea4694))
+
 ## [2.44.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.1...v2.44.2) (2026-12-04)
 
 
