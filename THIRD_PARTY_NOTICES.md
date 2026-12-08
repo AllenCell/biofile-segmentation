@@ -5,7 +5,7 @@ Generated: 2026-12-08
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=99b84d76f37550fb297cc904cedabd384f344a4c27c7bcb6d8f82d4404c43a64 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=a2cccee89dec3aa32254b76f26b528323a58206775a195bc49cf96e53d4db53d options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -296,7 +296,7 @@ release, it will be provided on request.
 - dash-iconify 0.1.2 — <https://github.com/snehilvj/dash-iconify>
 - dash_ag_grid 35.3.0 — <https://github.com/plotly/dash-ag-grid>
 - dash_dynamic_grid_layout 0.1.3
-- dash_mantine_components 3.0.0 — <https://github.com/snehilvj/dash-mantine-components>
+- dash_mantine_components 3.1.0 — <https://github.com/snehilvj/dash-mantine-components>
 - debugpy 1.8.22 — <https://github.com/microsoft/debugpy>
 - Deprecated 3.0.1 — <https://github.com/laurent-laporte-pro/deprecated>
 - docstring_parser 0.18.0 — <https://github.com/rr-/docstring_parser>
@@ -325,7 +325,7 @@ release, it will be provided on request.
 - mcp-types 2.3.0 — <https://modelcontextprotocol.io>
 - mdurl 0.1.2 — declared as "MIT License" — <https://github.com/executablebooks/mdurl>
 - napari-plugin-engine 0.2.1 — <https://github.com/napari/napari-plugin-engine>
-- narwhals 2.30.0 — <https://github.com/narwhals-dev/narwhals>
+- narwhals 2.31.0 — <https://github.com/narwhals-dev/narwhals>
 - natsort 8.4.0 — <https://github.com/SethMMorton/natsort>
 - numcodecs 0.17.1 — <https://github.com/zarr-developers/numcodecs>
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
@@ -3774,7 +3774,7 @@ SOFTWARE.
 ```text
 ```
 
-### dash_mantine_components 3.0.0 — licenses/LICENSE
+### dash_mantine_components 3.1.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -10373,7 +10373,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### narwhals 2.30.0 — licenses/LICENSE.md
+### narwhals 2.31.0 — licenses/LICENSE.md
 
 ```text
 MIT License
