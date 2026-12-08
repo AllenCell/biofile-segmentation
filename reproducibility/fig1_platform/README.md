@@ -367,7 +367,7 @@ This is a different acquisition from Figures 2/3.
 **Models.**
 - Nuclei: `C:\dev\BFS2_2.31.2_3.14t\BFS\models\segmentation_models\nuclei\H2B_3D_compare_cpdino` (sha256
   `614022963be8…`, the Figure 2 cpdino checkpoint).
-- Cells: built-in `cpdino` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/Users/derekt/.cellpose/models/cpdino`, `fad0dda2…`).
+- Cells: built-in `cpdino` (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/cellpose_models/cpdino`, `fad0dda2…`).
 
 **Parameters.** One CSV per variant in `configs\seg_<V>_*.csv` (`F:\bfs_3.14t_ProcessingTest\configs\bench\` at run
 time). After CRLF→LF each differs from variant A only in the keys its name says (`t2_perf_logs.out`):

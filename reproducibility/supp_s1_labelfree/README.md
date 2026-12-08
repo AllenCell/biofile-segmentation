@@ -128,7 +128,7 @@ What run 1 did, from its log (`logs\bfs2_20260922_150456.jsonl`, sha256 `e95d397
 - **Z-attenuation.** C1 only, `zatt_z_model=exp`, time model `auto`, which resolved to `exp`.
 - **Denoise.** Cellpose 3 `denoise_cyto3`, method `selfcal`, input `BROffsetCorrected_AttenuationCorrected_Crop`.
   The log records `out_max=0.9386 out_min(k=3.0)=0.0370` for the scene. It places the Cellpose model folder
-  at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/Users/derekt/.cellpose/models` (its `denoise_cyto3_trt` cache is there). The `denoise_cyto3` file
+  at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/cellpose_models` (its `denoise_cyto3_trt` cache is there). The `denoise_cyto3` file
   in that folder hashes to `2d787291…` now (mtime 2026-03-03), but the log does not name the weights file
   itself.
 
@@ -159,7 +159,7 @@ in the receipt. The snapshots written at 13:21:08, 13:26:25 and 13:26:30 have th
 
 | Setting | Value |
 |---|---|
-| Models | built-in `cpdino` for both nuclei and cells (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/Users/derekt/.cellpose/models/cpdino`, sha256 `fad0dda2…`, hashed now, mtime 2026-06-21) |
+| Models | built-in `cpdino` for both nuclei and cells (`$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/cellpose_models/cpdino`, sha256 `fad0dda2…`, hashed now, mtime 2026-06-21) |
 | Inputs | `nuclei_input_override` = LabelFree_Crop C2 T0001, `cyto_input_override` = C3 T0001 |
 | Method | `3d_flows` for both, `downsample=2`, anisotropy 1.846 (0.3 / 0.1625), ROI on |
 | Thresholds | cellprob 0 and flow threshold 0 for both. min_size is 100 for nuclei and 200 for cells. The log's per-compartment line reads `flow3D_smooth=0`. |

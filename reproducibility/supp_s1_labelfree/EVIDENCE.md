@@ -83,7 +83,7 @@ that checkout.
   the two LF checkpoints and plans; skip-if-exists in run 3 → `s1_log_extract.py` → `s1_log_extract.out`.
   Run 1's first label-free rescale (`-0.704…`), run 2's rescale (`0.6949…`), z-attenuation restricted to 488,
   and the BR channel filter were read from the same JSONL with a timestamp-window filter during this session.
-- The segmentation log: cpdino loaded from `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/Users/derekt/.cellpose/models/cpdino`, cached plans `cpdino_c1/c2_b32_384x384_fp16.plan`,
+- The segmentation log: cpdino loaded from `C:\Users\derekt\.cellpose\models\cpdino` (archived at `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/cellpose_models/cpdino`), cached plans `cpdino_c1/c2_b32_384x384_fp16.plan`,
   per-compartment `flow3D_smooth=0`, and for T0001 "45 input nuclei -> 42 distinct output labels" plus
   "59 -> 59 matched cell objects". `mask_harmonization completed … timepoint=T0001` follows them; the
   61-cell lines are T0002 → `s1_log_extract.out`, plus the window dump read in session.
