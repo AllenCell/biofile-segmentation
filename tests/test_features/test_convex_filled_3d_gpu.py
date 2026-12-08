@@ -1,4 +1,5 @@
-"""GPU 3D size/shape: ConvexArea, Solidity and FilledArea equal skimage regionprops.
+"""GPU 3D size/shape: ConvexArea, Solidity, FilledArea and the axis lengths equal skimage
+regionprops.
 
 Before this, the 3D GPU path wrote the bounding-box volume as ConvexArea (so Solidity was
 Extent) and the plain volume as FilledArea.
@@ -48,6 +49,26 @@ def test_gpu_sizeshape_convex_solidity_filled_match_skimage(seed):
     np.testing.assert_array_equal(cp.asnumpy(result["FilledArea"]), ref["area_filled"])
     np.testing.assert_array_equal(cp.asnumpy(result["Solidity"]), ref["solidity"])  # inf for the flat object
     assert not np.array_equal(cp.asnumpy(result["Solidity"]), cp.asnumpy(result["Extent"]))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("y0", [0, 10_000])
+def test_gpu_axis_lengths_match_skimage_far_from_the_origin(y0):
+    """Float32 second moments lost precision above 4096 px: at y = 10000 the small
+    blob's MinorAxisLength came out 28% short. A flat object must still get 0."""
+    rng = np.random.default_rng(0)
+    blob = rng.random((5, 6, 7)) > 0.35
+    m = np.zeros((6, y0 + 9, 12), np.int32)
+    m[0:5, y0 + 2 : y0 + 8, 2:9][blob] = 1
+    m[1, y0, 0:11] = 2  # one voxel thick in z and y
+
+    result = _compute_sizeshape_3d_gpu(cp.asarray(m))
+    props = regionprops(m)
+
+    for key, attr in (("MajorAxisLength", "axis_major_length"), ("MinorAxisLength", "axis_minor_length")):
+        ref = np.array([getattr(p, attr) for p in props])
+        np.testing.assert_allclose(cp.asnumpy(result[key]), ref, rtol=1e-9, atol=1e-9, err_msg=key)
+    assert cp.asnumpy(result["MinorAxisLength"])[1] == 0.0
 
 
 @pytest.mark.gpu
