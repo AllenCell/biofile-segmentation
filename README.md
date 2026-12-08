@@ -13,25 +13,27 @@
 
 ## Key Features
 
-- **Advanced Segmentation from Organelle to Tissue Scales**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, translation-equivariant tiling on by default (`seg_tile_grid=anchored`), and Nellie (discrete instance mask), MegaSeg or SubCellSeg (semantic binary mask) for 2D/3D structure segmentation, feature extractions, classification, and capable of tracking discrete organelles over timelapses
+- **Advanced Segmentation from Organelle to Tissue Scales**: Cellpose 4 with TensorRT acceleration for nuclei/cell segmentation, translation-equivariant tiling on by default (`seg_tile_grid=anchored`), and Nellie (discrete instance mask), MegaSeg or SubCellSeg (semantic binary mask) for 2D/3D structure segmentation, feature extractions, classification, and capable of tracking discrete organelles over timelapses. Custom Cellpose weights load from a folder or from an `https://` or `s3://` URL, verified and cached
 - **Claude Assistant in the GUI**: describe your data in plain language and Claude, run through your local Claude Code, inspects your data through BFS2's own tools, sets up each page with reasons and evidence, tests settings on a subset and runs the pipeline by pressing the app's own buttons while you watch. Every run is logged to memory so Claude reuses what worked, shipped recipes carry their authors' reviewed guidance, `bfs memory export/merge` moves that memory between workstations, and every change can be undone ([setup](docs/claude-assistant.md))
-- **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models with PyTorch and TensorRT backends
+- **Label-Free Prediction**: Brightfield-to-fluorescence virtual staining using CytoDL DynUNet models with PyTorch and TensorRT backends; the input is resampled to the model's z spacing (`lf_model_voxel_z_um`), and models trained with neighbouring timepoints as context are supported (`lf_temporal_context`)
 - **Intelligent Denoising**: Cellpose 3 denoising in an isolated environment, with denoise normalisation matched across projects so plates denoised separately stay comparable
 - **GPU-Accelerated Processing**: Dual-GPU support with per-stage device selection, CUDA-optimized tracking and feature extraction
 - **GUI + Headless Parity**: Optimize parameters interactively in the Streamlit GUI, then run identical settings headlessly on large batches via CLI
 - **Comprehensive Tracking**: Nucleus tracking with mitosis detection, gap closing, a learned division veto, and optional corrective passes (fragment rejoin, merge-split, mitotic resplit, bead filtering with stage-drift fiducials); tracking profiles detected from the acquisition (lattice light sheet) or picked by hand (`mouse_organoid`); a curated lineage CSV can override the tracker's result; scales to a million nuclei per frame
 - **Large Volumes**: out-of-core 3-D segmentation, measured on a 1.06-teravoxel volume on one GPU, and out-of-core tracking of 1-teravoxel frames; preprocessing, features, classification and OME-Zarr conversion stream 100+ gigavoxel volumes with bounded memory. Segmentation and tracking need their out-of-core settings turned on ([large-volume setup](docs/docker-beaker.md#volumes-larger-than-memory))
-- **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration
+- **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration, plus optional self-supervised image embeddings (DINOv2 per field of view or object, CellDINO-3D per 3-D object)
+- **Cell Painting Plates and Profiling**: multi-well plates of 2-D or z-stack images run through every stage with plate, well and perturbation columns on each object; `bfs profile` builds well-level profiles and scores perturbation retrieval ([guide](docs/workflows/cell-painting-plates.md))
 - **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
 - **Multi-Format Support**: ND2, CZI, OME-TIFF, standard TIFF, TIFF folders, Zeiss LSM, OME-Zarr and DeltaVision (`.dv`/`.r3d`) out of the box; Leica LIF, 3i Slidebook and ~32 more via opt-in extras (`bfs formats` lists what your install reads)
 - **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
 - **Measured Performance**: 35–40× faster segmentation than the Cellpose default configuration, with peak VRAM down from 15.6 GB to 8.8–10.7 GB — reproducible via `scripts/benchmark_performance.py` ([results](docs/performance-benchmark.md))
 - **Custom Model Training**: Fine-tune Cellpose segmentation and label-free (brightfield-to-fluorescence) models from the CLI, with sweeps and checkpoint selection; cut, review in napari and stage clean fine-tuning crops (`bfs make_train_crops` / `review_train_crops` / `stage_train_crops`)
 - **Annotation in napari**: a cell-phenotype annotator for classifier training, and a shared membrane-boundary annotator for comparing raw and restored masks (`bfs review-membranes`)
-- **Recipes and Example Datasets**: every training recipe has a runnable synthetic example (`bfs examples`), and `bfs recipes` lists, checks, prepares and exports recipes bound to their example datasets (eight recipes ship with BFS2, each bound to its example data: seven validated on that data and one draft)
+- **Recipes and Example Datasets**: every training recipe has a runnable synthetic example (`bfs examples`), and `bfs recipes` lists, checks, prepares and exports recipes bound to their example datasets (<!-- stat:recipes -->10<!-- /stat --> recipes ship with BFS2, each bound to its example data: <!-- stat:recipes_validated -->4<!-- /stat --> validated by full runs on that data and <!-- stat:recipes_draft -->6<!-- /stat --> drafts awaiting their authors' validation)
 - **Background Jobs**: GUI stage runs continue on a server-side job, so reloading or closing the browser tab no longer stops them
-- **Well-Documented**: 800+ parameters with detailed guides and examples (auto-generated from the canonical schema)
-- **Thoroughly Tested**: 13,000+ test functions across unit, integration, GUI, and self-hosted GPU suites
+- **Well-Documented**: <!-- stat:params -->800+<!-- /stat --> parameters with detailed guides and examples (auto-generated from the canonical schema)
+- **Reproducible Publication**: `reproducibility/` holds one guide per figure group of the BFS paper, from raw data to the published display item ([start here](reproducibility/QUICKSTART.md))
+- **Thoroughly Tested**: <!-- stat:test_functions -->17,000+<!-- /stat --> test functions across unit, integration, GUI, and self-hosted GPU suites
 
 ---
 
@@ -149,7 +151,7 @@ End-to-end walkthroughs of every primary BFS2 workflow — pick one and follow i
 
 **Modality-specific training recipes**
 
-All ten recipes include portable synthetic datasets, ready-to-use file lists and parameter CSVs. Run `bfs examples prepare bfs-examples`, then `bfs examples dry-run bfs-examples` to execute and verify their CPU exercises. See the [example instructions](docs/workflows/training/index.md#run-the-follow-along-examples) for expected outputs and model stages that are not run.
+All <!-- stat:recipes -->10<!-- /stat --> recipes include portable synthetic datasets, ready-to-use file lists and parameter CSVs. Run `bfs examples prepare bfs-examples`, then `bfs examples dry-run bfs-examples` to execute and verify their CPU exercises. See the [example instructions](docs/workflows/training/index.md#run-the-follow-along-examples) for expected outputs and model stages that are not run.
 
 | Recipe | Markdown | Rendered HTML |
 |---|---|---|
@@ -223,7 +225,7 @@ More examples, including tracking and the REST service:
 |---------|--------|-------|
 | 3.13 | Recommended | Best balance of features and stability; the only version CI tests against |
 | 3.14 | Supported | Latest Python features |
-| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.15.0 ships `cp314t` wheels. Where PyPI has no `cp314t` wheel, the installer pre-installs a prebuilt one instead of source-building. On **Windows and Linux (x86-64)**: `pylibCZIrw`, `opencv-python-headless`, `centrosome`, `zstandard`, `duckdb`, `numcodecs`, and PySide6 6.11.2 for the napari viewer (`shiboken6` + `PySide6_Essentials`, source-built for `cp314t`, since Qt for Python publishes only abi3 wheels). **Windows only**: `pywin32`, `mahotas`. TensorRT 11.4 and triton-windows 3.9 have no prebuilt `cp314t` wheels yet, so the installer skips them with a warning and 3.14t segments without TensorRT. `cupy-cuda13x` 14.2+ ships `cp314t` wheels and installs from PyPI. On other architectures the napari GUI layer is unavailable on 3.14t, so use 3.13 for GUI work there. Some of these packages have not declared free-threading safety yet, so CPython re-enables the GIL when they are imported. |
+| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.15.0 and `cupy-cuda13x` 14.2+ ship `cp314t` wheels on PyPI. Where PyPI has no `cp314t` wheel, the installer pre-installs a prebuilt, SHA256-pinned one instead of source-building. On **Windows and Linux (x86-64)**: `pylibCZIrw`, `opencv-python-headless`, `centrosome`, `zstandard`, `duckdb`, `google-crc32c`, the TensorRT 11.4 Python bindings, and PySide6 6.12.0 for the napari viewer (`shiboken6` + `PySide6_Essentials`, source-built for `cp314t`, since Qt for Python publishes only abi3 wheels). **Windows only**: `pywin32`, `mahotas`, `triton-windows` 3.9. On other architectures the napari GUI layer and TensorRT are unavailable on 3.14t, so use 3.13 there. Some of these packages have not declared free-threading safety yet, so CPython re-enables the GIL when they are imported. |
 
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
@@ -243,7 +245,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 ### Preprocessing Pipeline
 
 **Denoising** (Cellpose 3)
-- Dynamic or constant intensity rescaling, with an optional dynamic baseline that follows drift from a reference timepoint
+- Self-calibrated intensity recast by default (`denoise_method=selfcal`: measured once per position and held across timepoints; `selfcal_reference_tp` pins the timepoint it is measured on), or dynamic or constant rescaling, with an optional dynamic baseline that follows drift from a reference timepoint
 - Cross-project normalisation: `bfs denoise_profile` samples a file list, a scene range or several project roots and matches the denoise constants across them (`denoise_profile_*` parameters)
 - TensorRT inference (`denoise_use_tensorrt`, default on), and an optional GPU tiler (`denoise_gpu_tiler`, default off) that moves Cellpose's tiling and averaging off the CPU
 - Multi-channel support
@@ -270,6 +272,8 @@ The installer uses `uv` which automatically downloads and manages Python version
 - CytoDL-trained MONAI DynUNet models
 - TensorRT (`label_free_backend=tensorrt`, the default) and PyTorch inference backends. An engine is used only after it matches PyTorch in a verification pass
 - Per-channel rescaling with configurable min/max
+- Input resampled along z to the spacing the model was trained at (`lf_model_voxel_z_um`), and the prediction resampled back
+- Temporal context (`lf_temporal_context`): the model takes the brightfield frames on each side of a timepoint as extra input channels; it must match the checkpoint (`bfs train_labelfree --temporal-context`)
 - Virtual channels (C2: nuclei, C3: cell) available throughout pipeline
 
 ### Segmentation
@@ -282,7 +286,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 - Mask TIFFs past 4 GiB are written as BigTIFF
 - ROI detection time limit (`seg_roi_timeout`, `seg_skip_roi_if_slow`) in both the in-RAM and out-of-core paths; `seg_roi_extend_dim_edges` reproduces the ROI of runs made before 2.37.2
 - Nucleus/cell boundary harmonization (`seg_boundary_mode`: `none`, `shave`, `reassign`, or `expand_cells`, which grows each cell to contain its matched nucleus; out-of-core runs support `none` and `expand_cells`)
-- Custom model support with TensorRT compilation
+- Custom model support with TensorRT compilation; `seg_model_nuc` and `seg_model_cyto` also take an `https://`, `http://` or `s3://` URL of a weights file, downloaded once, checked against an optional `#sha256=` and cached
 - TensorRT engines that match PyTorch: reduced-precision engines keep norms, softmax and GELU in fp32, and `seg_tensorrt_exact` (default off) builds the dino models as an fp32 engine with fp16 attention, whose object counts match PyTorch fp32 on dim raw stacks (about +69% segmentation time for cpdino, +23% for cpdino-vitb). `seg_use_bfloat16` defaults off so PyTorch inference matches TensorRT
 - ROI detection with configurable channel selection (including label-free channels)
 - Brightfield-excluded max projection for ROI bounding box
@@ -305,10 +309,8 @@ The installer uses `uv` which automatically downloads and manages Python version
 
 ### Tracking
 
-**Multi-Method Tracking**
-- Overlap-based tracking
-- Hungarian algorithm matching
-- Hybrid approach (recommended)
+**Frame Linking**
+- Hungarian assignment on an overlap + distance cost (`track_method=overlap`; `hungarian` and `hybrid` are older names for the same matcher)
 - Physical-unit distance metrics (micrometers)
 
 **Advanced Capabilities**
@@ -340,6 +342,10 @@ The installer uses `uv` which automatically downloads and manages Python version
 - Type 2: Colocalization (Pearson, Manders, Costes, RWC); Costes refuses a float source image, so leave `cp_enable_costes` off for float sources
 - Type 3: Multi-mask (Neighbors, Overlap)
 
+**Image Embeddings and Plate Columns**
+- Self-supervised embeddings as extra feature columns (`emb_enabled`): DINOv2 per field of view or per object, and CellDINO-3D per segmented 3-D object (`celldino3d` extra); `bfs models fetch-embedding <name>` downloads a model
+- Cell Painting plates: `feat_plate_metadata_csv` adds `Metadata_Source/Batch/Plate/Well/Site` and perturbation columns to every object row
+
 **GPU Acceleration**
 - CuPy 14.2+ (`cupy-cuda13x`) with CUDA 13.x optimized measurements
 - Custom CUDA kernels for GLCM texture computation
@@ -353,10 +359,17 @@ The installer uses `uv` which automatically downloads and manages Python version
 - Train on extracted features: scikit-learn models (RF, SVM, gradient boosting)
   on CPU, cuML RandomForest on Linux GPUs, or a CuPy-backed Ridge classifier
   (scikit-learn 1.8+ Array API) on Windows and Linux
-- Cross-validation, per-class diagnostics, and HTML training reports
+- Cross-validation grouped by scene, per-class diagnostics, a ranked feature-importance CSV, and HTML training reports
+- `bfs classifier-benchmark` scores feature sets (GPU features, CellProfiler, embeddings, or unions of them) head to head on the same annotations, with train-fraction subsampling for label-efficiency curves ([mitotic benchmark](docs/workflows/mitotic-classifier-benchmark.md))
 - Batch prediction writes `classification/predictions.csv`, which the `classify`
   stage runs before tracking so phenotypes are available for track splitting —
   and which `bfs train` can read for class-aware training-slice sampling
+
+### Profiling (Cell Painting Plates)
+
+- `bfs profile`, or the `profiling` stage of `bfs batch`, turns a plate project's feature table into well-level profiles and scores perturbation retrieval (mean average precision across batches, well positions and shared targets)
+- Sphering, MAD and Harmony corrections, UMAP/t-SNE maps of the profiles; needs the `profiling` extra (Harmony is in the separate `harmony` extra because harmonypy is GPL-3.0)
+- See [Cell Painting Plates](docs/workflows/cell-painting-plates.md)
 
 ### Postprocessing
 
@@ -408,7 +421,7 @@ See the **[Data Viewer guide](docs/data-viewer.md)** for the walkthrough: data-t
 - **[Code Signing and SmartScreen](docs/code-signing.md)** - Why Windows may block the installer, and how to unblock it
 - **[Troubleshooting](docs/troubleshooting.md)** - Common install and runtime problems
 - **[CLI Reference](docs/cli.md)** - Every command, and every CSV key callable from direct CLI
-- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 800+ parameters explained (auto-generated)
+- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All <!-- stat:params -->800+<!-- /stat --> parameters explained (auto-generated)
 - **[Pipeline Tuning](docs/pipeline-tuning.md)** - Grid-search tuning with `bfs tune`
 - **[Performance Benchmark](docs/performance-benchmark.md)** - Measured speed/VRAM vs the Cellpose default config
 - **[Docker & Beaker Guide](docs/docker-beaker.md)** - Run on local Docker or AI2 Beaker H100 clusters
@@ -417,10 +430,15 @@ See the **[Data Viewer guide](docs/data-viewer.md)** for the walkthrough: data-t
 - **[Fine-Tuning Label-free Models (Nuclei)](docs/workflows/training/labelfree-finetune-nuclei.md)** and **[(Cell)](docs/workflows/training/labelfree-finetune-cell.md)** - Train brightfield-to-fluorescence models with `bfs train_labelfree`
 - **[Membrane Boundary Annotation](docs/membrane-boundary-review.md)** - Shared raw/restored membrane-point review in napari
 - **[Nellie Structure Tuning](docs/nellie_structure_tuning.md)** - Detailed guidance for improving structure segmentation quality and runtime
-- **[Plugin System](docs/PLUGINS.md)** - Write custom postprocessing plugins (7 built-in plugins)
+- **[Plugin System](docs/PLUGINS.md)** - Write custom postprocessing plugins (<!-- stat:plugins -->7<!-- /stat --> built-in plugins)
 - **[Training Recipes](docs/workflows/training/index.md)** - Modality-specific recipes with runnable example datasets
 - **[Data Viewer Guide](docs/data-viewer.md)** - Interactive track analysis + napari fusion dashboard
 - **[Analytics](docs/workflows/analytics.md)** - Cross-run feature catalog and training-set export
+- **[Cell Painting Plates](docs/workflows/cell-painting-plates.md)** - Plate schema, 2-D and z-stack plate loaders, embeddings and profiling
+- **[CellDINO-3D Embeddings](docs/workflows/celldino3d-embeddings.md)** - One embedding vector per segmented 3-D object
+- **[Mitotic Classifier Benchmark](docs/workflows/mitotic-classifier-benchmark.md)** - Feature sets compared head to head on mitotic annotations
+- **[Reproducing the BFS Paper](reproducibility/QUICKSTART.md)** - Every figure and table, from raw data to the published item
+- **[Changelog](docs/CHANGELOG.md)** - What changed in each release
 - **[Testing Guide](docs/TESTING.md)** - For contributors and developers
 - **[Environment Setup](docs/environment-setup.md)** - Dual environment configuration
 
@@ -620,6 +638,16 @@ bfs examples prepare bfs-examples
 # Export tracks to geff for luxar, and check splat fits per nucleus
 bfs luxar_tracks path/to/tracking_data.json tracks.geff --voxel-xy-um 0.145 --voxel-z-um 0.145
 bfs luxar_qc --help
+
+# Cell Painting plates: well-level profiles and retrieval scores from a project's feature table
+bfs profile /analysis/plate_001
+
+# Compare feature sets head to head on one set of annotations
+bfs classifier-benchmark --help
+
+# Batch-effect QC report across scenes or projects, and the interactive Data Viewer
+bfs qc_report --help
+bfs data_viewer --help
 
 # Query project outputs (tables are named by run id)
 bfs query project/ --sql "SELECT * FROM run_001 LIMIT 10"
@@ -856,18 +884,23 @@ BFS/
 │   ├── recipe_library/       # Recipes shipped with BFS2, bound to example datasets
 │   ├── postprocessing/       # OME-Zarr conversion, manifest generation
 │   ├── preprocessing/        # Denoise, black ref, z-atten, label-free prediction
-│   ├── segmentation/         # Cellpose 4, out-of-core 3-D, Nellie/MegaSeg structure, ROI detection
+│   ├── profiling/            # Cell Painting profiles and retrieval scoring (bfs profile)
+│   ├── segmentation/         # Cellpose 4, out-of-core 3-D, Nellie/MegaSeg/SubCellSeg structure, ROI detection
 │   ├── service/              # FastAPI REST service layer (optional)
-│   ├── tracking/             # Nucleus tracking (overlap, Hungarian, hybrid), corrective passes
+│   ├── tools/                # Workflow tools (file lists from issues, channel alignment, label-free training wrappers)
+│   ├── tracking/             # Nucleus tracking (overlap + distance Hungarian matcher), corrective passes
 │   ├── training/             # Cellpose + label-free model fine-tuning
 │   ├── tuning/               # Grid-search parameter tuning (bfs tune)
 │   ├── types/                # Typed request/result dataclasses
 │   ├── ui/assistant/         # Claude assistant (session, bfs_* MCP tools, CLI router)
+│   ├── ui/dashboard/         # Data Viewer (Plotly Dash)
 │   ├── ui/streamlit_app/     # Streamlit GUI (multi-page app)
 │   ├── utils/                # GPU scheduler, checkpoints, logging
 │   └── visualization/        # Napari integration, luxar/geff track export
-├── tests/                     # Test suite (13,000+ test functions across 700+ files)
+├── tests/                     # Test suite (unit, integration, GUI, GPU)
 ├── docs/                      # MkDocs documentation (auto-generated param guide)
+├── reproducibility/           # Guides and scripts that reproduce the BFS paper's figures and tables
+├── install/                   # Installer source, install scripts, environment and requirements files
 ├── scripts/                   # Dev utilities (sync_deps.py, gen_param_docs.py, ...)
 ├── Dockerfile                 # GPU Docker image with the models bundle baked in (multi-stage, CUDA 13.x)
 ├── docker-compose.yml         # Local multi-GPU batch processing
@@ -884,7 +917,7 @@ We welcome contributions! Please see [CONTRIBUTING.md](docs/contributing.md) for
 
 **Quick Contribution Workflow:**
 1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/amazing-feature`
+2. Create a branch named `<type>/<short-description>`: `git checkout -b feat/amazing-feature`
 3. Make your changes with tests
 4. Run tests: `pytest tests/ --cov=bfs2`
 5. Submit a pull request
@@ -932,7 +965,7 @@ pytest -m gui           # GUI tests
 ```
 
 **Test Statistics:**
-- **Total Tests**: 13,000+ test functions across 700+ files
+- **Total Tests**: <!-- stat:test_functions -->17,000+<!-- /stat --> test functions across <!-- stat:test_files -->800+<!-- /stat --> files
 - **Test Markers**: `unit`, `integration`, `gpu`, `slow`, `gui`, `requires_cellpose`, `requires_data`
 - **CI/CD**: Multi-OS (Ubuntu, Windows), Python 3.13; `ruff` and a **blocking** `mypy` gate
 - **GPU tests**: the `gpu` / `requires_cellpose` suites are deselected on GitHub-hosted runners (no NVIDIA GPU) and run on optional self-hosted runners via `.github/workflows/gpu-tests.yml` — a signal, not a required check
@@ -946,15 +979,17 @@ See [TESTING.md](docs/TESTING.md) for detailed testing documentation.
 
 If you use BFS2 in your research, please cite:
 
+<!-- x-release-please-start-version -->
 ```bibtex
 @software{bfs2,
   author = {Thirstrup, Derek},
   title = {BFS2: Bioimage Feature Suite 2},
   year = {2026},
-  version = {2.38.0},
+  version = {2.44.3},
   url = {https://github.com/AllenCell/biofile-segmentation}
 }
 ```
+<!-- x-release-please-end -->
 
 **Cellpose Citations:**
 
@@ -1023,20 +1058,22 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 
 ## Roadmap
 
-### Current Version (v2.38.0)
+### Current Version (v2.44.3) <!-- x-release-please-version -->
 
 Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the history of each release.
 
 **Architecture and contracts**
 - Typed request/result pattern throughout
 - GUI-to-headless parity: every GUI setting is saved to `processing_parameters.csv` and read back by the CLI, and GUI stages run from the Pipeline page read the saved parameters
-- 800+ registered parameters, with the parameter guide auto-generated from the canonical schema
+- <!-- stat:params -->800+<!-- /stat --> registered parameters, with the parameter guide auto-generated from the canonical schema
 - Blocking `mypy` gate in CI with no per-module overrides; 16 of 18 error codes enabled (only `annotation-unchecked` and `import-untyped` stay off)
 
 **GUI and assistant**
 - Claude assistant in the GUI that inspects data, sets up and tunes each page, and runs the pipeline, with per-setting Undo (v2.35); it drives the app by pressing the pages' own buttons, checks a run's setup before starting it, and names the model that answered (v2.37)
+- The assistant sets page widgets and presses most buttons (v2.40), counts tracks, reads plugin output tables and applies any tracking profile by name (v2.42)
 - Shipped recipes carry reviewed assistant guidance, and `bfs memory export/merge` moves the assistant's memory between workstations (v2.38)
-- Full lineage tree view in the Data Viewer (v2.38)
+- Data Viewer: full lineage tree view (v2.38), objects for projects without tracking (v2.39), and view modes by data type, curve fits, plate maps, batch-effect QC and assistant analysis (v2.42)
+- Embedding parameters, a feature-family picker and the classifier benchmark in the GUI (v2.40)
 - Native Browse dialogs that start in the project folders; segment jobs survive leaving the page (v2.37.2)
 - Brand theme, shared UI kit and redesigned pages; Home actions and workflow-guide discovery; an Examples page for the example packs (v2.34-v2.35)
 - Stage runs as background jobs that survive a page reload or a closed tab, with sidebar job notices (v2.33)
@@ -1045,27 +1082,33 @@ Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) fo
 **Processing**
 - Dual environment support (CP3 for denoising + CP4 for segmentation)
 - Translation-equivariant Cellpose segmentation, on by default (`seg_tile_grid=anchored`, v2.36)
-- Cross-project denoise normalisation (`bfs denoise_profile`, matched constants, dynamic baseline) (v2.35)
-- Label-free prediction (brightfield-to-fluorescence) with PyTorch and TensorRT backends
-- Structure segmentation with Nellie or MegaSeg, masks per input and engine, per-object structure features, and Nellie organelle tracking (v2.35)
+- Cross-project denoise normalisation (`bfs denoise_profile`, matched constants, dynamic baseline) (v2.35); `selfcal_reference_tp` pins the timepoint the self-calibrated recast is measured on (v2.41)
+- Label-free prediction (brightfield-to-fluorescence) with PyTorch and TensorRT backends; input resampled to the model's z spacing and temporal context from neighbouring timepoints (`lf_temporal_context`) (v2.43)
+- Structure segmentation with Nellie, MegaSeg or SubCellSeg (v2.44), masks per input and engine, per-object structure features, and Nellie organelle tracking (v2.35)
 - `expand_cells` boundary mode for nucleus/cell harmonization (v2.35)
 - Tracking: learned division veto, seeded merge-split, fragment rejoin and bead filtering with stage-drift fiducials, all planned from one pass and applied in one re-track (v2.35)
-- Tracking profiles: the lattice profile applied automatically to lattice light-sheet data (v2.37), and a `mouse_organoid` profile with mitotic resplit and a curated lineage override (v2.38)
+- Tracking profiles: the lattice profile applied automatically to lattice light-sheet data (v2.37), also for remote CZI, OME-TIFF and OME-Zarr inputs (v2.42), and a `mouse_organoid` profile with mitotic resplit and a curated lineage override (v2.38)
 - Segmentation: Cellpose batch fitted to GPU memory, out-of-core RAM budget sized from available RAM, fragment merge streamed over z-slabs and out of core, opt-in mitotic mask correction for strongly anisotropic nuclei, BigTIFF masks past 4 GiB (v2.38)
 - TensorRT engine builds that fit 8 GB GPUs, and a replayed timing cache so a rebuilt engine reproduces its output (v2.37-v2.38)
+- TensorRT segmentation engines that match PyTorch, with an exact mode for the dino models (`seg_tensorrt_exact`); `seg_use_bfloat16` defaults off (v2.39)
+- Custom Cellpose weights from a URL, verified and cached (v2.42)
 - Dual-GPU support with per-stage device selection and concurrent nuclei/cell inference
 - ROI detection with configurable channel selection (including label-free channels)
-- Feature extraction with cp_measure integration and CUDA kernels for texture/granularity
+- Feature extraction with cp_measure integration and CUDA kernels for texture/granularity; exact 3D GPU ConvexArea, Solidity and FilledArea (v2.40); GPU Costes colocalization agrees with cp_measure 0.3 (the dependency stays below 0.3 for now) and refuses float source images with an actionable message (v2.39)
+- Cell Painting plates: plate schema on every object row, 2-D images through every stage, DINOv2 embedding features and a profiling stage (`bfs profile`) (v2.40)
+- CellDINO-3D embeddings per 3-D object, and a classifier benchmark with scene-grouped cross-validation, a ranked importance CSV (v2.40) and train-fraction subsampling for label-efficiency curves (v2.41)
 
 **Running at scale**
 - Streaming preprocessing, features, classification and OME-Zarr conversion for 100+ gigavoxel volumes; out-of-core 3-D segmentation (1.06 Tvox measured on one H200) and tracking (1 Tvox frames, a million nuclei per frame) (v2.35)
 - Headless batch processing with per-file timepoint clamping; `bfs run` builds the file list and runs the batch in one step
 - Preemption-safe checkpoint system for fault-tolerant batch processing
 - One self-contained Docker GPU image (`bfs2-gpu`) with TensorRT in both environments, a persistent engine cache, and the models, dinov3 and classifiers baked in (v2.37-v2.38); runs on AI Hub `ai1` Beaker clusters and on R580-series driver hosts (v2.38)
+- Every host-RAM budget sized from the container's memory limit (v2.40)
 - S3/cloud storage support via fsspec (ND2, CZI, OME-Zarr); `s3://` and `http(s)` CZI reads need no GPL extra (v2.35)
 - OME-Zarr postprocessing with auto-discovery of all output folders, chunks sized for reading, plus YAML/CSV manifests
 - Grid-search parameter tuning (`bfs tune`) and config validation before a real run
-- PyTorch 2.14.1, torch-tensorrt 2.14 and TensorRT 11.1 (v2.35)
+- PyTorch 2.15.0 (`cu134`, the only GPU build; R580+ drivers) and TensorRT 11.4 (v2.39). torch-tensorrt is not installed until a release supports torch 2.15; label-free TensorRT builds its engines with BFS2's own ONNX/TensorRT builder
+- One prebuilt `cp314t` wheel set for free-threaded Python 3.14t, including the TensorRT 11.4 bindings (v2.40)
 
 **Models and data**
 - Cellpose fine-tuning (`bfs train`) with class-aware sampling, slice/volumetric evaluation, and learning-curve sweeps; sparse slices, staged crops and a `--planes` list, and flow targets that no longer leak across touching nuclei (v2.38)
@@ -1073,6 +1116,7 @@ Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) fo
 - Shared membrane-boundary annotation in napari (`bfs review-membranes`) (v2.38)
 - Label-free model training and checkpoint selection (`bfs train_labelfree`, `bfs train_labelfree_select`)
 - Training recipes with runnable example datasets (`bfs examples`) and recipes bound to their example data (`bfs recipes`) (v2.34-v2.35)
+- Recipe library: <!-- stat:recipes -->10<!-- /stat --> recipes bound to public example datasets, <!-- stat:recipes_validated -->4<!-- /stat --> validated by full runs on that data and <!-- stat:recipes_draft -->6<!-- /stat --> drafts; recipes carry the `plugins` stage and each plugin's own settings (v2.39), a full file list, named examples and assistant guidance to run them (v2.42)
 - Broad microscope-format coverage through the bioio plugin ecosystem; see `bfs formats`
 - Per-plane acquisition-time profiling (`bfs profile-timing`): the measured interval, not the nominal one
 - Track export to geff for luxar, with a per-nucleus splat-fit check (v2.35)
@@ -1080,19 +1124,12 @@ Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) fo
 - Interactive Data Viewer (Plotly Dash + napari fusion)
 
 **Project**
-- Plugin system for custom postprocessing analyses (7 built-ins)
+- Plugin system for custom postprocessing analyses (<!-- stat:plugins -->7<!-- /stat --> built-ins); Cell Sorting Kinetics assigns populations from channel intensities and reads BFS feature tables (v2.42)
+- Reproducibility guides for the BFS paper: main Figures 1-7 and every supplementary figure and table, from raw data to the published item (`reproducibility/`, v2.44)
 - Reproducible GPU performance benchmark harness with published reference results, and a BFS vs HOCT tracking benchmark on Cell Tracking Challenge data
 - Third-party licence notices shipped with every install, kept in step with the Windows lock automatically
 - Bidirectional AllenCell mirror; see [AllenCell Mirror](docs/allencell-mirror.md)
-- 13,000+ test functions with CI on Linux and Windows (Python 3.13), plus optional self-hosted GPU runs; gitleaks secret scanning (v2.37)
-
-### Since v2.38.0 (on main, not yet released)
-
-- TensorRT segmentation engines that match PyTorch, with an exact mode for the dino models (`seg_tensorrt_exact`); `seg_use_bfloat16` defaults off
-- PyTorch 2.15.0 (`cu134`, the only GPU build; R580+ drivers) and TensorRT 11.4. torch-tensorrt is not installed until a release supports torch 2.15; label-free TensorRT builds its engines with BFS2's own ONNX/TensorRT builder
-- Recipe library: eight recipes bound to public example datasets, seven validated by full runs on that data, and recipes now carry the `plugins` stage and each plugin's own settings
-- GPU Costes colocalization agrees with cp_measure 0.3 (the dependency stays below 0.3 for now) and refuses float source images with an actionable message
-- Data Viewer opens untracked projects on objects instead of empty track plots
+- <!-- stat:test_functions -->17,000+<!-- /stat --> test functions with CI on Linux and Windows (Python 3.13), plus optional self-hosted GPU runs; gitleaks secret scanning (v2.37)
 
 ### Planned Features
 - PyPI publishing
