@@ -105,7 +105,7 @@ When GUI parity matters, use `bfs batch` or pass `--params-csv`. Direct standalo
 - **[Data Viewer](data-viewer.md)** - Interactive per-track analysis linked to napari
 - **[Cell Painting Plates](workflows/cell-painting-plates.md)** - Plate schema, plate loaders, embeddings and profiling
 - **[CLI Usage](cli.md)** - Complete command-line reference and parity notes
-- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Auto-generated reference for all <!-- stat:params -->800+<!-- /stat --> parameters
+- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Auto-generated reference for all <!-- stat:params -->900+<!-- /stat --> parameters
 - **[Nellie Structure Tuning](nellie_structure_tuning.md)** - Structure/organelle segmentation tuning
 - **[Plugin System](PLUGINS.md)** - Custom postprocessing plugins
 - **[Troubleshooting](troubleshooting.md)** - Common issues and solutions

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,6 +18,7 @@ from bfs2.training.labelfree_trainer import (
     _chunk_coords,
     _random_patch,
     _random_tile_starts,
+    _set_msssim_warmup,
     _should_early_stop,
     _snapshot_name,
     _split_pairs,
@@ -471,7 +474,7 @@ def test_build_loss_msssim_weight_respected_on_zscored_data():
 @pytest.mark.unit
 def test_l1_msssim_weight_warmup_ramps():
     """set_warmup_steps ramps the effective SSIM weight 0 -> target over the warmup window."""
-    torch = pytest.importorskip("torch")
+    pytest.importorskip("torch")
     pytest.importorskip("monai")
     from bfs2.training.labelfree_trainer import _make_l1_msssim_loss
 
@@ -479,16 +482,113 @@ def test_l1_msssim_weight_warmup_ramps():
     assert loss.current_weight() == pytest.approx(0.4)  # no warmup -> constant
     loss.set_warmup_steps(4)
     loss.train()
-    gen = torch.Generator().manual_seed(0)
-    t = torch.randn(1, 1, 16, 16, 16, generator=gen)
-    p = t + 0.2 * torch.randn(1, 1, 16, 16, 16, generator=gen)
     weights = [loss.current_weight()]  # step 0 -> 0.0
     for _ in range(4):
-        loss(p, t)  # each training forward advances the warmup counter
+        loss.advance_warmup()  # the trainer counts each training batch
         weights.append(loss.current_weight())
     assert weights[0] == pytest.approx(0.0)
     assert weights == sorted(weights)  # monotonically increasing
     assert weights[-1] == pytest.approx(0.4)  # reaches target after warmup_steps
+
+
+@pytest.mark.unit
+def test_l1_msssim_scores_evaluation_at_the_full_weight():
+    """The warm-up is a training schedule. In eval mode the loss scores with the full SSIM weight, so a held-out loss
+    inside the warm-up compares with one after it."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    from bfs2.training.labelfree_trainer import _make_l1_msssim_loss
+
+    gen = torch.Generator().manual_seed(0)
+    t = torch.randn(1, 1, 16, 16, 16, generator=gen)
+    p = t + 0.2 * torch.randn(1, 1, 16, 16, 16, generator=gen)
+    full = float(_make_l1_msssim_loss(0.4)(p, t))  # no warm-up: the full weight
+
+    loss = _make_l1_msssim_loss(0.4)
+    loss.set_warmup_steps(4)
+    loss.train()
+    loss(p, t)
+    loss.advance_warmup()  # one training batch: a quarter of the way up
+    assert loss.current_weight() == pytest.approx(0.1)
+
+    loss.eval()
+    assert loss.current_weight() == pytest.approx(0.4)
+    assert [float(loss(p, t)) for _ in range(3)] == [pytest.approx(full)] * 3
+    loss.train()
+    assert loss.current_weight() == pytest.approx(0.1)  # training resumes where it stood
+
+
+@pytest.mark.unit
+def test_l1_msssim_warmup_counts_a_batch_once_however_many_heads_score_it():
+    """Deep supervision calls the loss once per output head. Counted per call, a three-head model would finish the
+    ramp in a third of the batches it was set to, and the heads of one batch would be scored with different weights."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    from bfs2.training.labelfree_trainer import _deep_supervision_loss, _make_l1_msssim_loss
+
+    gen = torch.Generator().manual_seed(0)
+    t = torch.randn(1, 1, 16, 16, 16, generator=gen)
+    heads = torch.stack([t + s * torch.randn(1, 1, 16, 16, 16, generator=gen) for s in (0.1, 0.2, 0.3)], dim=1)
+
+    loss = _make_l1_msssim_loss(0.4)
+    loss.set_warmup_steps(4)
+    loss.train()
+    for batch in range(4):
+        assert loss.current_weight() == pytest.approx(0.1 * batch)
+        _deep_supervision_loss(heads, t, None, loss)  # three calls of the loss
+        assert loss.current_weight() == pytest.approx(0.1 * batch)  # the same weight for every head
+        loss.advance_warmup()
+    assert loss.current_weight() == pytest.approx(0.4)
+
+
+class _CountingLoss:
+    """What ``_set_msssim_warmup`` needs of the SSIM loss, without torch (CI installs neither torch nor MONAI)."""
+
+    warmup_steps = 0
+
+    def set_warmup_steps(self, n: int) -> None:
+        self.warmup_steps = int(n)
+
+
+@pytest.mark.unit
+def test_set_msssim_warmup_sets_the_length_in_batches_and_returns_the_loss_it_set():
+    plain = _CountingLoss()
+    assert _set_msssim_warmup(plain, 2.0, 32) is plain
+    assert plain.warmup_steps == 64
+
+    wrapper = SimpleNamespace(base=_CountingLoss())  # a footprint term around the SSIM loss
+    assert _set_msssim_warmup(wrapper, 1.5, 32) is wrapper.base
+    assert wrapper.base.warmup_steps == 48
+
+    for epochs in (0.0, None, -1.0):  # no warm-up asked for: nothing is set
+        untouched = _CountingLoss()
+        assert _set_msssim_warmup(untouched, epochs, 32) is None
+        assert untouched.warmup_steps == 0
+    assert _set_msssim_warmup(_CountingLoss(), 0.5, 1) is None  # a warm-up that rounds to no batch
+    assert _set_msssim_warmup(object(), 2.0, 32) is None  # a loss without an SSIM term
+
+
+@pytest.mark.unit
+def test_set_msssim_warmup_reaches_the_ssim_loss_inside_a_footprint_term():
+    """With dice_weight > 0 the loss is the footprint wrapper around the SSIM loss. The warm-up has to be set on the
+    loss inside it; set on the wrapper alone it is silently not applied."""
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+
+    plain = _build_loss(_loss_request("l1_msssim"))
+    assert _set_msssim_warmup(plain, 2.0, 32) is plain
+    assert plain.warmup_steps == 64
+
+    wrapped = _build_loss(_loss_request("l1_msssim", dice_weight=0.5))
+    assert not hasattr(wrapped, "set_warmup_steps")  # the wrapper itself has no warm-up
+    assert _set_msssim_warmup(wrapped, 1.5, 32) is wrapped.base
+    assert wrapped.base.warmup_steps == 48
+    wrapped.eval()  # evaluation mode reaches the SSIM loss through the wrapper
+    assert wrapped.base.training is False and wrapped.base.current_weight() == pytest.approx(wrapped.base.ssim_weight)
+
+    assert _set_msssim_warmup(_build_loss(_loss_request("l1_msssim")), 0.0, 32) is None  # no warm-up asked for
+    assert _set_msssim_warmup(_build_loss(_loss_request("l1_msssim")), 0.5, 1) is None  # one that rounds to no batch
+    assert _set_msssim_warmup(_build_loss(_loss_request("l1")), 2.0, 32) is None  # a loss without an SSIM term
 
 
 @pytest.mark.unit
@@ -1015,7 +1115,8 @@ def test_test_loss_loop_resets_centred_crop_lists_before_iterating_holdout():
     stack's centroids. With ``mitotic_center_pad`` a foreign centroid can miss the held-out
     volume entirely (S9 coordinates inside S11 -> ``crop start ... misses volume``), and even
     when clamped it makes the "best test loss" checkpoint a comparison of foreign crops. Pin
-    the reset to sit between the eval gate and the holdout iteration.
+    the reset to sit between the eval gate and the first held-out loss (the held-out copies and
+    the raw weights are scored after it, through the same ``_held_out_loss``).
     """
     import inspect
 
@@ -1023,9 +1124,13 @@ def test_test_loss_loop_resets_centred_crop_lists_before_iterating_holdout():
 
     src = inspect.getsource(labelfree_trainer.finetune_labelfree)
     gate = src.index("if staging.test_pairs and _do_eval:")
-    holdout = src.index("_StackPrefetcher(staging.test_pairs)", gate)
+    holdout = src.index("_held_out_loss(", gate)
     reset = src.find("_mit_cents, _shal_cents = [], []", gate, holdout)
     assert reset != -1, "test-loss loop iterates the holdout with the training stack's centroid lists"
+    # The loss itself tiles the grid of whatever pairs it is given, and nothing else iterates a held-out set.
+    helper = src[src.index("def _held_out_loss(") : gate]
+    assert "_iter_stack_tiles(stack_in, stack_tgt)" in helper and "_StackPrefetcher(pairs)" in helper
+    assert "_StackPrefetcher(staging.test_pairs)" not in src
 
 
 @pytest.mark.unit
@@ -1089,3 +1194,216 @@ def test_split_pairs_holdout_partly_unmatched_warns(caplog):
     assert [p.stem for p in test] == ["fov01_t0"]
     assert len(train) == 2
     assert "fov99" in caplog.text
+
+
+# --- weights the trainer creates follow --seed -----------------------------------------------------------------
+
+_TINY_DYNUNET = {
+    "_target_": "monai.networks.nets.DynUNet",
+    "spatial_dims": 3,
+    "in_channels": 1,
+    "out_channels": 1,
+    "strides": [1, 2, 2, 2],
+    "kernel_size": [3, 3, 3, 3],
+    "upsample_kernel_size": [2, 2, 2],
+    "filters": [4, 8, 8, 8],
+    "dropout": 0.0,
+    "res_block": True,
+}
+
+
+def _write_tiny_lf_dataset(root, shape):
+    """Four small (input, target) stacks and a base checkpoint for a CPU fine-tune of a few seconds."""
+    import torch
+
+    from bfs2.training.labelfree_arch import reconstruct_backbone
+
+    data = root / "data"
+    data.mkdir()
+    rng = np.random.default_rng(7)
+    for i in range(4):
+        target = rng.random(shape, dtype=np.float32)
+        tifffile.imwrite(str(data / f"v{i}_input.tif"), 0.5 * target + 0.5 * rng.random(shape, dtype=np.float32))
+        tifffile.imwrite(str(data / f"v{i}_target.tif"), target)
+    gen = torch.Generator().manual_seed(11)
+    weights = {
+        f"backbone.{k}": 0.05 * torch.randn(v.shape, generator=gen) if v.is_floating_point() else v
+        for k, v in reconstruct_backbone(dict(_TINY_DYNUNET)).state_dict().items()
+    }
+    hyper_parameters = {
+        "backbone": dict(_TINY_DYNUNET),
+        "inference_args": {"roi_size": [8, 32, 32], "overlap": 0.25, "sw_batch_size": 2, "mode": "gaussian"},
+        "task_heads": {},
+    }
+    torch.save({"state_dict": weights, "hyper_parameters": hyper_parameters}, str(root / "base.ckpt"))
+    return data, root / "base.ckpt"
+
+
+def _tiny_finetune(root, name, data, base_ckpt, monkeypatch, *, seed, **options):
+    """Fine-tune on the CPU for one epoch; return the weights the backbone was created with and the weights saved."""
+    import torch
+
+    from bfs2.training import labelfree_trainer
+    from bfs2.training.labelfree_arch import reconstruct_backbone
+
+    created = {}
+
+    def spy(cfg):
+        backbone = reconstruct_backbone(cfg)
+        created.update({k: v.detach().clone() for k, v in backbone.state_dict().items()})
+        return backbone
+
+    monkeypatch.setattr(labelfree_trainer, "reconstruct_backbone", spy)
+    request = LabelFreeTrainingRequest(
+        dataset_dirs=[data],
+        base_ckpt=base_ckpt,
+        output_dir=root / name,
+        n_epochs=1,
+        batch_size=2,
+        seed=seed,
+        test_split=0.25,
+        use_gpu=False,
+        use_amp=False,
+        torch_compile=False,
+        channels_last=False,
+        gpu_resident_stacks=False,
+        prefetch=False,
+        cnr_gate=False,
+        seg_eval=False,
+        eval_every_n_epochs=1,
+        snapshot_every_n_epochs=0,
+        early_stop_patience=0,
+        **options,
+    )
+    staging = prepare_lf_staging(request, Path(request.output_dir))
+    outcome = labelfree_trainer.finetune_labelfree(request, staging, Path(request.output_dir))
+    (checkpoint,) = Path(outcome.model_path).glob("*.ckpt")
+    saved = torch.load(str(checkpoint), map_location="cpu", weights_only=True)["state_dict"]
+    return created, saved
+
+
+def _same_weights(a, b):
+    import torch
+
+    return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+
+
+@pytest.mark.unit
+def test_seeded_new_weights_repeats_for_a_seed_and_puts_the_global_stream_back():
+    """A module created inside the block gets its weights from the seed; draws after the block are as without it."""
+    torch = pytest.importorskip("torch")
+    from bfs2.training.labelfree_trainer import _seeded_new_weights
+
+    def conv(seed):
+        with _seeded_new_weights(seed):
+            return torch.nn.Conv3d(1, 2, 3).weight.detach().clone()
+
+    assert torch.equal(conv(5), conv(5))
+    assert not torch.equal(conv(5), conv(6))
+
+    state = torch.get_rng_state()
+    try:
+        torch.manual_seed(1)
+        expected = torch.rand(4)
+        torch.manual_seed(1)
+        conv(5)
+        assert torch.equal(torch.rand(4), expected)
+        torch.manual_seed(1)
+        with pytest.raises(RuntimeError, match="stop"), _seeded_new_weights(5):
+            raise RuntimeError("stop")
+        assert torch.equal(torch.rand(4), expected)
+    finally:
+        torch.set_rng_state(state)
+
+
+@pytest.mark.unit
+def test_seeded_new_weights_keeps_a_second_thread_out_until_the_first_is_done():
+    """Candidates of `bfs train_labelfree_select` train on threads of one process and share the generator."""
+    torch = pytest.importorskip("torch")
+    import threading
+
+    from bfs2.training.labelfree_trainer import _seeded_new_weights
+
+    with _seeded_new_weights(5):
+        expected = torch.nn.Conv3d(1, 2, 3).weight.detach().clone()
+    first_inside, second_inside, first_built = threading.Event(), threading.Event(), threading.Event()
+
+    def second():
+        first_inside.wait(5)
+        with _seeded_new_weights(6):
+            second_inside.set()
+            first_built.wait(5)
+            torch.nn.Conv3d(1, 2, 3)
+
+    thread = threading.Thread(target=second)
+    thread.start()
+    with _seeded_new_weights(5):
+        first_inside.set()
+        second_inside.wait(0.3)  # set at once if the second thread can get in and reseed the generator
+        built = torch.nn.Conv3d(1, 2, 3).weight.detach().clone()
+        first_built.set()
+    thread.join(10)
+
+    assert torch.equal(built, expected)
+    assert second_inside.is_set()
+
+
+@pytest.mark.unit
+def test_finetune_labelfree_creates_its_modules_with_the_generator_held():
+    """Creating a module draws from the generator the seeded blocks use, so each one is created with it held."""
+    import ast
+    import inspect
+    import textwrap
+
+    from bfs2.training import labelfree_trainer
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(labelfree_trainer.finetune_labelfree)))
+    held = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.With):
+            continue
+        managers = " ".join(ast.unparse(item.context_expr) for item in node.items)
+        if "_seeded_new_weights(" in managers or "_NEW_WEIGHTS_LOCK" in managers:
+            held |= {ast.unparse(call.func) for call in ast.walk(node) if isinstance(call, ast.Call)}
+
+    assert {"reconstruct_backbone", "PatchDiscriminator3D", "build_perceptual_loss"} <= held
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["deep_supervision", "from_scratch"])
+def test_finetune_labelfree_creates_the_same_weights_for_the_same_seed(tmp_path, monkeypatch, case):
+    """The weights a run creates and does not load (deep-supervision heads, a from-scratch model) follow --seed.
+
+    They came from PyTorch's process-wide generator, which starts differently in every process: two runs of one
+    command began from different weights and ended with different models.
+    """
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    pytest.importorskip("hydra")
+    data, base_ckpt = _write_tiny_lf_dataset(tmp_path, (16, 48, 48))
+    options = {"deep_supervision": True, "deep_supr_num": 2} if case == "deep_supervision" else {"from_scratch": True}
+
+    first, first_saved = _tiny_finetune(tmp_path, "first", data, base_ckpt, monkeypatch, seed=3, **options)
+    again, again_saved = _tiny_finetune(tmp_path, "again", data, base_ckpt, monkeypatch, seed=3, **options)
+    other, _ = _tiny_finetune(tmp_path, "other", data, base_ckpt, monkeypatch, seed=4, **options)
+
+    not_loaded = [k for k in first if case == "from_scratch" or "deep_supervision_heads" in k]
+    assert not_loaded
+    assert _same_weights(first, again)
+    assert any(not (first[k] == other[k]).all() for k in not_loaded)
+    assert _same_weights(first_saved, again_saved)
+
+
+@pytest.mark.integration
+def test_finetune_labelfree_with_a_critic_repeats_from_its_seed(tmp_path, monkeypatch):
+    """The texture critic is created on the first batch; its weights follow --seed too."""
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    pytest.importorskip("hydra")
+    data, base_ckpt = _write_tiny_lf_dataset(tmp_path, (32, 64, 64))  # the critic needs a 32 x 64 x 64 tile
+    options = {"adv_weight": 0.05, "roi_size": (32, 64, 64)}
+
+    _, first_saved = _tiny_finetune(tmp_path, "first", data, base_ckpt, monkeypatch, seed=3, **options)
+    _, again_saved = _tiny_finetune(tmp_path, "again", data, base_ckpt, monkeypatch, seed=3, **options)
+
+    assert _same_weights(first_saved, again_saved)
