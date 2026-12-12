@@ -102,6 +102,17 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     parts += ["--aug-flip", str(request.aug_flip)]
     parts += ["--aug-rot90", str(request.aug_rot90)]
     parts += ["--aug-noise-std", str(request.aug_noise_std)]
+    # Simulated dim transmitted light, held-out copies and the EMA: replayed only when used, so a run without them
+    # keeps its exact line.
+    if request.noise_aug:
+        parts += ["--noise-aug", "True", "--noise-aug-prob", str(request.noise_aug_prob)]
+        parts += ["--noise-aug-f-range", _q(f"{request.noise_aug_f_range[0]},{request.noise_aug_f_range[1]}")]
+        parts += ["--noise-aug-camera", _q(",".join(str(v) for v in request.noise_aug_camera))]
+        parts += ["--noise-aug-native-dirs", _q(",".join(str(d) for d in request.noise_aug_native_dirs))]
+    if request.holdout_copy_dirs:
+        parts += ["--holdout-copy-dirs", _q(",".join(str(d) for d in request.holdout_copy_dirs))]
+    if request.ema_decay:
+        parts += ["--ema-decay", str(request.ema_decay)]
 
     # --- LR schedule. ---
     parts += ["--lr-schedule", _q(request.lr_schedule)]

@@ -75,6 +75,20 @@ def test_select_folders_raw_vs_preprocessed(tmp_path):
 
 
 @pytest.mark.unit
+def test_a_project_that_has_run_label_free_still_pairs_brightfield_with_fluorescence(tmp_path):
+    """The label-free stage's output folder sorts before Raw_Crop and carries no correction: it is not the input."""
+    proj = _make_project(tmp_path / "proj")
+    for name in ("LabelFree_Crop", "LabelFree"):
+        scene = proj / "preprocessed" / name / "exp_S0"
+        scene.mkdir(parents=True)
+        tifffile.imwrite(str(scene / "exp_S0_C4_T0001.tif"), np.ones((4, 8, 8), np.uint16))
+    assert select_input_folder(proj).name == "Raw_Crop"
+    assert select_target_folder(proj, "raw").name == "Raw_Crop"
+    pairs = discover_project_pairs(proj, compartment="nuclei", fl_source="preprocessed")
+    assert len(pairs) == 3 and all(p.input_path.parent.parent.name == "Raw_Crop" for p in pairs)
+
+
+@pytest.mark.unit
 def test_select_target_folder_explicit_missing_raises(tmp_path):
     """An explicit fl_source folder that does not exist is rejected."""
     proj = _make_project(tmp_path / "proj")

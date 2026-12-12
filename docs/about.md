@@ -93,7 +93,7 @@ For the per-release changelog see [`docs/CHANGELOG.md`](CHANGELOG.md).
 - Tracking profiles (`lattice`, `mouse_organoid`), mitotic resplit and a curated lineage override (v2.37-v2.38)
 - Claude assistant in the GUI that sets up, tests and runs the pipeline, with Undo for every change (v2.35-v2.40)
 - <!-- stat:test_functions -->17,000+<!-- /stat --> test functions across <!-- stat:test_files -->800+<!-- /stat --> files, CI on Ubuntu and Windows (Python 3.13)
-- Parameter guide auto-generated from `bfs2/config/_default_params.py` (<!-- stat:params -->800+<!-- /stat --> parameters)
+- Parameter guide auto-generated from `bfs2/config/_default_params.py` (<!-- stat:params -->900+<!-- /stat --> parameters)
 
 ### v2.36.x highlights
 - PyTorch 2.14.1 (CUDA 13.2, or 13.0 fallback), TensorRT 11.1, torch-tensorrt 2.14, napari 0.9
@@ -154,7 +154,7 @@ If you use BFS2 in your research, please cite:
   author = {Thirstrup, Derek},
   title = {BFS2: Bioimage Feature Suite 2},
   year = {2026},
-  version = {2.44.5},
+  version = {2.45.1},
   url = {https://github.com/AllenCell/biofile-segmentation}
 }
 ```
