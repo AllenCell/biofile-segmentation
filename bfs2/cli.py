@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from typing import Literal
 
     from bfs2.plugins.base import BFS2Plugin
+    from bfs2.training.labelfree_noise_aug import Camera
 
 # ONE definition of stage-input resolution, shared with the segmentation
 # orchestrator so the CLI and the GUI cannot resolve a project differently.
@@ -233,6 +234,36 @@ def _comma_items(value) -> list[str]:
     """
     items = value if isinstance(value, (list, tuple)) else str(value).split(",")
     return [str(v).strip() for v in items if str(v).strip()]
+
+
+def _camera_option(camera: Any) -> Camera | None:
+    """A camera option ``offset,gain,read_noise`` as the camera; blank is ``None``.
+
+    Raises:
+        ValueError: If it is not three numbers in range.
+    """
+    from .training.labelfree_noise_aug import parse_camera
+
+    try:
+        values = [float(v) for v in _comma_items(camera)]
+    except ValueError:
+        raise ValueError(f"camera must be 'offset,gain,read_noise' numbers, got {camera!r}.") from None
+    return parse_camera(values) if values else None
+
+
+def _f_range_option(f_range: Any) -> tuple[float, float]:
+    """``--noise-aug-f-range lo,hi`` as two numbers.
+
+    Raises:
+        ValueError: If it is not two numbers.
+    """
+    try:
+        values = [float(v) for v in _comma_items(f_range)]
+    except ValueError:
+        values = []
+    if len(values) != 2:
+        raise ValueError(f"noise_aug_f_range must be two numbers 'lo,hi' (e.g. '0.025,1.0'), got {f_range!r}.")
+    return values[0], values[1]
 
 
 def _fire_text(value: Any) -> str:
@@ -1812,6 +1843,13 @@ class BFS2CLI:
         aug_flip: bool = True,
         aug_rot90: bool = True,
         aug_noise_std: float = 0.0,
+        noise_aug: bool = False,
+        noise_aug_prob: float = 0.5,
+        noise_aug_f_range: str = "0.025,1.0",
+        noise_aug_camera: str = "",
+        noise_aug_native_dirs: str = "",
+        holdout_copy_dirs: str = "",
+        ema_decay: float = 0.0,
         lr_schedule: str = "cosine",
         warmup_frac: float = 0.04,
         lr_peak: float = 2e-4,
@@ -1938,6 +1976,22 @@ class BFS2CLI:
             aug_flip: Random flips over Z/Y/X (applied to input and target).
             aug_rot90: Random in-plane rot90 on Y,X (applied to input and target).
             aug_noise_std: Gaussian noise std added to input only.
+            noise_aug: Simulated dim transmitted light (a camera model on the raw counts, before normalisation):
+                each training tile is dimmed with probability noise_aug_prob by f log-uniform in noise_aug_f_range
+                "lo,hi". Off by default; needs noise_aug_camera, noise_aug_native_dirs, patch_sampling "tile" and
+                temporal_context 0.
+            noise_aug_prob: Per-tile probability of dimming (default 0.5).
+            noise_aug_f_range: "lo,hi" range of the dim factor f (default "0.025,1.0"; 1 = the recorded level).
+            noise_aug_camera: "offset,gain,read_noise" of the camera that recorded the stacks: dark level in
+                counts, counts per electron, read noise in counts. Measured values; there is no default.
+            noise_aug_native_dirs: Comma-separated folders holding each training input's native-grid recorded
+                stack under the same file name (the stack the model-grid input was resampled from; checked).
+            holdout_copy_dirs: Comma-separated project dirs holding copies of the held-out frames (e.g. dimmed
+                with make_labelfree_project). The mean of the held-out loss and each copy's then stands in for the
+                held-out loss: checkpoint selection, early stopping and the loss curve all read it.
+            ema_decay: EMA of the weights, ema <- d*ema + (1-d)*weights after every optimizer step (0 = off). The
+                held-out loss is then measured on the EMA weights, and the checkpoint selection, the epoch
+                snapshots and the saved checkpoint use them.
             lr_schedule: "cosine", "plateau", "constant", or "exponential".
             warmup_frac: Fraction of total steps used for cosine warmup, in [0, 1).
             lr_peak: Cosine/exponential peak LR; "constant" uses learning_rate.
@@ -1986,11 +2040,17 @@ class BFS2CLI:
             msssim_weight: Weight on the (1 - SSIM) term when loss="l1_msssim" (default 0.1).
             msssim_warmup_epochs: Ramp the SSIM weight 0->target over N epochs (0 = constant).
                 Use ~1.0 to stably train a larger weight (constant large weights diverge).
+                Training only: the held-out loss is scored at the target weight.
             grad_weight: Weight on the gradient-difference term when loss="l1_grad" (default 0.5).
             grad_z_weight: Relative z-axis weight in the l1_grad gradient term (default 0.5).
             grad_clip_norm: Clip global grad-norm before each optimizer step (0 = off). Use
                 ~1.0 to stabilize sharp losses (e.g. l1_msssim) on oversampled tiles.
             test_split: Fraction of source volumes held out for evaluation.
+            holdout_stems: Comma- or semicolon-separated texts; every source volume whose stem contains one is
+                held out for evaluation and every other one trains, so test_split and seed choose nothing
+                (e.g. "_S0_T" holds out position S0). Pin it for every run you mean to compare.
+            include_stems: Comma- or semicolon-separated texts; only source volumes whose stem contains one are
+                used at all, for training or held out. Empty = every discovered volume.
             cnr_gate: Drop crops whose high-z slices attenuate below CNR before the split, so the
                 model does not learn the fluorescence z-attenuation of faded top slices. Always
                 writes a per-crop crop_cnr_gate.csv; cnr_gate_min_good_fraction=0 is a report-only
@@ -2017,7 +2077,8 @@ class BFS2CLI:
             recursive: (suffix mode) search dataset_dirs recursively.
             gpu: Use GPU acceleration.
             gpu_device: GPU device index.
-            seed: RNG seed for splitting/cropping reproducibility.
+            seed: RNG seed: the train/test split, the crop order and augmentation, and the starting values of the
+                weights the run creates (deep-supervision heads, a from-scratch model, the texture critic).
             seg_eval: After training, segment the predicted channel with the project's
                 Cellpose model and benchmark vs ground-truth masks (accuracy vs IoU/depth/CNR).
             gold_fl_source: Resolve ALL gold masks from this fl_source (e.g. "preprocessed")
@@ -2156,6 +2217,13 @@ class BFS2CLI:
             aug_flip=aug_flip,
             aug_rot90=aug_rot90,
             aug_noise_std=aug_noise_std,
+            noise_aug=noise_aug,
+            noise_aug_prob=noise_aug_prob,
+            noise_aug_f_range=_f_range_option(noise_aug_f_range),
+            noise_aug_camera=_camera_option(noise_aug_camera),
+            noise_aug_native_dirs=[Path(d) for d in _comma_items(noise_aug_native_dirs)],
+            holdout_copy_dirs=[Path(d) for d in _comma_items(holdout_copy_dirs)],
+            ema_decay=float(ema_decay),
             lr_schedule=as_literal(
                 lr_schedule,
                 (
@@ -2294,6 +2362,13 @@ class BFS2CLI:
         aug_flip: bool = True,
         aug_rot90: bool = True,
         aug_noise_std: float = 0.0,
+        noise_aug: bool = False,
+        noise_aug_prob: float = 0.5,
+        noise_aug_f_range: str = "0.025,1.0",
+        noise_aug_camera: str = "",
+        noise_aug_native_dirs: str = "",
+        holdout_copy_dirs: str = "",
+        ema_decay: float = 0.0,
         lr_schedule: str = "cosine",
         warmup_frac: float = 0.04,
         lr_peak: float = 2e-4,
@@ -2402,6 +2477,10 @@ class BFS2CLI:
                 applied to every candidate (see `bfs train_labelfree`).
             augment/aug_gamma/aug_flip/aug_rot90/aug_noise_std: On-GPU augmentation applied to
                 every candidate (aug_gamma is "lo,hi" floats or empty to disable).
+            noise_aug/noise_aug_prob/noise_aug_f_range/noise_aug_camera/noise_aug_native_dirs: Simulated dim
+                transmitted light applied to every candidate (see `bfs train_labelfree`).
+            holdout_copy_dirs/ema_decay: Held-out copies and the EMA of the weights, applied to every
+                candidate (see `bfs train_labelfree`).
             lr_schedule/warmup_frac/lr_peak/min_lr_ratio/exponential_gamma/grad_accum_steps:
                 Shared LR schedule + grad-accumulation recipe applied to every candidate.
             n_epochs/learning_rate/weight_decay/batch_size/patches_per_volume/loss/test_split:
@@ -2533,6 +2612,13 @@ class BFS2CLI:
             aug_flip=aug_flip,
             aug_rot90=aug_rot90,
             aug_noise_std=aug_noise_std,
+            noise_aug=noise_aug,
+            noise_aug_prob=noise_aug_prob,
+            noise_aug_f_range=_f_range_option(noise_aug_f_range),
+            noise_aug_camera=_camera_option(noise_aug_camera),
+            noise_aug_native_dirs=[Path(d) for d in _comma_items(noise_aug_native_dirs)],
+            holdout_copy_dirs=[Path(d) for d in _comma_items(holdout_copy_dirs)],
+            ema_decay=float(ema_decay),
             lr_schedule=as_literal(
                 lr_schedule,
                 (
@@ -3431,6 +3517,85 @@ class BFS2CLI:
         # Narrowed by isinstance rather than by `wait`, because launch_reviewer's
         # return type depends on it and mypy cannot follow that from the flag.
         return result if isinstance(result, int) else None
+
+    def make_labelfree_project(
+        self,
+        source_project: str,
+        output_project: str,
+        scene: str = "",
+        timepoints: str = "",
+        compartment: str = "nuclei",
+        fl_source: str = "preprocessed",
+        use_aligned: str = "auto",
+        model_voxel_z_um: float = 0.0,
+        temporal_context: int = 0,
+        tracks_dir: str = "",
+        dim_to_mean: float = 0.0,
+        camera: str = "",
+        dim_seed: str = "0",
+        workers: int = 4,
+    ) -> int:
+        """Build a label-free training project from one position of a preprocessed time-lapse project.
+
+        Writes the brightfield inputs and fluorescence targets of the chosen frames into output_project in the
+        layout `bfs train_labelfree --project-dirs` reads, on the label-free model's z grid when
+        --model-voxel-z-um is given. With --tracks-dir the tracked masks become the gold masks and every division
+        becomes rows of classifier_predictions/track_divisions/predictions.csv, which mitotic oversampling and
+        mitotic-centred crops read. With --dim-to-mean the brightfield is dimmed with a camera model first: a copy
+        of the held-out frames for `bfs train_labelfree --holdout-copy-dirs`.
+
+        Args:
+            source_project: Preprocessed BFS project (brightfield in its raw folder, fluorescence in --fl-source).
+            output_project: Project folder to write; it must not hold files yet.
+            scene: The position's folder name, e.g. plate_S1. Blank = the project's only position.
+            timepoints: Frames to write, e.g. "1-100" or "5,13-15,23". Blank = every frame with both channels.
+            compartment: "nuclei" or "cell": which fluorescence channel is the target.
+            fl_source: The target's folder: "raw", "preprocessed" or a folder name under preprocessed/, as for
+                `bfs train_labelfree`.
+            use_aligned: "auto", "aligned" or "unaligned", as for `bfs train_labelfree`.
+            model_voxel_z_um: Z spacing in um the label-free model was trained at (e.g. 0.5). Inputs and targets
+                are resampled linearly along z to it, masks by nearest neighbour, and the written project's
+                voxel_z_um is set to it. 0 = keep the project's own z grid. Predict with lf_model_voxel_z_um
+                set to the same value.
+            temporal_context: Also write the brightfield of this many frames on each side of every timepoint
+                (for `bfs train_labelfree --temporal-context`).
+            tracks_dir: The position's tracked folder of the fluorescence channel (tracking_data.json and
+                *_tracked.tif), e.g. <project>/tracked/<chain>_3d_flows_tracked/<scene>. Blank = no gold masks
+                and no division table.
+            dim_to_mean: Dim each brightfield frame to this mid-plane mean in camera counts, on the recorded grid
+                and before any z resampling. 0 = leave it as recorded. Needs --camera.
+            camera: "offset,gain,read_noise" of the camera that recorded the stacks: dark level in counts, counts
+                per electron, read noise in counts. Measured values; there is no default.
+            dim_seed: Seed of the dimming, one or more integers ("7" or "20261130,1"). The frame's timepoint is
+                appended, so every frame has its own random stream and a rebuild gives the same files.
+            workers: Files written at once. Dimming holds about 40 bytes per voxel of a stack while it runs, so
+                lower this for very large stacks.
+        """
+        from .training.labelfree_timelapse_project import make_labelfree_project, parse_timepoints
+
+        result = make_labelfree_project(
+            source_project,
+            output_project,
+            scene=_fire_text(scene),
+            timepoints=parse_timepoints(_fire_text(timepoints)),
+            compartment=compartment,
+            fl_source=fl_source,
+            use_aligned=use_aligned,
+            model_voxel_z_um=float(model_voxel_z_um) if model_voxel_z_um else None,
+            temporal_context=int(temporal_context),
+            tracks_dir=tracks_dir or None,
+            dim_to_mean=float(dim_to_mean) if dim_to_mean else None,
+            camera=_camera_option(camera),
+            dim_seed=[int(v) for v in _comma_items(dim_seed)],
+            workers=int(workers),
+        )
+        print(
+            f"Label-free training project written to {result.output_dir}: position {result.scene}, "
+            f"{result.n_targets} frame(s) with a target, {result.n_inputs} brightfield frame(s), "
+            f"{result.n_masks} gold mask(s), {result.n_division_objects} division object(s). "
+            f"Next: bfs train_labelfree --project-dirs {result.output_dir} ..."
+        )
+        return 0
 
     def make_train_crops(
         self,

@@ -74,7 +74,7 @@ pydantic_core==2.50.5
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.165.2
+fastapi==0.166.0
 opentelemetry-api==1.45.3
 uvicorn==0.56.0
 duckdb==2.0.1

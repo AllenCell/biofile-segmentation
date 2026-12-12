@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.44.4
+# Third-party software notices — BFS2 2.45.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-08  
+Generated: 2026-12-09  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=a2cccee89dec3aa32254b76f26b528323a58206775a195bc49cf96e53d4db53d options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=fe62aedd8c715926ed33120fef5c2a597b35b3f6954f8075b8e7db820072641f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -205,7 +205,7 @@ release, it will be provided on request.
 - pandas 3.1.2 — <https://pandas.pydata.org>
 - Pint 0.26.2 — <https://github.com/hgrecco/pint>
 - pooch 1.9.0 — <https://www.fatiando.org/pooch>
-- protobuf 7.36.2 — declared as "3-Clause BSD License" — <https://developers.google.com/protocol-buffers/>
+- protobuf 7.37.0 — <https://developers.google.com/protocol-buffers/>
 - psutil 7.2.2 — <https://github.com/giampaolo/psutil>
 - psygnal 0.17.0 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/psygnal>
 - pyconify 0.3.0 — <https://github.com/pyapp-kit/pyconify>
@@ -304,15 +304,15 @@ release, it will be provided on request.
 - duckdb 2.0.1 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
-- fastapi 0.165.2 — <https://github.com/fastapi/fastapi>
-- filelock 4.3.3 — <https://github.com/tox-dev/filelock>
+- fastapi 0.166.0 — <https://github.com/fastapi/fastapi>
+- filelock 4.4.1 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
 - h11 0.16.0 — <https://github.com/python-hyper/h11>
 - hsluv 5.0.5 — <https://www.hsluv.org>
 - hydra-core 1.3.8 — <https://github.com/hydra-ecosystem/hydra>
-- jedi 0.20.1 — <https://jedi.readthedocs.io/en/latest/>
+- jedi 0.20.2 — <https://jedi.readthedocs.io/en/latest/>
 - jmespath 1.1.0 — <https://github.com/jmespath/jmespath.py>
 - jsonschema 4.26.0 — <https://github.com/python-jsonschema/jsonschema>
 - jsonschema-specifications 2025.9.1 — <https://github.com/python-jsonschema/jsonschema-specifications>
@@ -330,9 +330,9 @@ release, it will be provided on request.
 - numcodecs 0.17.1 — <https://github.com/zarr-developers/numcodecs>
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
 - ome-zarr-models 1.9.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
-- parso 0.8.7 — <https://github.com/davidhalter/parso>
+- parso 0.8.8 — <https://github.com/davidhalter/parso>
 - pip 26.3 — <https://pip.pypa.io/>
-- platformdirs 4.14.9 — <https://github.com/tox-dev/platformdirs>
+- platformdirs 4.14.10 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.2.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -363,7 +363,7 @@ release, it will be provided on request.
 - validators 0.36.0 — <https://python-validators.github.io/validators>
 - wcwidth 0.9.6 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
-- xmltodict 1.1.0 — <https://github.com/martinblech/xmltodict>
+- xmltodict 1.1.1 — <https://github.com/martinblech/xmltodict>
 - xsdata 26.11.1 — <https://github.com/tefra/xsdata>
 - zarr 3.4.2 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.2 — <https://github.com/jaraco/zipp>
@@ -4278,7 +4278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.165.2 — licenses/LICENSE
+### fastapi 0.166.0 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -4304,7 +4304,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.3.3 — licenses/LICENSE
+### filelock 4.4.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -6960,7 +6960,91 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### jedi 0.20.1 — LICENSE.txt
+### jedi 0.20.2 — licenses/AUTHORS.txt
+
+```text
+Main Authors
+------------
+
+- David Halter (@davidhalter) <davidhalter88@gmail.com>
+- Takafumi Arakaki (@tkf) <aka.tkf@gmail.com>
+
+Code Contributors
+-----------------
+
+- Danilo Bargen (@dbrgn) <mail@dbrgn.ch>
+- Laurens Van Houtven (@lvh) <_@lvh.cc>
+- Aldo Stracquadanio (@Astrac) <aldo.strac@gmail.com>
+- Jean-Louis Fuchs (@ganwell) <ganwell@fangorn.ch>
+- tek (@tek)
+- Yasha Borevich (@jjay) <j.borevich@gmail.com>
+- Aaron Griffin <aaronmgriffin@gmail.com>
+- andviro (@andviro)
+- Mike Gilbert (@floppym) <floppym@gentoo.org>
+- Aaron Meurer (@asmeurer) <asmeurer@gmail.com>
+- Lubos Trilety <ltrilety@redhat.com>
+- Akinori Hattori (@hattya) <hattya@gmail.com>
+- srusskih (@srusskih)
+- Steven Silvester (@blink1073)
+- Colin Duquesnoy (@ColinDuquesnoy) <colin.duquesnoy@gmail.com>
+- Jorgen Schaefer (@jorgenschaefer) <contact@jorgenschaefer.de>
+- Fredrik Bergroth (@fbergroth)
+- Mathias Fußenegger (@mfussenegger)
+- Syohei Yoshida (@syohex) <syohex@gmail.com>
+- ppalucky (@ppalucky)
+- immerrr (@immerrr) immerrr@gmail.com
+- Albertas Agejevas (@alga)
+- Savor d'Isavano (@KenetJervet) <newelevenken@163.com>
+- Phillip Berndt (@phillipberndt) <phillip.berndt@gmail.com>
+- Ian Lee (@IanLee1521) <IanLee1521@gmail.com>
+- Farkhad Khatamov (@hatamov) <comsgn@gmail.com>
+- Kevin Kelley (@kelleyk) <kelleyk@kelleyk.net>
+- Sid Shanker (@squidarth) <sid.p.shanker@gmail.com>
+- Reinoud Elhorst (@reinhrst)
+- Guido van Rossum (@gvanrossum) <guido@python.org>
+- Dmytro Sadovnychyi (@sadovnychyi) <jedi@dmit.ro>
+- Cristi Burcă (@scribu)
+- bstaint (@bstaint)
+- Mathias Rav (@Mortal) <rav@cs.au.dk>
+- Daniel Fiterman (@dfit99) <fitermandaniel2@gmail.com>
+- Simon Ruggier (@sruggier)
+- Élie Gouzien (@ElieGouzien)
+- Robin Roth (@robinro)
+- Malte Plath (@langsamer)
+- Anton Zub (@zabulazza)
+- Maksim Novikov (@m-novikov) <mnovikov.work@gmail.com>
+- Tobias Rzepka (@TobiasRzepka)
+- micbou (@micbou)
+- Dima Gerasimov (@karlicoss) <karlicoss@gmail.com>
+- Max Woerner Chase (@mwchase) <max.chase@gmail.com>
+- Johannes Maria Frank (@jmfrank63) <jmfrank63@gmail.com>
+- Shane Steinert-Threlkeld (@shanest) <ssshanest@gmail.com>
+- Tim Gates (@timgates42) <tim.gates@iress.com>
+- Lior Goldberg (@goldberglior)
+- Ryan Clary (@mrclary)
+- Max Mäusezahl (@mmaeusezahl) <maxmaeusezahl@googlemail.com>
+- Vladislav Serebrennikov (@endilll)
+- Andrii Kolomoiets (@muffinmad)
+- Leo Ryu (@Leo-Ryu)
+- Joseph Birkner (@josephbirkner)
+- Márcio Mazza (@marciomazza)
+- Martin Vielsmaier (@moser) <martin@vielsmaier.net>
+- TingJia Wu (@WutingjiaX) <wutingjia@bytedance.com>
+- Nguyễn Hồng Quân <ng.hong.quan@gmail.com>
+- haoran3160-afk (@haoran3160-afk)
+- Eric3-jp (@Eric3-jp) (with OpenAI Codex assistance)
+- Dhanraj E (@Dhanu-dynamic) <dhanraj@labs.digiscrypt.com>
+- Charan Rathore (@charan-rathore)
+- Abdullah Ahmed (@abdull-ah-med)
+- spicysharkco (@spicysharkco)
+- Don Yin (@Don-Yin) <Don_Yin@outlook.com>
+
+And a few more "anonymous" contributors.
+
+Note: (@user) means a github user name.
+```
+
+### jedi 0.20.2 — licenses/LICENSE.txt
 
 ```text
 All contributions towards Jedi are MIT licensed.
@@ -20413,7 +20497,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### parso 0.8.7 — LICENSE.txt
+### parso 0.8.8 — LICENSE.txt
 
 ```text
 All contributions towards parso are MIT licensed.
@@ -24443,7 +24527,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.14.9 — licenses/LICENSE
+### platformdirs 4.14.10 — licenses/LICENSE
 
 ```text
 MIT License
@@ -24828,7 +24912,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### protobuf 7.36.2 — LICENSE
+### protobuf 7.37.0 — LICENSE
 
 ```text
 Copyright 2008 Google Inc.  All rights reserved.
@@ -41233,7 +41317,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xmltodict 1.1.0 — licenses/LICENSE
+### xmltodict 1.1.1 — licenses/LICENSE
 
 ```text
 Copyright (C) 2012 Martin Blech and individual contributors.
