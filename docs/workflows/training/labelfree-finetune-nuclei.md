@@ -839,6 +839,8 @@ back half the gain. Per-class recall tells the same story at lower resolution: m
 **Verdict:** `--mitotic-centered-fraction 0.5 --mitotic-center-jitter 8` is the one lever in this
 sweep that changed mitotic rendering, and it is free — same data, same loss, same wall-clock.
 
+<a id="lever-1b-padding-and-shallow-centring-the-caax-plate"></a>
+
 ### Lever 1b — padding and shallow centring (the CAAX plate)
 
 `mc_c50` does not transfer to a different plate: zero-shot on the CAAX H2B plate
@@ -1039,6 +1041,8 @@ gradient and that is exactly the lever that moved.
 3. Only then revisit the adversarial term (`--adv-weight 0.2 --adv-gate mitotic`), which needs
    the information to be present before it can reward it.
 
+<a id="mitotic-sweep-exact-recipes"></a>
+
 ### The exact recipes
 
 The one that moved (Nikon set, `mc_c50`). `--holdout-stems` pins the 4-stack test set;
@@ -1090,6 +1094,268 @@ table and use `--n-epochs 30 --snapshot-every-n-epochs 10 --eval-every-n-epochs 
 > is clamped at `min_lr_ratio` past its estimated total (`cosine_lr_factor`), so an under-estimate
 > costs an early floor and never a re-warm. The arms above were all affected equally and were not
 > re-run; the comparison between them stands, their absolute numbers are a 24-epoch model's.
+
+<a id="fine-tuning-to-a-time-lapse-plate-the-2026-11-models"></a>
+
+## Fine-tuning to a time-lapse plate — the 2026-11 models
+
+Every model above was trained on single timepoints. A time-lapse plate asks for two more things. Its z spacing may
+not be the model's (1.0 µm here, against the 0.5 µm `pad_mit50` was trained at), and what matters downstream is
+tracking, which breaks where two daughters are drawn as one nucleus. This section is the recipe that adapted
+`pad_mit50` to one such plate from a single H2B-labelled position, the learning curve over how many frames of that
+position are used, and three options trained or run on top of it: simulated dim transmitted light, an average of the
+weights, and test-time augmentation.
+
+The plate is 3500008245 (Nikon 40x, three positions, 100 timepoints used, 0.1625 × 0.1625 × 1.0 µm, H2B nuclei in
+channel 1, brightfield in channel 3). Position S1 trains, six frames of S0 are held out to select the checkpoint, and
+S2 is the test position.
+
+| Model | What it is | Checkpoint | sha256 |
+| --- | --- | --- | --- |
+| `pad_mit50` | the base ([above](#lever-1b-padding-and-shallow-centring-the-caax-plate)) | `pad_mit50_epoch092.ckpt` | `906be37b2f26cdda41d278235527b6d63f6e0b86a25fab6d88525a2c70d54e09` |
+| `pad_mit50_tc0` | `pad_mit50` fine-tuned on 20 frames of S1 | `pad_mit50_tc0_epoch052.ckpt` | `c55ab91a292cd264ae90deb0b47b29ea85600bd89d3270b95e21ef1a41e1c4ef` |
+| **`pad_mit50_r2_e1a`** | `pad_mit50` fine-tuned on all 100 frames of S1 | `pad_mit50_r2_e1a_epoch012.ckpt` | `72c54293c02679754132198261d446fbac48500fa648d74b30423f2377749afe` |
+| `pad_mit50_na` | the 20-frame fine-tune with simulated dim light | `pad_mit50_na_epoch050.ckpt` | `b8dbd270decac91adf4e08baeceb50317588edfd18bb80bd19aaeaf6b8e6da11` |
+| `nae` | `mc_c50`'s recipe with simulated dim light and averaged weights | `nae_epoch100.ckpt` | `485a5244b9296f4883372996e1a43924b0a586f1782aa5f082ffcc88a85efaf0` |
+
+None of these checkpoints has a public URL yet.
+
+### Step 1 — process and track the labelled position
+
+Run the ordinary pipeline on the labelled positions (preprocess, segment, track on the H2B channel). The training
+project is built from three of its outputs: the brightfield stacks in `preprocessed/Raw_Crop`, the denoised H2B
+stacks, and the position's tracked folder (`tracking_data.json` and `*_tracked.tif`).
+
+### Step 2 — build the training projects (`bfs make_labelfree_project`)
+
+```bash
+FL=BROffsetCorrected_AttenuationCorrected_Denoised_Crop
+S1=3500008245_20251212_Nikon1_6.2_10.1_S1
+S0=3500008245_20251212_Nikon1_6.2_10.1_S0
+
+# The training position: all 100 frames (pad_mit50_r2_e1a) ...
+bfs make_labelfree_project plate_8245 train_s1 --scene $S1 --timepoints 1-100 \
+  --model-voxel-z-um 0.5 --fl-source $FL --tracks-dir plate_8245/tracked/${FL}_3d_flows_tracked/$S1
+# ... or the 20 frames pad_mit50_tc0 and pad_mit50_na trained on:
+#   --timepoints 5,13,14,15,23,24,31,32,39,45,46,47,50,58,66,72,79,86,87,96
+
+# Six frames of another position, held out to select the checkpoint. No masks are needed.
+bfs make_labelfree_project plate_8245 heldout_s0 --scene $S0 --timepoints 4,22,59,70,82,92 \
+  --model-voxel-z-um 0.5 --fl-source $FL
+```
+
+What the command does, and why:
+
+- **`--model-voxel-z-um 0.5` puts the stacks on the model's z grid.** The model learns the brightfield defocus
+  pattern plane by plane, so it has to be trained on the grid it will predict on. Brightfield and target are
+  resampled along z with the linear resampling prediction itself uses, the masks by nearest neighbour, and the
+  written project's `voxel_z_um` becomes 0.5. Predict with `lf_model_voxel_z_um` set to the same value (step 4).
+- **`--tracks-dir` supplies gold masks and the mitotic objects without a phase classifier.** The tracked masks
+  become the gold masks that `l1grad_boundary` takes its rim weights from. Every division in the lineage is written
+  to `classifier_predictions/track_divisions/predictions.csv`: the mother in her last four frames as `metaphase`,
+  each daughter in her first three as `telophase`. That table is what `--oversample-fraction` and
+  `--mitotic-centered-fraction` read. The 20 frames above hold 340 such objects.
+- **Which frames.** The 20 frames were picked to cover divisions: repeatedly take the frame within three frames of
+  the most division events not yet covered, then the frames with the most dividing nuclei. With all 100 frames
+  there is nothing to pick.
+- The output folder must be new, and a build that fails removes what it wrote. `labelfree_project.json` in it
+  records what was built. Its settings file is the source project's with `voxel_z_um` set to the new spacing and
+  `anisotropy_ratio` recomputed from it.
+
+`bfs train_labelfree` reads a project that has already run label-free prediction correctly from this release on:
+earlier releases took the `LabelFree_Crop` output folder for the brightfield folder and found no training pairs.
+
+### Step 3 — train
+
+This is the command of the 20-frame run (`pad_mit50_tc0`), with this section's project names. The run passed
+`--gpu-device 1`, a choice of machine.
+
+```bash
+bfs train_labelfree \
+  --project-dirs train_s1,heldout_s0 --holdout-stems _S0_T \
+  --init /path/to/pad_mit50_epoch092.ckpt \
+  --compartment nuclei --fl-source BROffsetCorrected_AttenuationCorrected_Denoised_Crop --use-aligned auto \
+  --output-dir lf_out --model-name pad_mit50_tc0 --temporal-context 0 \
+  --overlap 0.25 --sw-batch-size 4 --patch-sampling tile --tile-overlap 0 \
+  --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 \
+  --n-epochs 60 --learning-rate 0.0001 --weight-decay 0.0001 --batch-size 8 \
+  --loss l1grad_boundary --grad-weight 1.5 --grad-z-weight 1.5 \
+  --boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0 --grad-clip-norm 1.0 \
+  --oversample-fraction 0.3 --mitotic-centered-fraction 0.5 --mitotic-center-jitter 8 --mitotic-center-pad True \
+  --cnr-gate False --seg-eval False --early-stop-patience 0 \
+  --eval-every-n-epochs 2 --snapshot-every-n-epochs 20 --cache-normalized-stacks False \
+  --gpu True --gpu-device 0 --seed 0
+```
+
+`--holdout-stems _S0_T` holds out every frame of position S0, so the checkpoint is the epoch with the lowest loss
+on a position the model never trains on. The 100-frame run (`pad_mit50_r2_e1a`) differs in three flags:
+
+```bash
+  --model-name pad_mit50_r2_e1a --n-epochs 12 --eval-every-n-epochs 1 --snapshot-every-n-epochs 4
+```
+
+The epoch count keeps the number of crops seen the same, not the number of epochs:
+
+| Model | S1 frames | Crops per epoch | Epochs | Crops seen | Kept epoch | Held-out loss | Hours |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 5-frame point | 5 | 1,247 | 240 | 299,280 | 32 | 0.38140 | 6.1 |
+| `pad_mit50_tc0` | 20 | 5,121 | 60 | 307,260 | 52 | 0.36761 | 9.0 |
+| `pad_mit50_r2_e1a` | 100 | 26,098 | 12 | 313,176 | 12 | 0.35782 | 6.8 |
+
+### Step 4 — deploy
+
+Put the checkpoint and its `config.yaml` in `<label_free_model_dir>/<variant>/nuclei/` and set, in the project
+that will be predicted:
+
+| Setting | Value |
+| --- | --- |
+| `label_free_enabled` | `True` |
+| `lf_model_variant` | the variant folder's name |
+| `lf_models_to_run` | `nuclei` |
+| `lf_model_voxel_z_um` | `0.5` |
+| `lf_temporal_context` | `0` |
+| `seg_nuclei_input_source` | `Label Free` |
+
+The held-out plate below was run this way with `bfs batch`.
+
+### What the frames buy
+
+On the plate's test position S2 (100 frames, scored against the H2B tracks of the same position):
+
+| Model | S1 frames | TRA | LNK | IDF1 | AP@0.5 |
+| --- | --- | --- | --- | --- | --- |
+| 5-frame point | 5 | 0.9199 | 0.8349 | 0.7090 | 0.7025 |
+| `pad_mit50_tc0` | 20 | 0.9433 | 0.8750 | 0.7439 | 0.7296 |
+| `pad_mit50_r2_e1a` | 100 | 0.9495 | 0.8886 | 0.7555 | 0.7430 |
+
+`pad_mit50` itself, not fine-tuned, has TRA 0.8694 there. The 100-frame model is ahead of the 20-frame model by
+TRA +0.0061 [+0.0042, +0.0081] (paired lineage bootstrap). S2 was scored for many models while these were developed,
+so treat the table as a learning curve, not as a test result.
+
+On a plate neither model saw, 3500008295 (two positions, 132 and 112 frames), the TRA difference from `pad_mit50` is
++0.0743 [+0.0651, +0.0836] for `pad_mit50_tc0` and +0.0924 [+0.0814, +0.1033] for `pad_mit50_r2_e1a`. Read it with
+two cautions. That plate's transmitted light is about 25 times dimmer than the training plate's (mid-plane mean 517
+against 13,103 counts at the first timepoint), and every model's absolute TRA is low there (pooled 0.3017 for
+`pad_mit50`, 0.3760, 0.3941). And the fraction of daughters merged just after a division was higher than
+`pad_mit50`'s on that plate, by 0.0420 and 0.0611.
+
+### Dim transmitted light — `--noise-aug` and `--holdout-copy-dirs`
+
+A model fine-tuned on a bright plate collapses when the transmitted light is dim, and plates differ: the held-out
+plate above is 25 times dimmer than this one. Simulated on ten frames of S2 by dimming the recorded brightfield with
+a camera model, detection (DET) fell as follows:
+
+| Brightfield mid-plane mean (counts) | `pad_mit50` | `pad_mit50_tc0` | `pad_mit50_na` |
+| --- | --- | --- | --- |
+| about 15,700 (as recorded) | 0.890 | 0.950 | 0.943 |
+| 1,904.5 | 0.868 | 0.731 | 0.909 |
+| 517 | 0.648 | 0.161 | 0.849 |
+
+`pad_mit50_na` is the 20-frame recipe with one change: half of the training tiles are dimmed by a random factor
+before they are normalised. It costs a little at full light (DET −0.008 [−0.014, −0.002] against `pad_mit50_tc0`)
+and removes the collapse.
+
+**The camera model.** A tile's recorded counts x become
+`offset + gain × Poisson(max(x − offset, 0) × f / gain) + Normal(0, read_noise²)`: the light is scaled by f and the
+photon noise that level would have is drawn anew. The three camera values are measurements, and BFS has no default
+for them:
+
+| Value | This camera | How it was measured |
+| --- | --- | --- |
+| `offset` (dark level, counts) | 101.54 | mean of a dark reference of the same camera (its two channels read 101.99 and 101.10) |
+| `gain` (counts per electron) | 4.41 | photon-transfer fit: temporal variance against mean over flat background patches of the brightfield; median of 10 runs, range 4.16 to 4.49 |
+| `read_noise` (counts) | 2.12 | spatial standard deviation of single dark frames (2.46 and 1.78); an upper bound |
+
+**Held-out copies.** With dimmed tiles in training, the plain held-out loss no longer says which epoch is best at
+the light levels that matter. The checkpoint was therefore selected on the mean of the held-out loss and the loss
+on two dimmed copies of the same six frames, built with the same command:
+
+```bash
+CAM=101.54258019832538,4.41,2.119325148565795
+bfs make_labelfree_project plate_8245 heldout_s0_D1 --scene $S0 --timepoints 4,22,59,70,82,92 \
+  --model-voxel-z-um 0.5 --fl-source $FL --dim-to-mean 1904.5 --camera $CAM --dim-seed 20261130,1
+bfs make_labelfree_project plate_8245 heldout_s0_D2 --scene $S0 --timepoints 4,22,59,70,82,92 \
+  --model-voxel-z-um 0.5 --fl-source $FL --dim-to-mean 517 --camera $CAM --dim-seed 20261130,2
+```
+
+`--dim-to-mean` is the mid-plane mean each frame is brought to; choose the levels of the plates the model has to
+work on. The dimming is applied to the recorded stack, before the z resampling.
+
+Training adds these flags to the 20-frame command (and the run saved a snapshot every 2 epochs):
+
+```bash
+  --model-name pad_mit50_na \
+  --noise-aug True --noise-aug-prob 0.5 --noise-aug-f-range 0.025,1.0 --noise-aug-camera $CAM \
+  --noise-aug-native-dirs plate_8245/preprocessed/Raw_Crop/$S1 \
+  --holdout-copy-dirs heldout_s0_D1,heldout_s0_D2 --snapshot-every-n-epochs 2
+```
+
+`--noise-aug-native-dirs` names the folder that holds each training frame's brightfield as recorded, under the
+same file name. The trainer checks that every training input is exactly that stack resampled, and dims the
+recorded planes under each tile before resampling them, so the added noise has the plane-to-plane correlation a
+real dim stack has after resampling. It needs tile sampling and temporal context 0.
+
+The run kept epoch 50 of 60: mean loss 0.39071 (as recorded 0.37093, dimmed copies 0.38938 and 0.41183). The
+per-epoch table is `holdout_copies_loss.csv`.
+
+Two limits. The table above tests the model on the noise model it was trained with, so it shows the augmentation
+does what it is meant to. On the real dim plate 3500008295 the pooled TRA of `pad_mit50_na` was 0.3637, between
+`pad_mit50` (0.3017) and `pad_mit50_tc0` (0.3760): there it did not beat the plain 20-frame fine-tune.
+
+### Averaged weights — `--ema-decay`
+
+`--ema-decay d` keeps a second copy of the model that follows the trained weights slowly
+(`average ← d × average + (1 − d) × weights` after every optimizer step). The held-out loss, the checkpoint
+selection, the epoch snapshots and the saved checkpoint all use the average; the trained weights' own held-out loss
+is written beside it in `ema_heldout_loss.csv`.
+
+`nae` is [`mc_c50`'s command](#mitotic-sweep-exact-recipes) with simulated dim light and this average added. `mc_c50` was
+trained before padded centred crops existed, hence `--mitotic-center-pad False`:
+
+```bash
+  --model-name nae --mitotic-center-pad False \
+  --include-stems "<the 15 training stems>;<the 4 held-out stems>" \
+  --noise-aug True --noise-aug-prob 0.5 --noise-aug-f-range 0.025,1.0 --noise-aug-camera $CAM \
+  --noise-aug-native-dirs "<the Raw_Crop folder of each of the 19 stacks, comma-separated>" \
+  --ema-decay 0.9994456359721023
+```
+
+The decay is 0.5^(8/10000): a half-life of 10,000 training crops, 1,250 steps at batch 8. The run kept epoch 100 of
+100 (averaged-weight held-out loss 0.60632, trained weights 0.60631).
+
+On 16 positions of plate 3500008847 that no model had seen, `nae` scored **below** `mc_c50`: AP@0.5 difference
+−0.034 [−0.059, −0.009]. Nothing measured so far favours the average for this model; the flag is here so the run
+can be repeated, and for training runs whose held-out loss is noisy from epoch to epoch.
+
+### Test-time augmentation — `lf_tta`
+
+Setting `lf_tta` to `d4_xy` (Preprocessing → Label-Free → Test-time augmentation in the app) predicts each stack
+under the 8 flips and 90-degree rotations of the Y/X plane, maps each prediction back and averages them. z is never
+flipped. It costs 8 predictions per stack, and needs a patch that is square in Y and X (64 × 160 × 160, the patch of
+every model here, is). As with any label-free setting, a prediction that already exists is reused: remove it to
+predict again after changing the mode.
+
+On the same 16 positions it lowered AP@0.5 for `mc_c50` (−0.025 [−0.043, −0.008]) and did not change it for `nae`
+(+0.006 [−0.019, +0.036]). The default is `none`.
+
+### What was re-run with the released code
+
+The four trainings above were not repeated with the BFS release that added `bfs make_labelfree_project`,
+`--noise-aug`, `--holdout-copy-dirs`, `--ema-decay` and `lf_tta`. They ran on the code those options were developed
+in. What was checked instead, against that code and the original data:
+
+| Check | Result |
+| --- | --- |
+| The held-out project (six frames), rebuilt with `bfs make_labelfree_project` | all 24 stacks byte-identical to the original; the settings file differs in one row, the recomputed `anisotropy_ratio` |
+| The two dimmed held-out copies | all 12 dimmed stacks byte-identical |
+| Gold masks and division table of the 20 training frames, rebuilt from the tracked folder | the same voxels in every frame, up to how nuclei are numbered (336 to 393 nuclei a frame), and the same 340 division objects |
+| The four recorded command lines | each builds the same training request, field for field |
+| Two epochs on one training frame with noise augmentation and held-out copies, and with noise augmentation and averaged weights | saved checkpoint bit-identical to the original code's |
+| Two epochs on three training frames with every new option off | bit-identical to the release before |
+| One stack predicted with `n_l1gb_nogate`, with `lf_tta` `none` and `d4_xy` | both bit-identical to the original outputs |
+
+One deliberate difference: with `--ema-decay`, epoch snapshots now hold the averaged weights (in the original runs
+they held the trained weights; no result above used a snapshot).
 
 ## Mask size vs volumetric accuracy: `cellprob_threshold`
 
@@ -1493,6 +1759,7 @@ For the raw-vs-preprocessed choice: pick the source that wins on AP@0.5 **and** 
 7. **Run the raw-vs-preprocessed pair** to decide where z-attenuation lives for *your* optics.
 8. **Re-score `--seg-eval-out-max-percentile` on your own holdout.** On cell the measured optimum is 97 (+7.9% AP@0.75 vs 99.5) and the curve falls monotonically above it; on nuclei it is 99.5 and the curve is flat from 99 up ([table](#sharpen-boundaries-without-retraining-the-out_max_percentile-lever)). The two compartments disagree, so a new plate needs its own re-score — it is free.
 9. **Deploy** the winner (next section), then validate on a fresh scene.
+10. **A time-lapse plate** with a labelled position: build the training project from its tracks and fine-tune on it ([the 2026-11 models](#fine-tuning-to-a-time-lapse-plate-the-2026-11-models)).
 
 ## Deploy
 
