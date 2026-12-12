@@ -341,6 +341,65 @@ def write_training_set_csv(pairs: list[LFSourcePair], path: Path, split: str) ->
     return path
 
 
+def holdout_copy_sets(
+    copy_dirs: list[Path],
+    test_pairs: list[LFSourcePair],
+    compartment: str,
+    fl_source: str,
+    use_aligned: str = "auto",
+    temporal_context: int = 0,
+) -> list[tuple[str, list[LFSourcePair]]]:
+    """Extra held-out copies, one per project dir: the held-out stems' pairs found there, in ``test_pairs`` order.
+
+    A copy holds the same frames as the held-out set with a different input (e.g. the transmitted light dimmed). The
+    mean of the held-out loss and each copy's then stands in for the held-out loss everywhere it is used: checkpoint
+    selection, early stopping and the loss curve. With ``temporal_context`` each copy needs its own neighbouring
+    brightfield frames, as the held-out set does. ``[]`` when ``copy_dirs`` is empty.
+
+    Raises:
+        ValueError: If there is no held-out set, two held-out frames share a stem (copies are matched to held-out
+            frames by file name), a copy does not hold exactly the held-out stems, or two copies share a folder name
+            (the name is the copy's column in ``holdout_copies_loss.csv``).
+    """
+    from bfs2.training.labelfree_project import discover_project_pairs
+
+    if not copy_dirs:
+        return []
+    if not test_pairs:
+        raise ValueError("holdout_copy_dirs needs a held-out set (holdout_stems or test_split).")
+    names = [Path(d).name for d in copy_dirs]
+    if len(set(names)) != len(names):
+        raise ValueError(f"holdout_copy_dirs must have distinct folder names, got {names}.")
+    stems = [p.stem for p in test_pairs]
+    repeated = sorted({s for s in stems if stems.count(s) > 1})
+    if repeated:
+        raise ValueError(
+            f"holdout_copy_dirs matches copy frames to held-out frames by file name, and more than one held-out "
+            f"frame is named {repeated[:5]}. Hold out frames whose names differ, or drop holdout_copy_dirs."
+        )
+    out = []
+    for d in copy_dirs:
+        found = {p.stem: p for p in discover_project_pairs(Path(d), compartment, fl_source, use_aligned)}
+        if set(found) != set(stems):
+            raise ValueError(
+                f"held-out copy {d} holds stems {sorted(found)}, the held-out set {sorted(stems)}; they must be the same"
+            )
+        out.append((Path(d).name, attach_temporal_context([found[s] for s in stems], temporal_context)))
+    return out
+
+
+def write_epoch_losses(path: Path, columns: list[str], rows: list[list[float]]) -> Path:
+    """A table of per-epoch losses: ``epoch`` then ``columns``, one row per evaluated epoch."""
+    import csv
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(["epoch", *columns])
+        writer.writerows([[int(r[0]), *(f"{v:.8f}" for v in r[1:])] for r in rows])
+    return path
+
+
 def attach_temporal_context(pairs: list[LFSourcePair], temporal_context: int) -> list[LFSourcePair]:
     """Give each pair its brightfield frames t-k..t+k from the folder its input lives in.
 
@@ -824,7 +883,7 @@ def _make_l1_msssim_loss(ssim_weight: float = 0.1):  # pragma: no cover - requir
             self.ssim = SSIMLoss(spatial_dims=3, data_range=1.0)
             self.ssim_weight = float(ssim_weight)
             # Optional weight warmup: ramp the SSIM weight 0 -> ssim_weight over the first
-            # ``warmup_steps`` training steps so it doesn't fight the LR warmup (which is what
+            # ``warmup_steps`` training batches so it doesn't fight the LR warmup (which is what
             # makes a large constant SSIM weight diverge). 0 = constant weight from step 1.
             self.warmup_steps = 0
             self._step = 0
@@ -832,15 +891,20 @@ def _make_l1_msssim_loss(ssim_weight: float = 0.1):  # pragma: no cover - requir
         def set_warmup_steps(self, n: int) -> None:
             self.warmup_steps = int(n)
 
+        def advance_warmup(self) -> None:
+            """Move the warm-up on by one training batch. Not done in ``forward``: deep supervision scores every
+            output head."""
+            self._step += 1
+
         def current_weight(self) -> float:
-            if self.warmup_steps > 0 and self._step < self.warmup_steps:
+            # The ramp is a training schedule. In eval mode the weight is the target, so a held-out loss
+            # inside the warm-up compares with one after it.
+            if self.training and self.warmup_steps > 0 and self._step < self.warmup_steps:
                 return self.ssim_weight * (self._step / self.warmup_steps)
             return self.ssim_weight
 
         def forward(self, pred, target):
             w = self.current_weight()
-            if self.training and self.warmup_steps > 0:
-                self._step += 1
             # Normalize to [0, 1] (SSIM data_range=1.0). The affine uses the target's span as
             # DETACHED calibration constants (not a gradient path), floored at 1.0 -- z-scored
             # data has std~1, so a low-variance tile must not divide by a near-zero scale.
@@ -1152,6 +1216,20 @@ def _build_loss(request):
     return base
 
 
+def _set_msssim_warmup(loss_fn, warmup_epochs: float, batches_per_epoch: int):
+    """Set an ``l1_msssim`` loss's SSIM-weight warm-up; return that loss, or None when no warm-up was set.
+
+    The warm-up is counted in training batches (micro-batches), not optimizer steps: the trainer calls the returned
+    loss's ``advance_warmup()`` once per batch. A footprint term (``dice_weight``) wraps the base loss, so the SSIM
+    loss is looked for inside that wrapper too.
+    """
+    ssim_loss = getattr(loss_fn, "base", loss_fn)
+    if not warmup_epochs or warmup_epochs <= 0 or not hasattr(ssim_loss, "set_warmup_steps"):
+        return None
+    ssim_loss.set_warmup_steps(int(warmup_epochs * batches_per_epoch))
+    return ssim_loss if ssim_loss.warmup_steps else None
+
+
 def cosine_lr_factor(step: int, total_steps: int, warmup_steps: int, min_lr_ratio: float) -> float:
     """LR multiplier at optimizer step ``step``: linear warmup, cosine decay, then HELD at the floor.
 
@@ -1173,7 +1251,7 @@ def epoch_step_counts(stack_batches: Sequence[int], grad_accum_steps: int) -> tu
     """(micro-batches, optimizer steps) per epoch from the measured per-stack batch counts.
 
     The two units are not interchangeable: the scheduler steps once per optimizer step, while
-    the SSIM-weight warmup and the heartbeat count forward calls (micro-batches).
+    the SSIM-weight warmup and the heartbeat count micro-batches.
     """
     batches = max(1, sum(stack_batches))
     return batches, max(1, -(-batches // max(1, grad_accum_steps)))
@@ -1392,6 +1470,21 @@ def finetune_labelfree(
         weight_decay=request.weight_decay,
         fused=(device.type == "cuda"),
     )
+    # EMA of the weights (labelfree_ema), off unless ema_decay > 0: a shadow of the unwrapped model, updated after every
+    # optimizer step and never fed back to training. The held-out loss, the best-epoch selection, the epoch snapshots
+    # and the saved checkpoint then use the shadow; the raw weights' held-out loss is logged beside it.
+    _unwrapped_model = model.module if isinstance(model, _nn.DataParallel) else model
+    from bfs2.training.labelfree_ema import make_ema, update_ema_after_step
+
+    ema = None
+    _ema_rows: list[list[float]] = []
+    if request.ema_decay > 0:
+        ema = make_ema(_unwrapped_model, request.ema_decay)
+        logger.info(
+            "EMA of the weights on: decay %.8f per optimizer step (half-life %.0f steps).",
+            request.ema_decay,
+            math.log(0.5) / math.log(request.ema_decay),
+        )
 
     # AMP dtype: prefer bf16 (no GradScaler needed — wide exponent range) when CUDA
     # supports it; fall back to fp16 + GradScaler otherwise.
@@ -1415,6 +1508,38 @@ def finetune_labelfree(
     rng = np.random.default_rng(request.seed)
     gen = torch.Generator(device=device)
     gen.manual_seed(int(request.seed))
+
+    # Noise augmentation (simulated dim transmitted light, labelfree_noise_aug): off unless asked for. Its draws come
+    # from a generator of its own, so rng and gen -- every tile order, flip and gamma -- are the same as without it.
+    _na = request.noise_aug
+    if _na:
+        from bfs2.training import labelfree_noise_aug as _nam
+
+        _na_camera = _nam.Camera(*request.noise_aug_camera)
+        _na_gen = torch.Generator(device=device)
+        _na_gen.manual_seed(int(request.seed) + _nam.SEED_OFFSET)
+        _na_stacks = _nam.load_native_stacks(staging.train_pairs, request.noise_aug_native_dirs, _na_camera)
+        logger.info(
+            "Noise augmentation on: p=%.3f, f log-uniform in [%g, %g], camera offset=%.5f gain=%.3f read noise=%.5f; "
+            "native stacks for %d training input(s) verified against their model-grid inputs.",
+            request.noise_aug_prob,
+            request.noise_aug_f_range[0],
+            request.noise_aug_f_range[1],
+            *_na_camera,
+            len(_na_stacks),
+        )
+    # Extra held-out copies (e.g. the held-out frames dimmed): the selection loss becomes the mean over the held-out
+    # set and them.
+    _copy_sets = holdout_copy_sets(
+        request.holdout_copy_dirs,
+        staging.test_pairs,
+        request.compartment,
+        request.fl_source,
+        request.use_aligned,
+        temporal_context,
+    )
+    _copy_names = [name for name, _pairs in _copy_sets]
+    _copy_rows: list[list[float]] = []
 
     # Shared across every model under this output dir (NOT per-model): the cache key fingerprints
     # the source file alone, and z-scoring is independent of loss/init/compartment, so each model
@@ -1476,6 +1601,8 @@ def finetune_labelfree(
 
     _mit_cents: list[tuple[float, float, float]] = []
     _shal_cents: list[tuple[float, float, float]] = []
+    # The tile starts of the batch _iter_stack_tiles last yielded, for the noise augmentation.
+    _batch_tile_starts: list[list[tuple[int, ...]]] = [[]]
 
     def _iter_stack_tiles(
         stack_in: torch.Tensor,
@@ -1572,6 +1699,7 @@ def finetune_labelfree(
             y = torch.stack(ys, dim=0)
             w = torch.stack(ws, dim=0) if stack_w is not None else None
             fg = torch.stack(fgs, dim=0) if stack_fg is not None else None
+            _batch_tile_starts[0] = chunk
             yield x, y, w, fg
 
     def _iter_random_tiles(
@@ -2123,14 +2251,12 @@ def finetune_labelfree(
     # ``msssim_warmup_epochs`` epochs so it doesn't fight the LR warmup. Lets a larger target
     # weight train stably (a large constant weight diverges during warmup).
     _warmup_epochs = getattr(request, "msssim_warmup_epochs", 0.0)
-    if request.loss == "l1_msssim" and _warmup_epochs and _warmup_epochs > 0 and hasattr(loss_fn, "set_warmup_steps"):
-        # The loss counts forward calls (micro-batches), not optimizer steps.
-        _ws = int(_warmup_epochs * batches_per_epoch)
-        loss_fn.set_warmup_steps(_ws)
+    _ssim_loss = _set_msssim_warmup(loss_fn, _warmup_epochs, batches_per_epoch)
+    if _ssim_loss is not None:
         logger.info(
             "SSIM-weight warmup: ramping weight 0 -> %.3f over %d steps (%.2f epochs).",
             request.msssim_weight,
-            _ws,
+            _ssim_loss.warmup_steps,
             _warmup_epochs,
         )
 
@@ -2150,6 +2276,29 @@ def finetune_labelfree(
     # inside the training fn (import here, not at module top) so the GPU-free import path is unaffected.
     import time
 
+    def _held_out_loss(net: torch.nn.Module, pairs: list[LFSourcePair]) -> float:
+        """Mean loss of ``net`` over the grid tiles of ``pairs``; the tile orders draw from ``rng``.
+
+        The loss is in eval mode for the pass, so an ``l1_msssim`` loss scores it at its target SSIM weight, wherever
+        its warm-up stands. No other loss depends on the mode.
+        """
+        loss_fn.eval()
+        total, count = 0.0, 0
+        with torch.no_grad():
+            for _pair, stack_in, stack_tgt in _StackPrefetcher(pairs):
+                for x, y, _w, _fg in _iter_stack_tiles(stack_in, stack_tgt):
+                    with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
+                        pred = net(x)
+                        # test loss is monitoring-only: uniform weight makes l1_boundary == L1,
+                        # and the footprint (if any) uses the intensity gate here.
+                        loss = loss_fn(pred, y, torch.ones_like(y)) if needs_weight else loss_fn(pred, y)
+                    total += float(loss) * x.shape[0]
+                    count += x.shape[0]
+                    del x, y, loss
+                del stack_in, stack_tgt
+        loss_fn.train()
+        return total / max(1, count)
+
     per_epoch_s: list[float] = []
     _train_start = time.monotonic()
     for epoch in range(request.n_epochs):
@@ -2162,12 +2311,17 @@ def finetune_labelfree(
         micro = 0
         adv_g_sum = adv_d_sum = 0.0
         x_adv = None
+        _na_fs: list[float] = []
+        _na_tiles = 0
         for pair, stack_in, stack_tgt in _StackPrefetcher(staging.train_pairs):
             _tgt_spatial = tuple(stack_tgt.shape[1:])
             _mit_cents = _mitotic_centroids_for(pair) if (_mcf > 0.0 or _scf > 0.0) else []
             _shal_cents = _shallow_centroids.get(pair.input_path, []) if _scf > 0.0 else []
             stack_w = _load_boundary_weight_cpu(pair, _tgt_spatial) if needs_weight else None
             stack_fg = _load_foreground_cpu(pair, _tgt_spatial) if needs_fg else None
+            if _na:
+                _na_ns = _na_stacks[pair.input_path]
+                _na_dev = torch.from_numpy(_na_ns.raw.astype(np.float32)).to(device)
             for x, y, w, fg in iter_tiles(
                 stack_in,
                 stack_tgt,
@@ -2177,6 +2331,21 @@ def finetune_labelfree(
                 drop_last=drop_partial,
                 cnr_keep=tile_cnr_keep.get(pair.input_path),
             ):
+                if _na:
+                    # Before every other augmentation: the dimming acts on raw counts, gamma on the z-scored tile.
+                    x, _fs = _nam.apply_noise_aug(
+                        x,
+                        _batch_tile_starts[0],
+                        _na_dev,
+                        _na_ns,
+                        roi,
+                        _na_gen,
+                        prob=request.noise_aug_prob,
+                        f_range=request.noise_aug_f_range,
+                        camera=_na_camera,
+                    )
+                    _na_tiles += len(_fs)
+                    _na_fs += [v for v in _fs if v is not None]
                 if request.augment:
                     from bfs2.training.labelfree_augment import augment_batch
 
@@ -2218,6 +2387,8 @@ def finetune_labelfree(
                     else:
                         loss = _call_loss(loss_fn, pred, y, w, fg_loss)
                         p_main = pred
+                    if _ssim_loss is not None:
+                        _ssim_loss.advance_warmup()
                     if perceptual_fn is not None:
                         if _pgate == "mitotic":
                             # Undiluted: feature loss only on tiles that CONTAIN mitotic voxels.
@@ -2271,8 +2442,11 @@ def finetune_labelfree(
                         if scaler.is_enabled():
                             scaler.unscale_(optimizer)
                         _clip_grad_norm(model.parameters(), request.grad_clip_norm)
+                    _scale_before = scaler.get_scale() if ema is not None else 0.0
                     scaler.step(optimizer)
                     scaler.update()
+                    if ema is not None:
+                        update_ema_after_step(ema, _unwrapped_model, scaler, _scale_before)
                     optimizer.zero_grad(set_to_none=True)
                     if sched_per_step and scheduler is not None:
                         scheduler.step()
@@ -2290,18 +2464,34 @@ def finetune_labelfree(
                         optimizer.param_groups[0]["lr"],
                     )
             del stack_in, stack_tgt
+            if _na:
+                del _na_dev
         # Flush a trailing partial accumulation window.
         if micro % request.grad_accum_steps != 0:
             if request.grad_clip_norm and request.grad_clip_norm > 0:
                 if scaler.is_enabled():
                     scaler.unscale_(optimizer)
                 _clip_grad_norm(model.parameters(), request.grad_clip_norm)
+            _scale_before = scaler.get_scale() if ema is not None else 0.0
             scaler.step(optimizer)
             scaler.update()
+            if ema is not None:
+                update_ema_after_step(ema, _unwrapped_model, scaler, _scale_before)
             optimizer.zero_grad(set_to_none=True)
             if sched_per_step and scheduler is not None:
                 scheduler.step()
         train_losses.append(epoch_loss / max(1, n))
+        if _na:
+            logger.info(
+                "noise aug epoch %d: dimmed %d/%d tiles (%.3f); f median %.4f, min %.4f, max %.4f",
+                epoch + 1,
+                len(_na_fs),
+                _na_tiles,
+                len(_na_fs) / max(1, _na_tiles),
+                float(np.median(_na_fs)) if _na_fs else float("nan"),
+                min(_na_fs, default=float("nan")),
+                max(_na_fs, default=float("nan")),
+            )
 
         # Held-out loss every eval_every_n_epochs (always the final epoch); skipped epochs append
         # NaN so the curve/report/early-stop stay epoch-aligned. This is the big between-epoch gap
@@ -2310,24 +2500,43 @@ def finetune_labelfree(
         _do_eval = ((epoch + 1) % _eval_every == 0) or (epoch + 1 == request.n_epochs)
         if staging.test_pairs and _do_eval:
             model.eval()
-            t_loss, t_n = 0.0, 0
+            eval_model = ema.module if ema is not None else model
             # The test loss must cover the holdout GRID, never centred crops: the centroid lists
             # are the last TRAINING stack's, and with padding on a foreign centroid can miss the
             # held-out volume entirely (S9 coordinates inside S11 -> "crop start misses volume").
             _mit_cents, _shal_cents = [], []
-            with torch.no_grad():
-                for _pair, stack_in, stack_tgt in _StackPrefetcher(staging.test_pairs):
-                    for x, y, _w, _fg in _iter_stack_tiles(stack_in, stack_tgt):
-                        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
-                            pred = model(x)
-                            # test loss is monitoring-only: uniform weight makes l1_boundary == L1,
-                            # and the footprint (if any) uses the intensity gate here.
-                            loss = loss_fn(pred, y, torch.ones_like(y)) if needs_weight else loss_fn(pred, y)
-                        t_loss += float(loss) * x.shape[0]
-                        t_n += x.shape[0]
-                        del x, y, loss
-                    del stack_in, stack_tgt
-            test_losses.append(t_loss / max(1, t_n))
+            _held_out = _held_out_loss(eval_model, staging.test_pairs)
+            # Everything scored after this is extra monitoring, and must leave the numpy stream that training's
+            # tile orders draw from as the held-out loss left it.
+            _rng_state = rng.bit_generator.state
+            if not _copy_sets:
+                test_losses.append(_held_out)
+            else:
+                # Each copy is scored exactly like the held-out set; the selection loss is their mean.
+                _losses = [_held_out, *(_held_out_loss(eval_model, _cpairs) for _name, _cpairs in _copy_sets)]
+                test_losses.append(float(np.mean(_losses)))
+                _copy_rows.append([epoch + 1, *_losses, test_losses[-1]])
+                write_epoch_losses(
+                    output_root / "holdout_copies_loss.csv", ["held_out", *_copy_names, "mean"], _copy_rows
+                )
+                logger.info(
+                    "held-out loss epoch %d: %s; mean %.5f (selection loss)",
+                    epoch + 1,
+                    ", ".join(f"{n}={v:.5f}" for n, v in zip(["held_out", *_copy_names], _losses, strict=True)),
+                    test_losses[-1],
+                )
+            if ema is not None:
+                # The raw weights' held-out loss, logged beside the EMA weights' and never used.
+                _raw_held_out = _held_out_loss(model, staging.test_pairs)
+                _ema_rows.append([epoch + 1, _held_out, _raw_held_out])
+                write_epoch_losses(output_root / "ema_heldout_loss.csv", ["ema", "raw"], _ema_rows)
+                logger.info(
+                    "held-out loss epoch %d: EMA weights %.5f (selected on), raw weights %.5f",
+                    epoch + 1,
+                    _held_out,
+                    _raw_held_out,
+                )
+            rng.bit_generator.state = _rng_state
         elif staging.test_pairs:
             test_losses.append(float("nan"))  # skipped-eval epoch; keeps lists epoch-aligned
 
@@ -2360,7 +2569,7 @@ def finetune_labelfree(
         if test_losses and test_losses[-1] < best_test_loss:
             best_test_loss = test_losses[-1]
             plateau_epoch = epoch + 1
-            _best_core = model.module if isinstance(model, torch.nn.DataParallel) else model
+            _best_core = ema.module if ema is not None else _unwrapped_model
             best_backbone_state = {k: v.detach().cpu().clone() for k, v in _best_core.backbone.state_dict().items()}
 
         # Timestamped epoch snapshot of the *unwrapped* backbone (never overwrites).
@@ -2370,7 +2579,8 @@ def finetune_labelfree(
             if snapshots_dir is None:
                 snapshots_dir = output_root / "snapshots"
                 snapshots_dir.mkdir(parents=True, exist_ok=True)
-            snap_core = (model.module if isinstance(model, torch.nn.DataParallel) else model).backbone
+            # With the EMA on, the weights the held-out loss was measured on.
+            snap_core = (ema.module if ema is not None else _unwrapped_model).backbone
             ts = datetime.now().strftime("%Y%m%d-%H%M%S")
             snap_path = snapshots_dir / _snapshot_name(epoch + 1, ts)
             torch.save(
@@ -2419,6 +2629,8 @@ def finetune_labelfree(
             plateau_epoch,
             best_test_loss,
         )
+    elif ema is not None:  # no held-out set to select on: the last epoch's EMA weights
+        core.backbone.load_state_dict(ema.module.backbone.state_dict())
     # Save the bare backbone weights (the Identity head is parameter-free); config.yaml emits the
     # Identity head so LabelFreePredictor reloads the exact model.
     # Drop the deep-supervision heads (training-only) so the saved weights match the emitted

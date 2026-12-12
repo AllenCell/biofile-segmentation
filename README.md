@@ -31,7 +31,7 @@
 - **Annotation in napari**: a cell-phenotype annotator for classifier training, and a shared membrane-boundary annotator for comparing raw and restored masks (`bfs review-membranes`)
 - **Recipes and Example Datasets**: every training recipe has a runnable synthetic example (`bfs examples`), and `bfs recipes` lists, checks, prepares and exports recipes bound to their example datasets (<!-- stat:recipes -->10<!-- /stat --> recipes ship with BFS2, each bound to its example data: <!-- stat:recipes_validated -->4<!-- /stat --> validated by full runs on that data and <!-- stat:recipes_draft -->6<!-- /stat --> drafts awaiting their authors' validation)
 - **Background Jobs**: GUI stage runs continue on a server-side job, so reloading or closing the browser tab no longer stops them
-- **Well-Documented**: <!-- stat:params -->800+<!-- /stat --> parameters with detailed guides and examples (auto-generated from the canonical schema)
+- **Well-Documented**: <!-- stat:params -->900+<!-- /stat --> parameters with detailed guides and examples (auto-generated from the canonical schema)
 - **Reproducible Publication**: `reproducibility/` holds one guide per figure group of the BFS paper, from raw data to the published display item ([start here](reproducibility/QUICKSTART.md))
 - **Thoroughly Tested**: <!-- stat:test_functions -->17,000+<!-- /stat --> test functions across unit, integration, GUI, and self-hosted GPU suites
 
@@ -421,7 +421,7 @@ See the **[Data Viewer guide](docs/data-viewer.md)** for the walkthrough: data-t
 - **[Code Signing and SmartScreen](docs/code-signing.md)** - Why Windows may block the installer, and how to unblock it
 - **[Troubleshooting](docs/troubleshooting.md)** - Common install and runtime problems
 - **[CLI Reference](docs/cli.md)** - Every command, and every CSV key callable from direct CLI
-- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All <!-- stat:params -->800+<!-- /stat --> parameters explained (auto-generated)
+- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All <!-- stat:params -->900+<!-- /stat --> parameters explained (auto-generated)
 - **[Pipeline Tuning](docs/pipeline-tuning.md)** - Grid-search tuning with `bfs tune`
 - **[Performance Benchmark](docs/performance-benchmark.md)** - Measured speed/VRAM vs the Cellpose default config
 - **[Docker & Beaker Guide](docs/docker-beaker.md)** - Run on local Docker or AI2 Beaker H100 clusters
@@ -985,7 +985,7 @@ If you use BFS2 in your research, please cite:
   author = {Thirstrup, Derek},
   title = {BFS2: Bioimage Feature Suite 2},
   year = {2026},
-  version = {2.44.5},
+  version = {2.45.0},
   url = {https://github.com/AllenCell/biofile-segmentation}
 }
 ```
@@ -1058,14 +1058,14 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 
 ## Roadmap
 
-### Current Version (v2.44.5) <!-- x-release-please-version -->
+### Current Version (v2.45.0) <!-- x-release-please-version -->
 
 Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the history of each release.
 
 **Architecture and contracts**
 - Typed request/result pattern throughout
 - GUI-to-headless parity: every GUI setting is saved to `processing_parameters.csv` and read back by the CLI, and GUI stages run from the Pipeline page read the saved parameters
-- <!-- stat:params -->800+<!-- /stat --> registered parameters, with the parameter guide auto-generated from the canonical schema
+- <!-- stat:params -->900+<!-- /stat --> registered parameters, with the parameter guide auto-generated from the canonical schema
 - Blocking `mypy` gate in CI with no per-module overrides; 16 of 18 error codes enabled (only `annotation-unchecked` and `import-untyped` stay off)
 
 **GUI and assistant**

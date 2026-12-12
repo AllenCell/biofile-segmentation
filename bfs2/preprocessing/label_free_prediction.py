@@ -63,6 +63,7 @@ from .label_free_temporal import (
     n_input_frames,
     resolve_lf_temporal_context,
 )
+from .label_free_tta import LfTta, predict_d4_xy, resolve_lf_tta
 from .label_free_z_resample import pad_z_to, resample_z, resolve_lf_z_resample_factor, to_model_z_grid
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,8 @@ class LabelFreeSettings:
     z_resample_factor: float | None = None
     # lf_temporal_context: brightfield frames on each side of t the model takes (0 = the frame alone)
     temporal_context: int = 0
+    # lf_tta: test-time augmentation ("none", or "d4_xy": the mean over the 8 in-plane dihedral transforms)
+    tta: LfTta = "none"
 
 
 def engine_only_model_error(
@@ -196,6 +199,8 @@ class LabelFreePredictor:
       - Optional TensorRT engine compilation and inference
     """
 
+    tta: LfTta = "none"  # lf_tta; set per instance by __init__
+
     def __init__(
         self,
         config_path: str | Path | None,
@@ -209,9 +214,11 @@ class LabelFreePredictor:
         use_amp: bool = True,
         z_resample_factor: float | None = None,
         temporal_context: int = 0,
+        tta: LfTta = "none",
     ):
         self.device = torch.device(device)
         self.z_resample_factor = z_resample_factor
+        self.tta = tta
         # The checkpoint must have been trained with this many frames on each side of t.
         self.temporal_context = temporal_context
         self.in_channels = n_input_frames(temporal_context)
@@ -724,18 +731,35 @@ class LabelFreePredictor:
         # Shape: (1, C, Z, Y, X) - batch dim + one channel per brightfield frame
         tensor = torch.from_numpy(x).unsqueeze(0).to(self.device)
 
-        if self.backend == "tensorrt" and self.trt_engine is not None:
-            try:
-                pred = _sliding_window_inference(
-                    inputs=tensor,
-                    predictor=lambda x, **_kw: self.trt_engine(x),
-                    **self.inference_args,
+        use_engine = self.backend == "tensorrt" and self.trt_engine is not None
+
+        def infer(t: torch.Tensor) -> torch.Tensor:
+            nonlocal use_engine
+            if use_engine:
+                try:
+                    return _sliding_window_inference(
+                        inputs=t,
+                        predictor=lambda x, **_kw: self.trt_engine(x),
+                        **self.inference_args,
+                    )
+                except Exception as e:
+                    logger.warning(f"TensorRT inference failed for this volume, falling back to PyTorch: {e}")
+                    use_engine = False  # the rest of this volume's passes (lf_tta) run on PyTorch too
+            return self._predict_pytorch_tensor(t)
+
+        if self.tta == "d4_xy":
+            # The mean over the 8 in-plane dihedral transforms, each mapped back (label_free_tta). Odd rotations swap
+            # Y and X, and a TensorRT engine takes one patch shape, so the patch has to be square in the plane.
+            roi = self.inference_args.get("roi_size")
+            if roi is not None and len(roi) == 3 and roi[1] != roi[2]:
+                raise ValueError(
+                    f"lf_tta=d4_xy rotates the stack by 90 degrees in Y/X and needs a patch that is square in Y and "
+                    f"X; the patch is {tuple(roi)}. Set lf_roi_size to a square patch (e.g. {roi[0]},{roi[1]},{roi[1]})"
+                    f", or lf_tta=none."
                 )
-            except Exception as e:
-                logger.warning(f"TensorRT inference failed for this volume, falling back to PyTorch: {e}")
-                pred = self._predict_pytorch_tensor(tensor)
+            pred = predict_d4_xy(infer, tensor)
         else:
-            pred = self._predict_pytorch_tensor(tensor)
+            pred = infer(tensor)
 
         # Use explicit indexing to remove only batch/channel dims (0, 1),
         # preserving the Z axis for single-slice inputs (avoids over-squeeze).
@@ -1282,6 +1306,7 @@ class LabelFreeTuning:
     overlap: float = 0.25
     z_resample_factor: float | None = None
     temporal_context: int = 0
+    tta: LfTta = "none"
 
 
 def _is_blank(value: Any) -> bool:
@@ -1301,6 +1326,7 @@ def parse_lf_tuning_params(params: dict) -> LabelFreeTuning:
     tuning = LabelFreeTuning(
         z_resample_factor=resolve_lf_z_resample_factor(params),
         temporal_context=resolve_lf_temporal_context(params),
+        tta=resolve_lf_tta(params),
     )
 
     roi_str = "" if _is_blank(params.get("lf_roi_size")) else str(params.get("lf_roi_size")).strip()
@@ -1367,6 +1393,7 @@ def load_predictors(
             use_amp=settings.use_amp,
             z_resample_factor=settings.z_resample_factor,
             temporal_context=settings.temporal_context,
+            tta=settings.tta,
         )
     return predictors
 
@@ -1429,6 +1456,7 @@ def preload_lf_models(
             use_amp=settings.use_amp,
             z_resample_factor=settings.z_resample_factor,
             temporal_context=settings.temporal_context,
+            tta=settings.tta,
         )
 
     # Initialize empty queues
