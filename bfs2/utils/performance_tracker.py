@@ -229,9 +229,9 @@ class PerformanceTracker:
                     for event in self._events:
                         row = event.to_dict()
                         # Ensure all fields exist
-                        for field in fieldnames:
-                            if field not in row:
-                                row[field] = ""
+                        for fieldname in fieldnames:
+                            if fieldname not in row:
+                                row[fieldname] = ""
                         writer.writerow(row)
 
         # Save JSON summary

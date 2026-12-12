@@ -3085,6 +3085,7 @@ def _process_csv_batch(
                 overlap=lf_tuning.overlap,
                 z_resample_factor=lf_tuning.z_resample_factor,
                 temporal_context=lf_tuning.temporal_context,
+                tta=lf_tuning.tta,
             )
 
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -4196,6 +4197,7 @@ def _process_single_raw_file(
             overlap=lf_tuning.overlap,
             z_resample_factor=lf_tuning.z_resample_factor,
             temporal_context=lf_tuning.temporal_context,
+            tta=lf_tuning.tta,
         )
 
         lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
@@ -5242,6 +5244,7 @@ def _process_tiff_directory(
                 overlap=lf_tuning.overlap,
                 z_resample_factor=lf_tuning.z_resample_factor,
                 temporal_context=lf_tuning.temporal_context,
+                tta=lf_tuning.tta,
             )
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
             lf_selection = str(params.get("lf_models_to_run", "both")).strip().lower()  # pragma: no cover
