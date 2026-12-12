@@ -11,6 +11,8 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from .label_free_prediction import LabelFreeConfig
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,31 @@ def _as_plain_container(obj):
         except Exception as e:  # noqa: BLE001 - any resolution failure, not just interpolation
             logger.warning("Could not convert checkpoint config (resolve=%s): %s: %s", resolve, type(e).__name__, e)
     return None
+
+
+def _checkpoint_state_dict(ckpt: dict, ckpt_path: str | Path, *, config_path: str | Path | None) -> dict:
+    """The weights in a loaded label-free checkpoint file: its ``state_dict``, or all of an epoch snapshot.
+
+    The label-free trainer writes an epoch snapshot as the weights alone: ``backbone.*`` tensors, with no
+    ``state_dict`` entry around them and no ``hyper_parameters``. Its architecture, patch size and temporal
+    context are recorded only in the ``config.yaml`` the run wrote, so a snapshot without that config is refused.
+    Built from its tensor shapes it would run with assumed strides, a default patch and an unchecked frame count.
+    """
+    if "state_dict" in ckpt:
+        return ckpt["state_dict"]
+    if not any(str(key).startswith("backbone.") for key in ckpt):
+        raise ValueError(
+            f"{ckpt_path} is not a label-free checkpoint: it has no 'state_dict' entry and no 'backbone.*' "
+            f"weights (its first keys: {list(ckpt)[:5]}). Use a checkpoint or an epoch snapshot written by "
+            f"`bfs train_labelfree`."
+        )
+    if config_path is None:
+        raise ValueError(
+            f"{ckpt_path} is an epoch snapshot: it holds weights only, without the architecture, patch size and "
+            f"temporal context a checkpoint records. Put the config.yaml its training run wrote in the same "
+            f"folder, or pass that file as config_path."
+        )
+    return ckpt
 
 
 def _embedded_dynunet_config(ckpt: dict) -> dict | None:

@@ -204,6 +204,12 @@ established, on that project:
 | ceiling | nuclei AP@0.5 ≈ 0.43 / IoU ≈ 0.70 (Cellpose over-segments the L1-blurred edge) |
 | cell | trains identically (`--compartment cell` reads the cyto channel); SSIM 0.81, but instance AP low (hard downstream) |
 
+That table is one early experiment on one project. Where it and the
+[nuclei fine-tune guide](workflows/training/labelfree-finetune-nuclei.md) differ, follow the guide: its 2026-08
+sweep, on a pinned holdout, puts `l1grad_boundary` slightly ahead of plain `l1`, and it has separate recipes for
+single-timepoint plates, mitotic nuclei and a time-lapse plate
+([which recipe to start from](workflows/training/labelfree-finetune-nuclei.md#which-recipe-to-start-from)).
+
 ```bash
 ZOO=models/labelfree
 python -m bfs2.tools.labelfree_train \

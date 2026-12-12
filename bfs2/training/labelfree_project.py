@@ -241,7 +241,13 @@ def _correction_score(folder_name: str) -> int:
 
 
 def _is_raw_folder(folder_name: str) -> bool:
-    """True for a raw-extraction folder (no black-ref / z-atten / denoise)."""
+    """True for a raw-extraction folder (no black-ref / z-atten / denoise).
+
+    The label-free stage's own output folder (``LabelFree``, ``LabelFree_Crop``) carries none of those corrections
+    either, but it holds predicted fluorescence, never the brightfield a model trains on.
+    """
+    if folder_name.startswith("LabelFree"):
+        return False
     p = parse_folder_name(folder_name)
     return p["blackref_mode"] == "none" and not p["z_attenuation"] and not p["denoise"]
 

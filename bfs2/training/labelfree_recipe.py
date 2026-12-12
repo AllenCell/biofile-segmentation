@@ -102,6 +102,17 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     parts += ["--aug-flip", str(request.aug_flip)]
     parts += ["--aug-rot90", str(request.aug_rot90)]
     parts += ["--aug-noise-std", str(request.aug_noise_std)]
+    # Simulated dim transmitted light, held-out copies and the EMA: replayed only when used, so a run without them
+    # keeps its exact line.
+    if request.noise_aug:
+        parts += ["--noise-aug", "True", "--noise-aug-prob", str(request.noise_aug_prob)]
+        parts += ["--noise-aug-f-range", _q(f"{request.noise_aug_f_range[0]},{request.noise_aug_f_range[1]}")]
+        parts += ["--noise-aug-camera", _q(",".join(str(v) for v in request.noise_aug_camera))]
+        parts += ["--noise-aug-native-dirs", _q(",".join(str(d) for d in request.noise_aug_native_dirs))]
+    if request.holdout_copy_dirs:
+        parts += ["--holdout-copy-dirs", _q(",".join(str(d) for d in request.holdout_copy_dirs))]
+    if request.ema_decay:
+        parts += ["--ema-decay", str(request.ema_decay)]
 
     # --- LR schedule. ---
     parts += ["--lr-schedule", _q(request.lr_schedule)]
@@ -195,6 +206,8 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     # --- Mitotic levers (all default off; each changes what a gradient step sees or rewards). ---
     if request.mitotic_centered_fraction:
         parts += ["--mitotic-centered-fraction", str(request.mitotic_centered_fraction)]
+    # Mitotic-centred and shallow-centred crops are placed with the same jitter and padding.
+    if request.mitotic_centered_fraction or request.shallow_centered_fraction:
         parts += ["--mitotic-center-jitter", str(request.mitotic_center_jitter)]
         if not request.mitotic_center_pad:
             parts += ["--mitotic-center-pad", "False"]
@@ -228,6 +241,8 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
         parts += ["--require-gold-masks", "True"]
     if request.seg_eval_save_float32:
         parts += ["--seg-eval-save-float32", "True"]
+    if not request.seg_eval_cell_composite:
+        parts += ["--seg-eval-cell-composite", "False"]
     if request.seg_eval_out_min is not None:
         parts += ["--seg-eval-out-min", str(request.seg_eval_out_min)]
     if request.seg_eval_out_max is not None:
@@ -239,27 +254,28 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     # --- Phenotype oversampling (omitted at off/default values to keep recipes clean). ---
     if request.oversample_fraction:
         parts += ["--oversample-fraction", str(request.oversample_fraction)]
-        # interphase_class only matters when oversampling is active; emit it if non-default.
-        if request.interphase_class != "interphase":
-            parts += ["--interphase-class", _q(request.interphase_class)]
+    # interphase_class only matters when oversampling is active (by fraction or by rules); emit it if non-default.
+    if (request.oversample_fraction or request.class_fraction_rules) and request.interphase_class != "interphase":
+        parts += ["--interphase-class", _q(request.interphase_class)]
     if request.class_fraction_rules:
         parts += ["--class-fraction-rules", _q(";".join(request.class_fraction_rules))]
-    if (request.oversample_fraction or request.class_fraction_rules) and request.class_min_confidence:
+    # Not tied to oversampling: the mitotic-centred crops, the mitotic voxel weight, the mitotic gates and the
+    # held-out segmentation eval all read the classifier predictions through this threshold.
+    if request.class_min_confidence:
         parts += ["--class-min-confidence", str(request.class_min_confidence)]
     if request.predictions_csv is not None:
         parts += ["--predictions-csv", _q(request.predictions_csv)]
 
-    # --- Early stop + snapshots (both default on, so the OFF state must be written too). ---
+    # --- Early stop, snapshots and the held-out loss interval. All three default on (patience 12, every 5 epochs),
+    # so each is written whatever its value: left out at 0 or at 1, it would replay at its default. ---
     if request.early_stop_patience:
         parts += ["--early-stop-patience", str(request.early_stop_patience)]
         # Always written: the CLI default is 1e-4, so an explicit 0.0 would otherwise replay differently.
         parts += ["--early-stop-min-delta", str(request.early_stop_min_delta)]
     else:
         parts += ["--early-stop-patience", "0"]
-    if request.snapshot_every_n_epochs:
-        parts += ["--snapshot-every-n-epochs", str(request.snapshot_every_n_epochs)]
-    if getattr(request, "eval_every_n_epochs", 1) != 1:
-        parts += ["--eval-every-n-epochs", str(request.eval_every_n_epochs)]
+    parts += ["--snapshot-every-n-epochs", str(request.snapshot_every_n_epochs)]
+    parts += ["--eval-every-n-epochs", str(request.eval_every_n_epochs)]
 
     return " ".join(parts)
 

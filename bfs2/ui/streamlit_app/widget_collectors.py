@@ -573,6 +573,7 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "lf_model_variant_path",
         "lf_model_voxel_z_um",
         "lf_temporal_context",
+        "lf_tta",
         # Label-free performance tuning
         "lf_roi_size",
         "lf_sw_batch_size",

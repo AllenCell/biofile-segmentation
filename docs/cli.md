@@ -19,7 +19,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`), `profile` (Cell Painting plate profiles; the `profiling` stage of `batch`) |
 | Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `memory where/export/merge` (the Claude assistant's memory), `tune grid/analyze` |
 | Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
-| Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
+| Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `make_labelfree_project`, `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
 | Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
 | Batch effects across projects | `qc_report` (graded batch-QC report), `batch_correct` (a corrected copy of the features for the viewer), `data_viewer` (the interactive Data Viewer on one project or several compared; see [Data Viewer](data-viewer.md#comparing-projects)) |
 | luxar (Gaussian splats) | `luxar_tracks`, `luxar_qc` |
@@ -294,7 +294,7 @@ bfs train_sweep \
   --output-dir /analysis/finetune
 ```
 
-### Label-free models (`bfs train_labelfree`, `bfs train_labelfree_select`)
+### Label-free models (`bfs train_labelfree`, `bfs train_labelfree_select`, `bfs make_labelfree_project`)
 
 `bfs train_labelfree` trains or fine-tunes a brightfield-to-fluorescence model. In project mode
 (`--project-dirs` and/or `--training-csv`) the brightfield input and the `--compartment` target
@@ -308,6 +308,27 @@ of the same scene (the edge frame repeats at the first and last timepoint). Ever
 neighbouring timepoints in its brightfield folder, and a single-frame `--init` checkpoint is widened
 with zero weights on the new frames, so training starts from exactly the single-frame model. The
 checkpoint records k, and preprocessing refuses to run it unless `lf_temporal_context` is the same k.
+On the one time-lapse plate where it was measured, k = 1 gave no gain over k = 0
+([result](workflows/training/labelfree-finetune-nuclei.md#temporal-context-result)); the default is 0.
+
+`bfs make_labelfree_project <source_project> <output_project>` writes a training project from one position
+of a preprocessed time-lapse project. `--model-voxel-z-um` resamples the brightfield and the target along z
+to the spacing the model was trained at (predict with `lf_model_voxel_z_um` set to the same value).
+`--tracks-dir` (the position's tracked folder) turns the tracked masks into gold masks and every division into
+rows of `classifier_predictions/track_divisions/predictions.csv`, which `--oversample-fraction` and
+`--mitotic-centered-fraction` read. `--dim-to-mean` with `--camera offset,gain,read_noise` writes a copy
+whose brightfield is dimmed with a camera model.
+
+Three options follow from it. All are off by default.
+
+| Option | What it does |
+|---|---|
+| `--noise-aug True` | Dims each training tile with probability `--noise-aug-prob` by a factor drawn log-uniformly from `--noise-aug-f-range`, on the recorded camera counts. Needs `--noise-aug-camera offset,gain,read_noise` (measured on your camera; there is no default) and `--noise-aug-native-dirs` (the folders holding each training frame's recorded brightfield, checked against the training input). Tile sampling and temporal context 0 only. |
+| `--holdout-copy-dirs a,b` | Selects the checkpoint on the mean of the held-out loss and the loss on each copy of the held-out frames (for example dimmed copies from `make_labelfree_project`). Writes `holdout_copies_loss.csv`. |
+| `--ema-decay d` | Keeps an exponential moving average of the weights, updated after every optimizer step. The held-out loss, the checkpoint selection, the epoch snapshots and the saved checkpoint use the averaged weights; the raw weights' held-out loss is written beside it in `ema_heldout_loss.csv`. |
+
+At prediction, the `lf_tta` setting (`none` or `d4_xy`) averages the prediction over the 8 flips and
+90-degree rotations of the Y/X plane, at 8 times the prediction time.
 
 `bfs train_labelfree_select` fine-tunes each checkpoint in `--ckpts` (plus a from-scratch model unless
 `--include-scratch=False`) on the same data and split, spreads the runs over `--gpu-devices`, and ranks
@@ -317,13 +338,15 @@ them by held-out quality (`--criterion`, default `pearson`) in
 ```bash
 bfs train_labelfree --project-dirs /data/plates/P1,/data/plates/P2 --compartment nuclei \
   --init /zoo/nuclei/anm.ckpt --output-dir /analysis/lf --model-name lf_nuclei
+bfs make_labelfree_project /data/plates/P3 /analysis/lf_p3_s1 --scene P3_S1 --model-voxel-z-um 0.5 \
+  --tracks-dir /data/plates/P3/tracked/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked/P3_S1
 bfs train_labelfree_select --project-dirs /data/plates/P1 --compartment cell \
   --ckpts /zoo/cell/acm_v2.ckpt,/zoo/cell/acm_v3.ckpt --gpu-devices 0,1 --output-dir /analysis/lf
 ```
 
 Both commands take many more flags (loss, augmentation, sampling, evaluation); `bfs train_labelfree --help`
 lists them, and [Label-free fine-tuning (nuclei)](workflows/training/labelfree-finetune-nuclei.md) walks
-through a full run.
+through a full run, including a [time-lapse plate](workflows/training/labelfree-finetune-nuclei.md#fine-tuning-to-a-time-lapse-plate-the-2026-11-models).
 
 ---
 
