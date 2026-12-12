@@ -1589,6 +1589,7 @@ back half the gain. Per-class recall tells the same story at lower resolution: m
 0.386 → 0.421 (seed 1: 0.509), on n=57.</p>
 <p><strong>Verdict:</strong> <code>--mitotic-centered-fraction 0.5 --mitotic-center-jitter 8</code> is the one lever in this
 sweep that changed mitotic rendering, and it is free — same data, same loss, same wall-clock.</p>
+<p><a id="lever-1b-padding-and-shallow-centring-the-caax-plate"></a></p>
 <h3 id="lever-1b-padding-and-shallow-centring-the-caax-plate">Lever 1b — padding and shallow centring (the CAAX plate)</h3>
 <p><code>mc_c50</code> does not transfer to a different plate: zero-shot on the CAAX H2B plate
 (<code>3500008161_20251118_Nikon1</code>, same microscope) it scores AP@0.5 <strong>0.03</strong> and RF AUC <strong>0.48</strong> —
@@ -2208,6 +2209,7 @@ gradient and that is exactly the lever that moved.</p>
 <li>Only then revisit the adversarial term (<code>--adv-weight 0.2 --adv-gate mitotic</code>), which needs
    the information to be present before it can reward it.</li>
 </ol>
+<p><a id="mitotic-sweep-exact-recipes"></a></p>
 <h3 id="the-exact-recipes">The exact recipes</h3>
 <p>The one that moved (Nikon set, <code>mc_c50</code>). <code>--holdout-stems</code> pins the 4-stack test set;
 <code>--cnr-gate False --early-stop-patience 0</code> are <strong>required</strong> — both default on, and the trainer's
@@ -2254,6 +2256,418 @@ is clamped at <code>min_lr_ratio</code> past its estimated total (<code>cosine_l
 costs an early floor and never a re-warm. The arms above were all affected equally and were not
 re-run; the comparison between them stands, their absolute numbers are a 24-epoch model's.</p>
 </blockquote>
+<p><a id="fine-tuning-to-a-time-lapse-plate-the-2026-11-models"></a></p>
+<h2 id="fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</h2>
+<p>Every model above was trained on single timepoints. A time-lapse plate asks for two more things. Its z spacing may
+not be the model's (1.0 µm here, against the 0.5 µm <code>pad_mit50</code> was trained at), and what matters downstream is
+tracking, which breaks where two daughters are drawn as one nucleus. This section is the recipe that adapted
+<code>pad_mit50</code> to one such plate from a single H2B-labelled position, the learning curve over how many frames of that
+position are used, and three options trained or run on top of it: simulated dim transmitted light, an average of the
+weights, and test-time augmentation.</p>
+<p>The plate is 3500008245 (Nikon 40x, three positions, 100 timepoints used, 0.1625 × 0.1625 × 1.0 µm, H2B nuclei in
+channel 1, brightfield in channel 3). Position S1 trains, six frames of S0 are held out to select the checkpoint, and
+S2 is the test position.</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>What it is</th>
+<th>Checkpoint</th>
+<th>sha256</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pad_mit50</code></td>
+<td>the base (<a href="#lever-1b-padding-and-shallow-centring-the-caax-plate">above</a>)</td>
+<td><code>pad_mit50_epoch092.ckpt</code></td>
+<td><code>906be37b2f26cdda41d278235527b6d63f6e0b86a25fab6d88525a2c70d54e09</code></td>
+</tr>
+<tr>
+<td><code>pad_mit50_tc0</code></td>
+<td><code>pad_mit50</code> fine-tuned on 20 frames of S1</td>
+<td><code>pad_mit50_tc0_epoch052.ckpt</code></td>
+<td><code>c55ab91a292cd264ae90deb0b47b29ea85600bd89d3270b95e21ef1a41e1c4ef</code></td>
+</tr>
+<tr>
+<td><strong><code>pad_mit50_r2_e1a</code></strong></td>
+<td><code>pad_mit50</code> fine-tuned on all 100 frames of S1</td>
+<td><code>pad_mit50_r2_e1a_epoch012.ckpt</code></td>
+<td><code>72c54293c02679754132198261d446fbac48500fa648d74b30423f2377749afe</code></td>
+</tr>
+<tr>
+<td><code>pad_mit50_na</code></td>
+<td>the 20-frame fine-tune with simulated dim light</td>
+<td><code>pad_mit50_na_epoch050.ckpt</code></td>
+<td><code>b8dbd270decac91adf4e08baeceb50317588edfd18bb80bd19aaeaf6b8e6da11</code></td>
+</tr>
+<tr>
+<td><code>nae</code></td>
+<td><code>mc_c50</code>'s recipe with simulated dim light and averaged weights</td>
+<td><code>nae_epoch100.ckpt</code></td>
+<td><code>485a5244b9296f4883372996e1a43924b0a586f1782aa5f082ffcc88a85efaf0</code></td>
+</tr>
+</tbody>
+</table>
+<p>None of these checkpoints has a public URL yet.</p>
+<h3 id="step-1-process-and-track-the-labelled-position">Step 1 — process and track the labelled position</h3>
+<p>Run the ordinary pipeline on the labelled positions (preprocess, segment, track on the H2B channel). The training
+project is built from three of its outputs: the brightfield stacks in <code>preprocessed/Raw_Crop</code>, the denoised H2B
+stacks, and the position's tracked folder (<code>tracking_data.json</code> and <code>*_tracked.tif</code>).</p>
+<h3 id="step-2-build-the-training-projects-bfs-make_labelfree_project">Step 2 — build the training projects (<code>bfs make_labelfree_project</code>)</h3>
+<div class="highlight"><pre><span></span><code><span class="nv">FL</span><span class="o">=</span>BROffsetCorrected_AttenuationCorrected_Denoised_Crop
+<span class="nv">S1</span><span class="o">=</span>3500008245_20251212_Nikon1_6.2_10.1_S1
+<span class="nv">S0</span><span class="o">=</span>3500008245_20251212_Nikon1_6.2_10.1_S0
+
+<span class="c1"># The training position: all 100 frames (pad_mit50_r2_e1a) ...</span>
+bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>train_s1<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S1</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">1</span>-100<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span><span class="w"> </span>--tracks-dir<span class="w"> </span>plate_8245/tracked/<span class="si">${</span><span class="nv">FL</span><span class="si">}</span>_3d_flows_tracked/<span class="nv">$S1</span>
+<span class="c1"># ... or the 20 frames pad_mit50_tc0 and pad_mit50_na trained on:</span>
+<span class="c1">#   --timepoints 5,13,14,15,23,24,31,32,39,45,46,47,50,58,66,72,79,86,87,96</span>
+
+<span class="c1"># Six frames of another position, held out to select the checkpoint. No masks are needed.</span>
+bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>heldout_s0<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S0</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">4</span>,22,59,70,82,92<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span>
+</code></pre></div>
+<p>What the command does, and why:</p>
+<ul>
+<li><strong><code>--model-voxel-z-um 0.5</code> puts the stacks on the model's z grid.</strong> The model learns the brightfield defocus
+  pattern plane by plane, so it has to be trained on the grid it will predict on. Brightfield and target are
+  resampled along z with the linear resampling prediction itself uses, the masks by nearest neighbour, and the
+  written project's <code>voxel_z_um</code> becomes 0.5. Predict with <code>lf_model_voxel_z_um</code> set to the same value (step 4).</li>
+<li><strong><code>--tracks-dir</code> supplies gold masks and the mitotic objects without a phase classifier.</strong> The tracked masks
+  become the gold masks that <code>l1grad_boundary</code> takes its rim weights from. Every division in the lineage is written
+  to <code>classifier_predictions/track_divisions/predictions.csv</code>: the mother in her last four frames as <code>metaphase</code>,
+  each daughter in her first three as <code>telophase</code>. That table is what <code>--oversample-fraction</code> and
+  <code>--mitotic-centered-fraction</code> read. The 20 frames above hold 340 such objects.</li>
+<li><strong>Which frames.</strong> The 20 frames were picked to cover divisions: repeatedly take the frame within three frames of
+  the most division events not yet covered, then the frames with the most dividing nuclei. With all 100 frames
+  there is nothing to pick.</li>
+<li>The output folder must be new, and a build that fails removes what it wrote. <code>labelfree_project.json</code> in it
+  records what was built. Its settings file is the source project's with <code>voxel_z_um</code> set to the new spacing and
+  <code>anisotropy_ratio</code> recomputed from it.</li>
+</ul>
+<p><code>bfs train_labelfree</code> reads a project that has already run label-free prediction correctly from this release on:
+earlier releases took the <code>LabelFree_Crop</code> output folder for the brightfield folder and found no training pairs.</p>
+<h3 id="step-3-train">Step 3 — train</h3>
+<p>This is the command of the 20-frame run (<code>pad_mit50_tc0</code>), with this section's project names. The run passed
+<code>--gpu-device 1</code>, a choice of machine.</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--project-dirs<span class="w"> </span>train_s1,heldout_s0<span class="w"> </span>--holdout-stems<span class="w"> </span>_S0_T<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--init<span class="w"> </span>/path/to/pad_mit50_epoch092.ckpt<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span>--fl-source<span class="w"> </span>BROffsetCorrected_AttenuationCorrected_Denoised_Crop<span class="w"> </span>--use-aligned<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>lf_out<span class="w"> </span>--model-name<span class="w"> </span>pad_mit50_tc0<span class="w"> </span>--temporal-context<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">60</span><span class="w"> </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--weight-decay<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--batch-size<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--loss<span class="w"> </span>l1grad_boundary<span class="w"> </span>--grad-weight<span class="w"> </span><span class="m">1</span>.5<span class="w"> </span>--grad-z-weight<span class="w"> </span><span class="m">1</span>.5<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--boundary-weight-alpha<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span>--boundary-weight-sigma<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span>--grad-clip-norm<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--oversample-fraction<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--mitotic-centered-fraction<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--mitotic-center-jitter<span class="w"> </span><span class="m">8</span><span class="w"> </span>--mitotic-center-pad<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cnr-gate<span class="w"> </span>False<span class="w"> </span>--seg-eval<span class="w"> </span>False<span class="w"> </span>--early-stop-patience<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--eval-every-n-epochs<span class="w"> </span><span class="m">2</span><span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">20</span><span class="w"> </span>--cache-normalized-stacks<span class="w"> </span>False<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu<span class="w"> </span>True<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span>
+</code></pre></div>
+<p><code>--holdout-stems _S0_T</code> holds out every frame of position S0, so the checkpoint is the epoch with the lowest loss
+on a position the model never trains on. The 100-frame run (<code>pad_mit50_r2_e1a</code>) differs in three flags:</p>
+<div class="highlight"><pre><span></span><code><span class="w">  </span>--model-name<span class="w"> </span>pad_mit50_r2_e1a<span class="w"> </span>--n-epochs<span class="w"> </span><span class="m">12</span><span class="w"> </span>--eval-every-n-epochs<span class="w"> </span><span class="m">1</span><span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">4</span>
+</code></pre></div>
+<p>The epoch count keeps the number of crops seen the same, not the number of epochs:</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>S1 frames</th>
+<th>Crops per epoch</th>
+<th>Epochs</th>
+<th>Crops seen</th>
+<th>Kept epoch</th>
+<th>Held-out loss</th>
+<th>Hours</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5-frame point</td>
+<td>5</td>
+<td>1,247</td>
+<td>240</td>
+<td>299,280</td>
+<td>32</td>
+<td>0.38140</td>
+<td>6.1</td>
+</tr>
+<tr>
+<td><code>pad_mit50_tc0</code></td>
+<td>20</td>
+<td>5,121</td>
+<td>60</td>
+<td>307,260</td>
+<td>52</td>
+<td>0.36761</td>
+<td>9.0</td>
+</tr>
+<tr>
+<td><code>pad_mit50_r2_e1a</code></td>
+<td>100</td>
+<td>26,098</td>
+<td>12</td>
+<td>313,176</td>
+<td>12</td>
+<td>0.35782</td>
+<td>6.8</td>
+</tr>
+</tbody>
+</table>
+<h3 id="step-4-deploy">Step 4 — deploy</h3>
+<p>Put the checkpoint and its <code>config.yaml</code> in <code>&lt;label_free_model_dir&gt;/&lt;variant&gt;/nuclei/</code> and set, in the project
+that will be predicted:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>label_free_enabled</code></td>
+<td><code>True</code></td>
+</tr>
+<tr>
+<td><code>lf_model_variant</code></td>
+<td>the variant folder's name</td>
+</tr>
+<tr>
+<td><code>lf_models_to_run</code></td>
+<td><code>nuclei</code></td>
+</tr>
+<tr>
+<td><code>lf_model_voxel_z_um</code></td>
+<td><code>0.5</code></td>
+</tr>
+<tr>
+<td><code>lf_temporal_context</code></td>
+<td><code>0</code></td>
+</tr>
+<tr>
+<td><code>seg_nuclei_input_source</code></td>
+<td><code>Label Free</code></td>
+</tr>
+</tbody>
+</table>
+<p>The held-out plate below was run this way with <code>bfs batch</code>.</p>
+<h3 id="what-the-frames-buy">What the frames buy</h3>
+<p>On the plate's test position S2 (100 frames, scored against the H2B tracks of the same position):</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>S1 frames</th>
+<th>TRA</th>
+<th>LNK</th>
+<th>IDF1</th>
+<th>AP@0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5-frame point</td>
+<td>5</td>
+<td>0.9199</td>
+<td>0.8349</td>
+<td>0.7090</td>
+<td>0.7025</td>
+</tr>
+<tr>
+<td><code>pad_mit50_tc0</code></td>
+<td>20</td>
+<td>0.9433</td>
+<td>0.8750</td>
+<td>0.7439</td>
+<td>0.7296</td>
+</tr>
+<tr>
+<td><code>pad_mit50_r2_e1a</code></td>
+<td>100</td>
+<td>0.9495</td>
+<td>0.8886</td>
+<td>0.7555</td>
+<td>0.7430</td>
+</tr>
+</tbody>
+</table>
+<p><code>pad_mit50</code> itself, not fine-tuned, has TRA 0.8694 there. The 100-frame model is ahead of the 20-frame model by
+TRA +0.0061 [+0.0042, +0.0081] (paired lineage bootstrap). S2 was scored for many models while these were developed,
+so treat the table as a learning curve, not as a test result.</p>
+<p>On a plate neither model saw, 3500008295 (two positions, 132 and 112 frames), the TRA difference from <code>pad_mit50</code> is
++0.0743 [+0.0651, +0.0836] for <code>pad_mit50_tc0</code> and +0.0924 [+0.0814, +0.1033] for <code>pad_mit50_r2_e1a</code>. Read it with
+two cautions. That plate's transmitted light is about 25 times dimmer than the training plate's (mid-plane mean 517
+against 13,103 counts at the first timepoint), and every model's absolute TRA is low there (pooled 0.3017 for
+<code>pad_mit50</code>, 0.3760, 0.3941). And the fraction of daughters merged just after a division was higher than
+<code>pad_mit50</code>'s on that plate, by 0.0420 and 0.0611.</p>
+<h3 id="dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — <code>--noise-aug</code> and <code>--holdout-copy-dirs</code></h3>
+<p>A model fine-tuned on a bright plate collapses when the transmitted light is dim, and plates differ: the held-out
+plate above is 25 times dimmer than this one. Simulated on ten frames of S2 by dimming the recorded brightfield with
+a camera model, detection (DET) fell as follows:</p>
+<table>
+<thead>
+<tr>
+<th>Brightfield mid-plane mean (counts)</th>
+<th><code>pad_mit50</code></th>
+<th><code>pad_mit50_tc0</code></th>
+<th><code>pad_mit50_na</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>about 15,700 (as recorded)</td>
+<td>0.890</td>
+<td>0.950</td>
+<td>0.943</td>
+</tr>
+<tr>
+<td>1,904.5</td>
+<td>0.868</td>
+<td>0.731</td>
+<td>0.909</td>
+</tr>
+<tr>
+<td>517</td>
+<td>0.648</td>
+<td>0.161</td>
+<td>0.849</td>
+</tr>
+</tbody>
+</table>
+<p><code>pad_mit50_na</code> is the 20-frame recipe with one change: half of the training tiles are dimmed by a random factor
+before they are normalised. It costs a little at full light (DET −0.008 [−0.014, −0.002] against <code>pad_mit50_tc0</code>)
+and removes the collapse.</p>
+<p><strong>The camera model.</strong> A tile's recorded counts x become
+<code>offset + gain × Poisson(max(x − offset, 0) × f / gain) + Normal(0, read_noise²)</code>: the light is scaled by f and the
+photon noise that level would have is drawn anew. The three camera values are measurements, and BFS has no default
+for them:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>This camera</th>
+<th>How it was measured</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>offset</code> (dark level, counts)</td>
+<td>101.54</td>
+<td>mean of a dark reference of the same camera (its two channels read 101.99 and 101.10)</td>
+</tr>
+<tr>
+<td><code>gain</code> (counts per electron)</td>
+<td>4.41</td>
+<td>photon-transfer fit: temporal variance against mean over flat background patches of the brightfield; median of 10 runs, range 4.16 to 4.49</td>
+</tr>
+<tr>
+<td><code>read_noise</code> (counts)</td>
+<td>2.12</td>
+<td>spatial standard deviation of single dark frames (2.46 and 1.78); an upper bound</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Held-out copies.</strong> With dimmed tiles in training, the plain held-out loss no longer says which epoch is best at
+the light levels that matter. The checkpoint was therefore selected on the mean of the held-out loss and the loss
+on two dimmed copies of the same six frames, built with the same command:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">CAM</span><span class="o">=</span><span class="m">101</span>.54258019832538,4.41,2.119325148565795
+bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>heldout_s0_D1<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S0</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">4</span>,22,59,70,82,92<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span><span class="w"> </span>--dim-to-mean<span class="w"> </span><span class="m">1904</span>.5<span class="w"> </span>--camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span>--dim-seed<span class="w"> </span><span class="m">20261130</span>,1
+bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>heldout_s0_D2<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S0</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">4</span>,22,59,70,82,92<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span><span class="w"> </span>--dim-to-mean<span class="w"> </span><span class="m">517</span><span class="w"> </span>--camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span>--dim-seed<span class="w"> </span><span class="m">20261130</span>,2
+</code></pre></div>
+<p><code>--dim-to-mean</code> is the mid-plane mean each frame is brought to; choose the levels of the plates the model has to
+work on. The dimming is applied to the recorded stack, before the z resampling.</p>
+<p>Training adds these flags to the 20-frame command (and the run saved a snapshot every 2 epochs):</p>
+<div class="highlight"><pre><span></span><code><span class="w">  </span>--model-name<span class="w"> </span>pad_mit50_na<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--noise-aug<span class="w"> </span>True<span class="w"> </span>--noise-aug-prob<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--noise-aug-f-range<span class="w"> </span><span class="m">0</span>.025,1.0<span class="w"> </span>--noise-aug-camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--noise-aug-native-dirs<span class="w"> </span>plate_8245/preprocessed/Raw_Crop/<span class="nv">$S1</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--holdout-copy-dirs<span class="w"> </span>heldout_s0_D1,heldout_s0_D2<span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">2</span>
+</code></pre></div>
+<p><code>--noise-aug-native-dirs</code> names the folder that holds each training frame's brightfield as recorded, under the
+same file name. The trainer checks that every training input is exactly that stack resampled, and dims the
+recorded planes under each tile before resampling them, so the added noise has the plane-to-plane correlation a
+real dim stack has after resampling. It needs tile sampling and temporal context 0.</p>
+<p>The run kept epoch 50 of 60: mean loss 0.39071 (as recorded 0.37093, dimmed copies 0.38938 and 0.41183). The
+per-epoch table is <code>holdout_copies_loss.csv</code>.</p>
+<p>Two limits. The table above tests the model on the noise model it was trained with, so it shows the augmentation
+does what it is meant to. On the real dim plate 3500008295 the pooled TRA of <code>pad_mit50_na</code> was 0.3637, between
+<code>pad_mit50</code> (0.3017) and <code>pad_mit50_tc0</code> (0.3760): there it did not beat the plain 20-frame fine-tune.</p>
+<h3 id="averaged-weights-ema-decay">Averaged weights — <code>--ema-decay</code></h3>
+<p><code>--ema-decay d</code> keeps a second copy of the model that follows the trained weights slowly
+(<code>average ← d × average + (1 − d) × weights</code> after every optimizer step). The held-out loss, the checkpoint
+selection, the epoch snapshots and the saved checkpoint all use the average; the trained weights' own held-out loss
+is written beside it in <code>ema_heldout_loss.csv</code>.</p>
+<p><code>nae</code> is <a href="#mitotic-sweep-exact-recipes"><code>mc_c50</code>'s command</a> with simulated dim light and this average added. <code>mc_c50</code> was
+trained before padded centred crops existed, hence <code>--mitotic-center-pad False</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="w">  </span>--model-name<span class="w"> </span>nae<span class="w"> </span>--mitotic-center-pad<span class="w"> </span>False<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--include-stems<span class="w"> </span><span class="s2">"&lt;the 15 training stems&gt;;&lt;the 4 held-out stems&gt;"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--noise-aug<span class="w"> </span>True<span class="w"> </span>--noise-aug-prob<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--noise-aug-f-range<span class="w"> </span><span class="m">0</span>.025,1.0<span class="w"> </span>--noise-aug-camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--noise-aug-native-dirs<span class="w"> </span><span class="s2">"&lt;the Raw_Crop folder of each of the 19 stacks, comma-separated&gt;"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--ema-decay<span class="w"> </span><span class="m">0</span>.9994456359721023
+</code></pre></div>
+<p>The decay is 0.5^(8/10000): a half-life of 10,000 training crops, 1,250 steps at batch 8. The run kept epoch 100 of
+100 (averaged-weight held-out loss 0.60632, trained weights 0.60631).</p>
+<p>On 16 positions of plate 3500008847 that no model had seen, <code>nae</code> scored <strong>below</strong> <code>mc_c50</code>: AP@0.5 difference
+−0.034 [−0.059, −0.009]. Nothing measured so far favours the average for this model; the flag is here so the run
+can be repeated, and for training runs whose held-out loss is noisy from epoch to epoch.</p>
+<h3 id="test-time-augmentation-lf_tta">Test-time augmentation — <code>lf_tta</code></h3>
+<p>Setting <code>lf_tta</code> to <code>d4_xy</code> (Preprocessing → Label-Free → Test-time augmentation in the app) predicts each stack
+under the 8 flips and 90-degree rotations of the Y/X plane, maps each prediction back and averages them. z is never
+flipped. It costs 8 predictions per stack, and needs a patch that is square in Y and X (64 × 160 × 160, the patch of
+every model here, is). As with any label-free setting, a prediction that already exists is reused: remove it to
+predict again after changing the mode.</p>
+<p>On the same 16 positions it lowered AP@0.5 for <code>mc_c50</code> (−0.025 [−0.043, −0.008]) and did not change it for <code>nae</code>
+(+0.006 [−0.019, +0.036]). The default is <code>none</code>.</p>
+<h3 id="what-was-re-run-with-the-released-code">What was re-run with the released code</h3>
+<p>The four trainings above were not repeated with the BFS release that added <code>bfs make_labelfree_project</code>,
+<code>--noise-aug</code>, <code>--holdout-copy-dirs</code>, <code>--ema-decay</code> and <code>lf_tta</code>. They ran on the code those options were developed
+in. What was checked instead, against that code and the original data:</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The held-out project (six frames), rebuilt with <code>bfs make_labelfree_project</code></td>
+<td>all 24 stacks byte-identical to the original; the settings file differs in one row, the recomputed <code>anisotropy_ratio</code></td>
+</tr>
+<tr>
+<td>The two dimmed held-out copies</td>
+<td>all 12 dimmed stacks byte-identical</td>
+</tr>
+<tr>
+<td>Gold masks and division table of the 20 training frames, rebuilt from the tracked folder</td>
+<td>the same voxels in every frame, up to how nuclei are numbered (336 to 393 nuclei a frame), and the same 340 division objects</td>
+</tr>
+<tr>
+<td>The four recorded command lines</td>
+<td>each builds the same training request, field for field</td>
+</tr>
+<tr>
+<td>Two epochs on one training frame with noise augmentation and held-out copies, and with noise augmentation and averaged weights</td>
+<td>saved checkpoint bit-identical to the original code's</td>
+</tr>
+<tr>
+<td>Two epochs on three training frames with every new option off</td>
+<td>bit-identical to the release before</td>
+</tr>
+<tr>
+<td>One stack predicted with <code>n_l1gb_nogate</code>, with <code>lf_tta</code> <code>none</code> and <code>d4_xy</code></td>
+<td>both bit-identical to the original outputs</td>
+</tr>
+</tbody>
+</table>
+<p>One deliberate difference: with <code>--ema-decay</code>, epoch snapshots now hold the averaged weights (in the original runs
+they held the trained weights; no result above used a snapshot).</p>
 <h2 id="mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: <code>cellprob_threshold</code></h2>
 <p>Cellpose's <code>cellprob_threshold</code> is a clean, monotonic size dial on the predicted masks — higher
 shrinks, lower grows. Swept on the best nuclei model, re-segmenting the SAME saved uint16
@@ -3430,6 +3844,7 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
 <li><strong>Run the raw-vs-preprocessed pair</strong> to decide where z-attenuation lives for <em>your</em> optics.</li>
 <li><strong>Re-score <code>--seg-eval-out-max-percentile</code> on your own holdout.</strong> On cell the measured optimum is 97 (+7.9% AP@0.75 vs 99.5) and the curve falls monotonically above it; on nuclei it is 99.5 and the curve is flat from 99 up (<a href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever">table</a>). The two compartments disagree, so a new plate needs its own re-score — it is free.</li>
 <li><strong>Deploy</strong> the winner (next section), then validate on a fresh scene.</li>
+<li><strong>A time-lapse plate</strong> with a labelled position: build the training project from its tracks and fine-tune on it (<a href="#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">the 2026-11 models</a>).</li>
 </ol>
 <h2 id="deploy">Deploy</h2>
 <p>Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code>). The checkpoint embeds its own architecture (<code>hyper_parameters.backbone</code>), so it loads <strong>without</strong> the sibling <code>config.yaml</code> — you can copy the single <code>.ckpt</code> elsewhere and it still works. For an older checkpoint lacking it, the <strong>inference</strong> path derives the architecture from weight shapes (which cannot recover <code>strides</code>, so keep the <code>config.yaml</code> alongside), while <strong>fine-tuning</strong> from it (<code>--init &lt;ckpt&gt;</code>) refuses outright — <code>read_checkpoint_arch</code> raises, there is no derivation there. The fine-tuned model predicts nuclei from brightfield exactly like the bundled ANM, feeding straight into segmentation. See <a href="zeiss-20x-labelfree-epithelium.html"><code>zeiss-20x-labelfree-epithelium</code></a> for a downstream label-free segmentation recipe.</p>
@@ -3473,57 +3888,81 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
         <tbody>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/3823d51e667f26a6a9069f7bc00b4584dd79ff25">3823d51</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/6f6b467b6c077075f4392a78afc7e303c5976f10">6f6b467</a></td>
+            <td class="when">2026-12-08</td>
+            <td>feat(training): label-free time-lapse project builder, dim-light augmentation, weight averaging and test-time augmentation (#975)</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4ebdba254ab1865630c8fc4e8c4f424da08089e2">4ebdba2</a></td>
+            <td class="when">2026-11-18</td>
             <td>feat(recipes): every training recipe checked against its real data, with assistant guidance to run it (#933)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7fa54116976ba9c49ef7282f001acfbe4c92e051">7fa5411</a></td>
-            <td class="when">2026-12-02</td>
-            <td>fix(ui): the assistant's status shows the file list's scenes and timepoints (#930)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/16af30b61410e63941736f8e41938c132ac46486">16af30b</a></td>
+            <td class="when">2026-11-18</td>
+            <td>feat(recipes): ship a full file list and named examples with every training recipe (#922)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/024c30b4c6443a241e535fc5e986d340ba75782c">024c30b</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/45ecea8c165f351627e0578faf36bb28679f4a78">45ecea8</a></td>
+            <td class="when">2026-10-29</td>
             <td>feat(recipes): validate the recipe library against public example datasets (#862)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/c0dd4c8cb499ebba6ce0fc46f0cab263ae200bbc">c0dd4c8</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/58aa1c0cf43ff13992b63269735ab31b7fc4232e">58aa1c0</a></td>
+            <td class="when">2026-10-08</td>
             <td>docs: bring the README, roadmap and docs site up to date with v2.36 (#810)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/7512f88b60b0336cf9bf48c7e5cfa4081cc1bd1d">7512f88</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/fff8cac1ba7bef8391fa2a5d5a058133a9b357a8">fff8cac</a></td>
+            <td class="when">2026-09-14</td>
             <td>docs(training): report crops @ plateau in every arm table, both compartments (#758)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e8afbbb8a030248d2aeeb8c2ea45b1ea2b72818d">e8afbbb</a></td>
-            <td class="when">2026-12-02</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9f94197104a1004e5919c9722bfc77195be383ba">9f94197</a></td>
+            <td class="when">2026-09-09</td>
             <td>feat(training): complete all recipes with runnable example datasets (#747)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/d710abeb84bec75bcda8b92eeaeb8d144d129801">d710abe</a></td>
-            <td class="when">2026-12-02</td>
-            <td>fix(analytics): report a NULL boundary volume as unknown, not as an interior one (#731)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/c957b72b189119f23baa3bf706001a00c37c96d6">c957b72</a></td>
+            <td class="when">2026-09-03</td>
+            <td>docs(training): close the sweep follow-ups — tile-gate checklist step, standalone ckpt, gate CSVs (#716)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/97e9f15fc9523b0721c0b3a822b548930f6ce4e4">97e9f15</a></td>
-            <td class="when">2026-08-31</td>
-            <td>fix(segmentation): TRT engine dims per Cellpose backbone — cpdino support (#714)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/960c3376f1f58fb690b3a8f76812350efb8c15a9">960c337</a></td>
+            <td class="when">2026-08-26</td>
+            <td>docs(training): 2026-08 label-free sweep results, plus the checkpoint, contrast and gate fixes it surfaced (#648)</td>
           </tr>
 
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/22cc976753be0cf07fc6e56558313498c6e2c783">22cc976</a></td>
-            <td class="when">2026-07-20</td>
-            <td>Merge pull request #477 from derekthirstrup/feat/labelfree-training-cli</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8ee8917120e3f9f91317273cdc27d4c39c57e3ab">8ee8917</a></td>
+            <td class="when">2026-06-30</td>
+            <td>docs(training): record measured edge-loss results in nuclei recipe</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/11fbe3523a6136820ca2237e1322522ccdb1d8c3">11fbe35</a></td>
+            <td class="when">2026-06-29</td>
+            <td>docs(training): exhaustive label-free nuclei fine-tune recipe + lessons learned</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/118d1270abf9291f47c31481062b85ceda313a66">118d127</a></td>
+            <td class="when">2026-06-25</td>
+            <td>feat(cli): expose label-free training commands; recipe record + seg-eval wiring</td>
+          </tr>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/697fa6f7be6bec243003be1bae0a49d6559e9d44">697fa6f</a></td>
+            <td class="when">2026-06-25</td>
+            <td>feat(preprocessing): label-free eval metrics, model selection, recipe export, docs</td>
           </tr>
 
         </tbody>
@@ -3536,11 +3975,11 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=3823d51e667f26a6a9069f7bc00b4584dd79ff25" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=6f6b467b6c077075f4392a78afc7e303c5976f10" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/3823d51e667f26a6a9069f7bc00b4584dd79ff25"><code>3823d51</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/6f6b467b6c077075f4392a78afc7e303c5976f10"><code>6f6b467</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.45.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.5...v2.45.0) (2026-12-08)
+
+
+### Added
+
+* **training:** label-free time-lapse project builder, dim-light augmentation, weight averaging and test-time augmentation ([#975](https://github.com/AllenCell/biofile-segmentation/issues/975)) ([6f6b467](https://github.com/AllenCell/biofile-segmentation/commit/6f6b467b6c077075f4392a78afc7e303c5976f10))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([afeaf06](https://github.com/AllenCell/biofile-segmentation/commit/afeaf06162e445a115fe725c9cbef8aa7fd32bff))
+
 ## [2.44.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.4...v2.44.5) (2026-12-08)
 
 

@@ -659,6 +659,12 @@ class CSVParityBFS2CLI:
         """
         return self._base.review_sheets(*args, **kwargs)
 
+    # wraps: `bfs make_labelfree_project -- --help` then shows the real arguments and docstring.
+    @functools.wraps(_BaseBFS2CLI.make_labelfree_project)
+    def make_labelfree_project(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate ``make_labelfree_project`` to ``BFS2CLI`` (Fire routes only commands defined here)."""
+        return self._base.make_labelfree_project(*args, **kwargs)
+
     # wraps: `bfs make_train_crops -- --help` then shows the real arguments and docstring.
     @functools.wraps(_BaseBFS2CLI.make_train_crops)
     def make_train_crops(self, *args: Any, **kwargs: Any) -> int:
