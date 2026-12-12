@@ -1087,6 +1087,23 @@ class LabelFreeTrainingRequest(BaseRequest):
     aug_flip: bool = True
     aug_rot90: bool = True
     aug_noise_std: float = 0.0
+    # Simulated dim transmitted light (labelfree_noise_aug, a camera model on the raw counts): each training tile is
+    # dimmed with probability noise_aug_prob by an f log-uniform in noise_aug_f_range. Needs the camera's measured
+    # (offset, gain, read noise) in noise_aug_camera, and the native-grid recorded stack of every training input in
+    # noise_aug_native_dirs (same file name). Off by default.
+    noise_aug: bool = False
+    noise_aug_prob: float = 0.5
+    noise_aug_f_range: tuple[float, float] = (0.025, 1.0)
+    noise_aug_camera: tuple[float, float, float] | None = None
+    noise_aug_native_dirs: list[Path] = field(default_factory=list)
+    # Project dirs holding copies of the held-out frames (e.g. their transmitted light dimmed). The mean of the
+    # held-out loss and each copy's then stands in for the held-out loss: checkpoint selection, early stopping and
+    # the loss curve all read it. Empty = the held-out loss alone.
+    holdout_copy_dirs: list[Path] = field(default_factory=list)
+    # EMA of the weights (labelfree_ema): 0 = off; d in (0, 1) keeps ema <- d*ema + (1-d)*weights after every optimizer
+    # step. The held-out loss is then measured on the EMA weights, and the checkpoint selection, the epoch snapshots
+    # and the saved checkpoint use them.
+    ema_decay: float = 0.0
 
     # --- LR schedule. ---
     lr_schedule: Literal["cosine", "plateau", "constant", "exponential"] = "cosine"
@@ -1157,6 +1174,39 @@ class LabelFreeTrainingRequest(BaseRequest):
         self.holdout_stems = [s.strip() for s in self.holdout_stems if s and s.strip()]
         self.include_stems = [s.strip() for s in self.include_stems if s and s.strip()]
         self.eval_skip_classes = [c.strip() for c in self.eval_skip_classes if c and c.strip()]
+        self.noise_aug_native_dirs = [Path(d) for d in self.noise_aug_native_dirs]
+        self.holdout_copy_dirs = [Path(d) for d in self.holdout_copy_dirs]
+        if len(self.noise_aug_f_range) != 2:
+            raise ValueError(f"noise_aug_f_range must be (lo, hi), got {self.noise_aug_f_range!r}.")
+        self.noise_aug_f_range = (float(self.noise_aug_f_range[0]), float(self.noise_aug_f_range[1]))
+        if self.noise_aug:
+            lo, hi = self.noise_aug_f_range
+            if not (0.0 < lo <= hi <= 1.0):
+                raise ValueError(f"noise_aug_f_range must satisfy 0 < lo <= hi <= 1, got {self.noise_aug_f_range}.")
+            if not (0.0 < self.noise_aug_prob <= 1.0):
+                raise ValueError(f"noise_aug_prob must be in (0, 1], got {self.noise_aug_prob}.")
+            if not self.noise_aug_native_dirs:
+                raise ValueError(
+                    "noise_aug needs noise_aug_native_dirs: the native-grid recorded stacks the training inputs were "
+                    "resampled from (the dimming acts on the recorded camera counts)."
+                )
+            if self.noise_aug_camera is None:
+                raise ValueError(
+                    "noise_aug needs noise_aug_camera: the measured offset (counts), gain (counts per electron) and "
+                    "read noise (counts) of the camera that recorded the training stacks, as offset,gain,read_noise."
+                )
+            if self.patch_sampling != "tile" or self.temporal_context:
+                raise ValueError(
+                    "noise_aug needs patch_sampling='tile' and temporal_context 0: it dims the grid tile of a single "
+                    f"frame. Got patch_sampling={self.patch_sampling!r}, temporal_context={self.temporal_context}."
+                )
+        if self.noise_aug_camera is not None:
+            from bfs2.training.labelfree_noise_aug import parse_camera
+
+            camera = parse_camera(self.noise_aug_camera)
+            self.noise_aug_camera = (camera.offset, camera.gain, camera.read_noise)
+        if not 0.0 <= self.ema_decay < 1.0:
+            raise ValueError(f"ema_decay must be 0 (off) or in (0, 1), got {self.ema_decay}.")
         if self.eval_every_n_epochs < 1:
             raise ValueError(
                 f"eval_every_n_epochs must be >= 1 (1 = evaluate every epoch), got {self.eval_every_n_epochs}."

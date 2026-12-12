@@ -17,6 +17,7 @@ from bfs2.adapters.params_adapter import preprocessing_steps_enabled
 from bfs2.config.param_resolution import label_free_channel_indices
 from bfs2.preprocessing.channel_alignment import generate_channel_alignment, resolve_alignment_channels
 from bfs2.preprocessing.label_free_temporal import resolve_lf_temporal_context
+from bfs2.preprocessing.label_free_tta import LF_TTA_MODES
 from bfs2.preprocessing.label_free_z_resample import params_with_rows_voxel_z_um, resolve_lf_z_resample_factor
 from bfs2.utils.folder_naming import (
     get_input_source_display_name,
@@ -216,6 +217,7 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "label_free_backend",
     "lf_model_voxel_z_um",
     "lf_temporal_context",
+    "lf_tta",
     "lf_roi_size",
     "lf_sw_batch_size",
     "lf_overlap",
@@ -2946,6 +2948,17 @@ def render_label_free_tab(params: dict):
         "0 = the frame alone.",
     )
 
+    sm.radio(
+        "Test-time augmentation",
+        "lf_tta",
+        options=list(LF_TTA_MODES),
+        default="none",
+        format_func=lambda x: "Off" if x == "none" else "8 in-plane flips and rotations",
+        horizontal=True,
+        help="Predict under the 8 flips and 90-degree rotations of the Y/X plane (z is never flipped), map each "
+        "prediction back and average them. Takes 8x the prediction time. Off = one prediction.",
+    )
+
     # ---- Performance Tuning ----
     with st.expander("Performance Tuning", expanded=False):
         st.caption(
@@ -3248,6 +3261,7 @@ def render_label_free_tab(params: dict):
                                 sw_batch_size=lf_tuning.sw_batch_size,
                                 z_resample_factor=lf_tuning.z_resample_factor,
                                 temporal_context=lf_tuning.temporal_context,
+                                tta=lf_tuning.tta,
                             )
                         set_state(_pred_cache_key, predictors)
                     else:

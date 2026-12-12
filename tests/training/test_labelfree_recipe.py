@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
+import shlex
+from types import SimpleNamespace
+
 import pytest
 
 from bfs2.training.labelfree_recipe import (
@@ -280,7 +284,8 @@ def test_build_train_labelfree_command_records_early_stop_off(tmp_path):
 
     assert "--early-stop-patience 0" in cmd
     assert "--early-stop-min-delta" not in cmd
-    assert "--snapshot-every-n-epochs" not in cmd
+    # Snapshots default on as well (every 5 epochs): left out, a run without them replayed with them.
+    assert "--snapshot-every-n-epochs 0" in cmd
 
 
 @pytest.mark.unit
@@ -493,3 +498,212 @@ def test_build_train_labelfree_command_emits_mitotic_levers_when_set(tmp_path):
     assert "--perceptual-weight 0.3 --perceptual-gate mitotic" in cmd
     assert "--hf-weight 1.0 --hf-sigma 2.5" in cmd
     assert "--adv-weight 0.2 --adv-lr 5e-05 --adv-gate mitotic" in cmd
+
+
+# ---- run.sh replays the request it was written from ----
+# Every field of the request is put through the written command and the real console and has to come back as it was,
+# or is named below with the reason it is not checked. A new field has to reach the command before these tests pass.
+
+# Fields `bfs train_labelfree` has no option for: only the Python API sets them, so no command can carry them.
+_NO_CLI_OPTION = ("use_amp", "seg_eval_save_predictions", "eval_skip_classes")
+# Fields that are not a setting of the training run.
+_NOT_A_RUN_SETTING = (
+    "analysis_id",  # generated for each request
+    "run_id",  # generated for each request
+    "config_path",  # request bookkeeping; the trainer reads neither
+    "config_hash",
+    "project_root",  # anchors a relative output_dir; the command carries the resolved one
+    "base_model",  # a label the CLI derives from --init
+    "dry_run",  # a dry run stages the data and stops; its run.sh is the command that trains
+)
+_REPLAYED_FIELDS = tuple(
+    f.name
+    for f in dataclasses.fields(LabelFreeTrainingRequest)
+    if f.name not in _NO_CLI_OPTION and f.name not in _NOT_A_RUN_SETTING
+)
+# The option that sets a field, where it is not the field's own name.
+_CLI_OPTION = {"base_ckpt": "init", "use_gpu": "gpu"}
+
+
+def _replay_base(root):
+    return {
+        "dataset_dirs": [root / "data"],
+        "base_ckpt": root / "init.ckpt",
+        "output_dir": root / "out",
+        "model_name": "arm",
+    }
+
+
+def _other_values(root):
+    """Values other than the default for the fields that are not a plain number or switch."""
+    return {
+        "project_dirs": [[root / "plate one", root / "plate2"]],
+        "training_csv": [root / "projects.csv"],
+        "compartment": ["cell"],
+        "fl_source": ["Raw Crop"],
+        "use_aligned": ["aligned", "unaligned"],
+        "gold_fl_source": ["Raw_Crop"],
+        "dataset_dirs": [[root / "more", root / "data"]],
+        "input_suffix": ["_bf.tif"],
+        "target_suffix": ["_fl.tif"],
+        "base_ckpt": [root / "other.ckpt"],
+        "model_name": ["arm b"],
+        "roi_size": [(16, 64, 64)],
+        "loss": ["mse", "l1_msssim", "l1_grad", "l1_boundary", "l1grad_boundary"],
+        "perceptual_gate": ["mitotic"],
+        "adv_gate": ["mitotic"],
+        "tversky_gate": ["mask"],
+        "holdout_stems": [["B2-2_S0", "fovA_t0"]],
+        "include_stems": [["B2-2_S0", "fovA_t0"]],
+        "cnr_gate_fl_source": ["preprocessed", ""],
+        "tile_cnr_fl_source": ["preprocessed", ""],
+        "patch_sampling": ["random"],
+        "aug_gamma": [None, (0.8, 1.2)],
+        "noise_aug_f_range": [(0.05, 0.9)],
+        "noise_aug_camera": [(120.0, 0.3, 2.0)],
+        "noise_aug_native_dirs": [[root / "native a", root / "native_b"]],
+        "holdout_copy_dirs": [[root / "dim copies"]],
+        "lr_schedule": ["plateau", "constant", "exponential"],
+        "gpu_devices": [[1, 0]],
+        "seg_eval_out_min": [0.0, 12.5],
+        "seg_eval_out_max": [0.0, 4000.0],
+        "interphase_class": ["resting"],
+        "class_fraction_rules": [["mitotic>=1:0.3", "apoptosis>=1:0.1"]],
+        "predictions_csv": [root / "predictions.csv"],
+        "output_dir": [root / "elsewhere"],
+    }
+
+
+def _in_effect_with(root):
+    """The settings that bring a field into effect, for the fields the trainer reads only with another option on.
+
+    The command leaves such a field out while it is not in effect. Each entry is one way of bringing it into effect.
+    """
+    noise = {"noise_aug": True, "noise_aug_camera": (100.0, 0.25, 1.5), "noise_aug_native_dirs": [root / "native"]}
+    centred = [{"mitotic_centered_fraction": 0.5}, {"shallow_centered_fraction": 0.2}]
+    return {
+        "from_scratch": [{}, {"base_ckpt": None}],
+        "base_ckpt": [{}, {"from_scratch": True}],
+        "patches_per_volume": [{"patch_sampling": "random"}],
+        "msssim_weight": [{"loss": "l1_msssim"}],
+        "msssim_warmup_epochs": [{"loss": "l1_msssim"}],
+        "grad_weight": [{"loss": "l1_grad"}, {"loss": "l1grad_boundary"}],
+        "grad_z_weight": [{"loss": "l1_grad"}, {"loss": "l1grad_boundary"}],
+        "boundary_weight_alpha": [{"loss": "l1_boundary"}, {"loss": "l1grad_boundary"}],
+        "boundary_weight_sigma": [{"loss": "l1_boundary"}, {"loss": "l1grad_boundary"}],
+        "tversky_alpha": [{"dice_weight": 0.2}],
+        "tversky_beta": [{"dice_weight": 0.2}],
+        "dice_foreground_pctl": [{"dice_weight": 0.2}],
+        "tversky_gate": [{"dice_weight": 0.2}],
+        "deep_supr_num": [{"deep_supervision": True}],
+        "tile_cnr_min": [{"tile_cnr_gate": True}],
+        "tile_cnr_fl_source": [{"tile_cnr_gate": True}],
+        "mitotic_center_jitter": centred,
+        "mitotic_center_pad": centred,
+        "perceptual_gate": [{"perceptual_weight": 0.1}],
+        "hf_sigma": [{"hf_weight": 0.1}],
+        "adv_lr": [{"adv_weight": 0.05}],
+        "adv_gate": [{"adv_weight": 0.05}],
+        "interphase_class": [{"oversample_fraction": 0.3}, {"class_fraction_rules": ["mitotic>=1:0.3"]}],
+        "noise_aug": [{k: v for k, v in noise.items() if k != "noise_aug"}],
+        "noise_aug_prob": [noise],
+        "noise_aug_f_range": [noise],
+        "noise_aug_camera": [noise],
+        "noise_aug_native_dirs": [noise],
+    }
+
+
+def _switch_and_number_values(default):
+    """Values other than the default for a switch or a number: the other state, or 0, 1 and one more.
+
+    0 and 1 are the two values a "written only when set" rule leaves out, which is how a flag gets dropped.
+    """
+    if isinstance(default, bool):
+        return [not default]
+    if isinstance(default, int):
+        return [v for v in (0, 1, default + 2) if v != default]
+    if isinstance(default, float):
+        return [v for v in dict.fromkeys((0.0, 1.0, default / 2 or 0.25)) if v != default]
+    return []
+
+
+def _replay(command, monkeypatch):
+    """The request `bfs train_labelfree` builds when the written command goes through the real console."""
+    fire = pytest.importorskip("fire")
+    from bfs2 import cli
+    from bfs2.cli_entry import BFS2Console
+
+    captured = {}
+
+    def fake_run(request, progress_callback=None):
+        captured["request"] = request
+        return SimpleNamespace(success=True)
+
+    monkeypatch.setattr(cli, "run_labelfree_training", fake_run)
+    monkeypatch.setattr(cli, "_print_result", lambda *a, **k: None)
+    tokens = shlex.split(command)
+    assert tokens[:2] == ["bfs", "train_labelfree"]
+    fire.Fire(BFS2Console(), command=tokens[1:])
+    return captured["request"]
+
+
+def _not_replayed(request, again):
+    return {
+        name: (getattr(request, name), getattr(again, name))
+        for name in _REPLAYED_FIELDS
+        if getattr(request, name) != getattr(again, name)
+    }
+
+
+@pytest.mark.unit
+def test_the_fields_left_out_of_the_replay_check_are_the_ones_the_cli_cannot_set():
+    """Every option of `bfs train_labelfree` is a field the replay tests check, apart from --dry-run and --verbose."""
+    import inspect
+
+    from bfs2.cli import BFS2CLI
+
+    options = set(inspect.signature(BFS2CLI.train_labelfree).parameters) - {"self"}
+    names = {f.name for f in dataclasses.fields(LabelFreeTrainingRequest)}
+
+    assert set(_NO_CLI_OPTION) | set(_NOT_A_RUN_SETTING) <= names
+    assert not {name for name in _NO_CLI_OPTION if _CLI_OPTION.get(name, name) in options}
+    assert options - {_CLI_OPTION.get(name, name) for name in _REPLAYED_FIELDS} == {"dry_run", "verbose"}
+
+
+@pytest.mark.unit
+def test_the_written_command_replays_a_request_left_at_its_defaults(tmp_path, monkeypatch):
+    """A flag left out is replayed at the CLI default, so that default has to be the request's own."""
+    request = LabelFreeTrainingRequest(**_replay_base(tmp_path.resolve()))
+
+    assert not _not_replayed(request, _replay(build_train_labelfree_command(request), monkeypatch))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _REPLAYED_FIELDS)
+def test_the_written_command_replays_every_field_of_the_request(tmp_path, monkeypatch, name):
+    """run.sh carries each setting at every value: replayed, the command builds the request it was written from.
+
+    It left out --eval-every-n-epochs at 1 and --snapshot-every-n-epochs at 0, and both default to 5, so a replay
+    evaluated every fifth epoch (and could keep another best epoch) and wrote snapshots the run had turned off.
+    """
+    root = tmp_path.resolve()
+    field = next(f for f in dataclasses.fields(LabelFreeTrainingRequest) if f.name == name)
+    default = field.default if field.default is not dataclasses.MISSING else field.default_factory()
+    chosen = _other_values(root).get(name)
+    values = chosen if chosen is not None else _switch_and_number_values(default)
+    assert values, f"{name} has no value to replay: add one to _other_values."
+
+    replayed = 0
+    for effect in _in_effect_with(root).get(name, [{}]):
+        for value in values:
+            assert value != default
+            try:
+                request = LabelFreeTrainingRequest(**{**_replay_base(root), **effect, name: value})
+            except ValueError:
+                # 0 or 1 is not a value every number takes; a value chosen by hand has to be one the request takes.
+                assert chosen is None, f"{name}={value!r} is refused by the request."
+                continue
+            changed = _not_replayed(request, _replay(build_train_labelfree_command(request), monkeypatch))
+            assert not changed, f"{name}={value!r} with {effect} is replayed as {changed}"
+            replayed += 1
+    assert replayed, f"The request refused every value tried for {name}."

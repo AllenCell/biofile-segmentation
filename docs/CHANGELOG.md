@@ -5,6 +5,30 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.45.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.45.0...v2.45.1) (2026-12-09)
+
+
+### Fixed
+
+* **training:** make the l1_msssim warm-up as long as it is set, and keep evaluation out of it ([#979](https://github.com/AllenCell/biofile-segmentation/issues/979)) ([40fa7cb](https://github.com/AllenCell/biofile-segmentation/commit/40fa7cbe04b0a64e2de5f0da0a533aa43ff5bb31))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([fe6e87b](https://github.com/AllenCell/biofile-segmentation/commit/fe6e87b08b99355ac25c5c88e3400c4bcaaa2874))
+
+## [2.45.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.5...v2.45.0) (2026-12-08)
+
+
+### Added
+
+* **training:** label-free time-lapse project builder, dim-light augmentation, weight averaging and test-time augmentation ([#975](https://github.com/AllenCell/biofile-segmentation/issues/975)) ([6f6b467](https://github.com/AllenCell/biofile-segmentation/commit/6f6b467b6c077075f4392a78afc7e303c5976f10))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([afeaf06](https://github.com/AllenCell/biofile-segmentation/commit/afeaf06162e445a115fe725c9cbef8aa7fd32bff))
+
 ## [2.44.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.44.4...v2.44.5) (2026-12-08)
 
 
