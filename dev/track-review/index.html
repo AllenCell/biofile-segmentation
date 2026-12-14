@@ -4238,18 +4238,44 @@ from then on. The case sheet itself is never touched.</p>
 The per-tracker review sheets, which have a <code>tracker</code> column, are in <code>review/bfs/</code>,
 <code>review/hoct/</code> and <code>review/remaining/</code>. The curator sheets are in
 <code>truth/annotations/ANNOTATE_*.csv</code>. Each sheet belongs to the run named in its
-<code>open_mask</code> column. <code>review/bfs/annotations.csv</code> was made from the archived BFS run
-<code>CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0</code>
-(200 frames, T100–T299). <code>truth/annotations/ANNOTATE_REVIEW_CORRECT.csv</code> was made from a
-different run (<code>CORRECT_FULL</code>). The run's image is the denoised crop
-<code>Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0</code>
-(<code>*_C1_T*.tif</code>), with a voxel size of 0.14499 µm on every axis.</p>
+<code>open_mask</code> column. <code>review/bfs/annotations.csv</code> was made from the BFS run <code>pr777_lattice</code>
+(200 frames, T100–T299). <code>review/review_run.json</code> records the sha256 of that run's
+<code>tracking_data.json</code>. <code>truth/annotations/ANNOTATE_REVIEW_CORRECT.csv</code> was made from a
+different run (<code>CORRECT_FULL</code>).</p>
+<p>The run and its image are on the paper's VAST archive, under two different roots. <code>&lt;mount&gt;</code>
+stands for the folder where that archive is mounted: the value of <code>$BFS_REPRO_VAST_MOUNT</code>,
+or <code>\\allen\aics\bfs</code> on Windows. The manifest does not expand variables or <code>&lt;mount&gt;</code>, so
+write that folder out in both paths:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Folder under <code>&lt;mount&gt;</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BFS masks and <code>tracking_data.json</code></td>
+<td><code>BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0</code></td>
+</tr>
+<tr>
+<td>Image, the denoised crop (<code>*_C1_T*.tif</code>)</td>
+<td><code>BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0</code></td>
+</tr>
+</tbody>
+</table>
+<p>The voxel size is 0.14499 µm on every axis. Take the masks from <code>BFS_paper_2026_not_released</code>:
+the folder of the same name under <code>BFS_paper_2026/CTC_Tracking_Data/</code> holds 62 of the 200
+masks and no <code>tracking_data.json</code>, so it is not a run that can be reviewed.</p>
+<p>In the manifest, a Windows path needs each backslash doubled (<code>"\\\\allen\\aics\\bfs\\..."</code>),
+because a single backslash starts a JSON escape. Forward slashes also work
+(<code>"//allen/aics/bfs/..."</code>).</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"BFS/reproducibility/fig5_lattice/review/bfs/annotations.csv"</span><span class="p">,</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;archive&gt;/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;archive&gt;/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"</span><span class="p">}},</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"</span><span class="p">}},</span>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span>
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="p">}</span>
 </code></pre></div>
