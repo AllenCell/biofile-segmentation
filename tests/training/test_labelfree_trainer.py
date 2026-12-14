@@ -1015,7 +1015,8 @@ def test_test_loss_loop_resets_centred_crop_lists_before_iterating_holdout():
     stack's centroids. With ``mitotic_center_pad`` a foreign centroid can miss the held-out
     volume entirely (S9 coordinates inside S11 -> ``crop start ... misses volume``), and even
     when clamped it makes the "best test loss" checkpoint a comparison of foreign crops. Pin
-    the reset to sit between the eval gate and the holdout iteration.
+    the reset to sit between the eval gate and the first held-out loss (the held-out copies and
+    the raw weights are scored after it, through the same ``_held_out_loss``).
     """
     import inspect
 
@@ -1023,9 +1024,13 @@ def test_test_loss_loop_resets_centred_crop_lists_before_iterating_holdout():
 
     src = inspect.getsource(labelfree_trainer.finetune_labelfree)
     gate = src.index("if staging.test_pairs and _do_eval:")
-    holdout = src.index("_StackPrefetcher(staging.test_pairs)", gate)
+    holdout = src.index("_held_out_loss(", gate)
     reset = src.find("_mit_cents, _shal_cents = [], []", gate, holdout)
     assert reset != -1, "test-loss loop iterates the holdout with the training stack's centroid lists"
+    # The loss itself tiles the grid of whatever pairs it is given, and nothing else iterates a held-out set.
+    helper = src[src.index("def _held_out_loss(") : gate]
+    assert "_iter_stack_tiles(stack_in, stack_tgt)" in helper and "_StackPrefetcher(pairs)" in helper
+    assert "_StackPrefetcher(staging.test_pairs)" not in src
 
 
 @pytest.mark.unit

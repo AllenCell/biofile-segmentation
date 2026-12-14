@@ -651,6 +651,17 @@ DEFAULT_PARAMS = [
         ),
     },
     {
+        "Parameter": "lf_tta",
+        "Value": "none",
+        "Stage": "preprocessing",
+        "Description": (
+            "Label-free test-time augmentation: none, or d4_xy = predict under the 8 in-plane dihedral transforms "
+            "(rot90 x flip in Y/X, no z flip), map each prediction back and average them (8x the prediction time; "
+            "needs a patch that is square in Y and X). As with every label-free setting, a prediction that already "
+            "exists is reused: remove it to predict again after changing the mode"
+        ),
+    },
+    {
         "Parameter": "lf_roi_size",
         "Value": "",
         "Stage": "preprocessing",
