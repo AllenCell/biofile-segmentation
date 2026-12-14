@@ -1521,6 +1521,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#membrane-boundary-annotation">Membrane boundary annotation</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#tracking-case-review">Tracking case review</a>
+    </li>
         </ul>
     </li>
     </ul>
@@ -1612,6 +1614,20 @@
     <li class="toctree-l2"><a class="reference internal" href="../membrane-boundary-review/#review">Review</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../membrane-boundary-review/#prepare-a-package-for-your-data">Prepare a package for your data</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../track-review/">Tracking Case Review</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#manifest">Manifest</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#case-csv">Case CSV</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#shortcuts">Shortcuts</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#saving">Saving</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#example-the-figure-5-lattice-review">Example: the Figure 5 lattice review</a>
     </li>
     </ul>
                   </li>
@@ -1709,13 +1725,19 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-the-frames-buy">What the frames buy</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#neighbouring-frames-as-input-temporal-context-1-did-not-help">Neighbouring frames as input — --temporal-context 1 did not help</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — --noise-aug and --holdout-copy-dirs</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#averaged-weights-ema-decay">Averaged weights — --ema-decay</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#test-time-augmentation-lf_tta">Test-time augmentation — lf_tta</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#longer-training-and-pooled-plates-did-not-help">Longer training and pooled plates did not help</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-was-re-run-with-the-released-code">What was re-run with the released code</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#repeating-a-run-what-to-expect">Repeating a run: what to expect</a>
     </li>
         </ul>
     </li>
@@ -4418,7 +4440,9 @@ applied last. Two nuclei-channel spellings that name different channels are an e
 of the same scene (the edge frame repeats at the first and last timepoint). Every stem needs its
 neighbouring timepoints in its brightfield folder, and a single-frame <code>--init</code> checkpoint is widened
 with zero weights on the new frames, so training starts from exactly the single-frame model. The
-checkpoint records k, and preprocessing refuses to run it unless <code>lf_temporal_context</code> is the same k.</p>
+checkpoint records k, and preprocessing refuses to run it unless <code>lf_temporal_context</code> is the same k.
+On the one time-lapse plate where it was measured, k = 1 gave no gain over k = 0
+(<a href="../workflows/training/labelfree-finetune-nuclei/#temporal-context-result">result</a>); the default is 0.</p>
 <p><code>bfs make_labelfree_project &lt;source_project&gt; &lt;output_project&gt;</code> writes a training project from one position
 of a preprocessed time-lapse project. <code>--model-voxel-z-um</code> resamples the brightfield and the target along z
 to the spacing the model was trained at (predict with <code>lf_model_voxel_z_um</code> set to the same value).
@@ -5523,6 +5547,13 @@ opens a shared raw/restored membrane-point review in napari. Use <code>--validat
 to verify crops and initialize the sheet without Qt. See
 <a href="../membrane-boundary-review/">the membrane review guide</a> for the portable package
 format, tutorial example, keyboard navigation and atomic CSV saving.</p>
+<h3 id="tracking-case-review">Tracking case review<a class="headerlink" href="#tracking-case-review" title="Permanent link">&para;</a></h3>
+<p><code>bfs review-tracks review.json --annotations-file mine.csv</code> steps through a CSV of
+tracking cases (divisions, parentless tracks, identity breaks) in napari. Each case is
+shown in its own tracker's masks and lineage, and its verdict, class and notes are saved
+to the CSV. The manifest names the case sheet, each tracker's masks and
+<code>tracking_data.json</code>, the image and the voxel size. Use <code>--validate</code> to check every case
+and layer without Qt. See <a href="../track-review/">the tracking review guide</a>.</p>
               
             </div>
           </div><footer>
