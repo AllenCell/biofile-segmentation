@@ -1671,7 +1671,7 @@ The per-epoch line `epoch N/M train_loss=… test_loss=… lr=…` is streamed l
 - **Healthy:** `train_loss` descends smoothly. Plain L1 starts ~0.36 and settles ~0.28.
 - **Diverging:** `train_loss` *climbs* as the cosine LR ramps toward its peak. This is the classic edge-aware-loss failure (we saw it climb 0.7→1.8→4+). If it climbs for two epochs, stop and lower the loss weight and/or `--lr-peak`.
 - `--grad-clip-norm 1.0` clips the global grad-norm before each step — cheap insurance for any sharp loss. Off by default (plain L1 doesn't need it).
-- `--msssim-warmup-epochs N` ramps the SSIM weight 0→target over the first N epochs so it doesn't fight the LR warmup (only relevant to `l1_msssim`).
+- `--msssim-warmup-epochs N` ramps the SSIM weight 0→target over the first N epochs so it doesn't fight the LR warmup (only relevant to `l1_msssim`). The ramp counts training batches only. The held-out loss is always scored at the target weight, so an epoch inside the warm-up compares with a later one when the checkpoint is selected.
 
 ## Sharpen boundaries without retraining: the `out_max_percentile` lever
 

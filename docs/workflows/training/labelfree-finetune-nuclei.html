@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Label-free fine-tune — nuclei (ANM)</span>
-      <span class="version">v2.44.5</span>
+      <span class="version">v2.45.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · label-free · train</div>
@@ -3669,7 +3669,7 @@ bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs
 <li><strong>Healthy:</strong> <code>train_loss</code> descends smoothly. Plain L1 starts ~0.36 and settles ~0.28.</li>
 <li><strong>Diverging:</strong> <code>train_loss</code> <em>climbs</em> as the cosine LR ramps toward its peak. This is the classic edge-aware-loss failure (we saw it climb 0.7→1.8→4+). If it climbs for two epochs, stop and lower the loss weight and/or <code>--lr-peak</code>.</li>
 <li><code>--grad-clip-norm 1.0</code> clips the global grad-norm before each step — cheap insurance for any sharp loss. Off by default (plain L1 doesn't need it).</li>
-<li><code>--msssim-warmup-epochs N</code> ramps the SSIM weight 0→target over the first N epochs so it doesn't fight the LR warmup (only relevant to <code>l1_msssim</code>).</li>
+<li><code>--msssim-warmup-epochs N</code> ramps the SSIM weight 0→target over the first N epochs so it doesn't fight the LR warmup (only relevant to <code>l1_msssim</code>). The ramp counts training batches only. The held-out loss is always scored at the target weight, so an epoch inside the warm-up compares with a later one when the checkpoint is selected.</li>
 </ul>
 <h2 id="sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining: the <code>out_max_percentile</code> lever</h2>
 <p>Before Cellpose, the float prediction is contrast-stretched to uint16: values below the modal noise floor → 0, <strong>values at/above the <code>out_max_percentile</code>-th percentile → 65535</strong>. With the default <code>99</code>, the brightest <strong>top 1%</strong> of voxels saturate to max — i.e. the nucleus cores flatten and their internal intensity gradient is thrown away. (Confirmed empirically: exactly 1.00% of voxels sit at 65535.)</p>
