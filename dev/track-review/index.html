@@ -1619,6 +1619,8 @@
                   </li>
                   <li class="toctree-l1 current"><a class="reference internal current" href="#">Tracking Case Review</a>
     <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#from-a-bfs-project-to-a-review">From a BFS project to a review</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#manifest">Manifest</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#case-csv">Case CSV</a>
@@ -4050,22 +4052,100 @@ tracking run.</p>
 <p><code>--validate</code> loads every layer's file list, reads the header of every frame's file,
 checks that each case lies inside the run's frames and volume, reads each tracker's
 lineage and creates the working CSV. Napari is only needed to open the viewer.</p>
+<h2 id="from-a-bfs-project-to-a-review">From a BFS project to a review<a class="headerlink" href="#from-a-bfs-project-to-a-review" title="Permanent link">&para;</a></h2>
+<p><code>bfs make-review-cases</code> writes the case sheet and the manifest for one tracked scene, so
+you can start a review without writing either file by hand.</p>
+<p><strong>1. Find the three inputs in the project folder.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Where it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tracked masks</td>
+<td>The scene's folder under <code>&lt;project&gt;/tracked/</code>. It holds the <code>*_tracked.tif</code> masks and <code>tracking_data.json</code>.</td>
+</tr>
+<tr>
+<td>Image</td>
+<td>The scene's folder under <code>&lt;project&gt;/preprocessed/</code>, with the per-timepoint TIFFs that were segmented. An OME-Zarr store also works.</td>
+</tr>
+<tr>
+<td>Voxel size</td>
+<td>The <code>voxel_z_um</code> and <code>voxel_xy_um</code> rows of <code>&lt;project&gt;/configs/processing_parameters.csv</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>The image must have the same <code>Z,Y,X</code> shape as the masks. If the project cropped the
+volume, use the cropped image, not the original.</p>
+<p><strong>2. Write the case sheet and the manifest.</strong> Give the masks folder, the image folder and
+an output folder, in that order:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>make-review-cases<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="s2">"&lt;project&gt;/tracked/&lt;preprocessing&gt;/&lt;scene&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="s2">"&lt;project&gt;/preprocessed/&lt;preprocessing&gt;/&lt;scene&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="s2">"&lt;project&gt;/track_review/&lt;scene&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.29<span class="w"> </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.108<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>--image-pattern<span class="w"> </span><span class="s2">"*_C1_T*.tif"</span>
+</code></pre></div>
+<p>On Windows, type the command on one line, without the backslashes. <code>--image-pattern</code>
+picks one channel when the image folder holds several. Without it every <code>*_T*.tif*</code> file
+is taken, and a folder with two channels is refused with <code>Two files for T...</code>.</p>
+<p>The command writes <code>cases.csv</code> and <code>review.json</code> to the output folder and prints the
+number of cases. It then checks them the way <code>bfs review-tracks --validate</code> does. If that
+check fails, for example because the image has another shape than the masks, it reports
+why and leaves no files behind. It never overwrites a <code>cases.csv</code> or <code>review.json</code> that is
+already there, because that sheet may hold verdicts. Use a new output folder instead.</p>
+<p>The sheet has one row for each of these:</p>
+<table>
+<thead>
+<tr>
+<th><code>case_type</code></th>
+<th>What it is</th>
+<th>Where the case is shown</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>division_candidate</code></td>
+<td>A division the run recorded: a track with daughters.</td>
+<td>On the mother, in her last frame before the daughters appear. Alt+O jumps to the daughters' first frame.</td>
+</tr>
+<tr>
+<td><code>new_id_without_parent</code></td>
+<td>A track that starts after the first frame and has no parent. It can be a division the tracker did not link, a nucleus whose track broke and got a new ID, a nucleus that entered the field, or a fragment.</td>
+<td>On the track's first frame. Alt+O shows the frame before.</td>
+</tr>
+</tbody>
+</table>
+<p>The sheet lists only what the run recorded. An error that leaves no such record, such as
+two nuclei that swap IDs, is not in it. Add a row for it by hand (see
+<a href="#case-csv">Case CSV</a>); only <code>timepoint</code> and the position are required.</p>
+<p><strong>3. Review.</strong></p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span><span class="s2">"&lt;project&gt;/track_review/&lt;scene&gt;/review.json"</span>
+</code></pre></div>
+<p>To keep the generated sheet unchanged, for example when several people review the same
+cases, give each reviewer their own file with <code>--annotations-file</code>.</p>
+<p><strong>4. If the data moves.</strong> <code>review.json</code> holds the full paths of the masks and the image.
+After moving them, or to review on another computer, edit those two paths (see the note on
+Windows paths in the <a href="#example-the-figure-5-lattice-review">example</a>). <code>cases.csv</code> can stay as it is.</p>
 <h2 id="manifest">Manifest<a class="headerlink" href="#manifest" title="Permanent link">&para;</a></h2>
 <p>A JSON file. Relative paths are relative to the manifest.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ANNOTATE_DIVISIONS.csv"</span><span class="p">,</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"preprocessed/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">    </span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tracked/stitched_with_metadata_S0"</span><span class="p">},</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">    </span><span class="nt">"HOCT"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tracking_json"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0/tracking_data.json"</span><span class="p">}</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span><span class="p">},</span>
-<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">  </span><span class="nt">"segmentation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"segmented/ruleE_bridgefix_merged"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_cp_masks.tif*"</span><span class="p">},</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">  </span><span class="nt">"compare"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"testing/OTHER_RUN"</span><span class="p">},</span>
-<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
-<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">  </span><span class="nt">"classes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"real_division"</span><span class="p">,</span><span class="w"> </span><span class="s2">"missing_parent_link"</span><span class="p">,</span><span class="w"> </span><span class="s2">"segmentation_fragment"</span><span class="p">,</span><span class="w"> </span><span class="s2">"unsure"</span><span class="p">]</span>
-<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ANNOTATE_DIVISIONS.csv"</span><span class="p">,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"preprocessed/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">    </span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tracked/stitched_with_metadata_S0"</span><span class="p">},</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span><span class="nt">"HOCT"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tracking_json"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0/tracking_data.json"</span><span class="p">}</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span><span class="p">},</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">  </span><span class="nt">"segmentation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"segmented/ruleE_bridgefix_merged"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_cp_masks.tif*"</span><span class="p">},</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">  </span><span class="nt">"compare"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"testing/OTHER_RUN"</span><span class="p">},</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="w">  </span><span class="nt">"classes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"real_division"</span><span class="p">,</span><span class="w"> </span><span class="s2">"missing_parent_link"</span><span class="p">,</span><span class="w"> </span><span class="s2">"segmentation_fragment"</span><span class="p">,</span><span class="w"> </span><span class="s2">"unsure"</span><span class="p">]</span>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="p">}</span>
 </code></pre></div>
 <table>
 <thead>
@@ -4270,15 +4350,18 @@ masks and no <code>tracking_data.json</code>, so it is not a run that can be rev
 <p>In the manifest, a Windows path needs each backslash doubled (<code>"\\\\allen\\aics\\bfs\\..."</code>),
 because a single backslash starts a JSON escape. Forward slashes also work
 (<code>"//allen/aics/bfs/..."</code>).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"BFS/reproducibility/fig5_lattice/review/bfs/annotations.csv"</span><span class="p">,</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"</span><span class="p">}},</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"BFS/reproducibility/fig5_lattice/review/bfs/annotations.csv"</span><span class="p">,</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"</span><span class="p">}},</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="p">}</span>
 </code></pre></div>
+<p><code>bfs make-review-cases</code> on this run writes 130 cases: 112 recorded divisions and 18 tracks
+that start without a parent. They include all 76 cases of <code>review/bfs/annotations.csv</code>, at
+the same frames and positions.</p>
 <p>The Figure 5 OME-Zarr deposit (<code>Lattice_20260626_AICS61_H2B_stitched_TP100-299.ome.zarr</code>)
 is the full stitched volume, not the crop the masks were made from. Validation therefore
 refuses it as the image for these masks.</p>

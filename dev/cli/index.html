@@ -1619,6 +1619,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../track-review/">Tracking Case Review</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#from-a-bfs-project-to-a-review">From a BFS project to a review</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../track-review/#manifest">Manifest</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../track-review/#case-csv">Case CSV</a>
@@ -4080,7 +4082,7 @@
 </tr>
 <tr>
 <td>Post-segmentation and QC</td>
-<td><code>merge_fragments</code>, <code>review_sheets</code>, <code>align</code> (bead camera/channel alignment), <code>classify_multi</code> (one classifier pooled across projects), <code>classifier-benchmark</code> (feature sets head to head on annotations)</td>
+<td><code>merge_fragments</code>, <code>review_sheets</code>, <code>make_review_cases</code> and <code>review_tracks</code> (<a href="../track-review/">tracking case review</a> in napari), <code>align</code> (bead camera/channel alignment), <code>classify_multi</code> (one classifier pooled across projects), <code>classifier-benchmark</code> (feature sets head to head on annotations)</td>
 </tr>
 <tr>
 <td>Training</td>
@@ -5572,6 +5574,13 @@ shown in its own tracker's masks and lineage, and its verdict, class and notes a
 to the CSV. The manifest names the case sheet, each tracker's masks and
 <code>tracking_data.json</code>, the image and the voxel size. Use <code>--validate</code> to check every case
 and layer without Qt. See <a href="../track-review/">the tracking review guide</a>.</p>
+<p><code>bfs make-review-cases &lt;tracked masks folder&gt; &lt;image folder&gt; &lt;output folder&gt; --voxel-z-um Z --voxel-xy-um XY</code>
+writes that case sheet and manifest from one BFS tracking run: one case for each division
+the run recorded and one for each track that starts after the first frame without a
+parent. The result is checked as a review before the command returns, and an existing
+sheet is never overwritten. The guide's
+<a href="../track-review/#from-a-bfs-project-to-a-review">From a BFS project to a review</a> section
+walks through it.</p>
               
             </div>
           </div><footer>

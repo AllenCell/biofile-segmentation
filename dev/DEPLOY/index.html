@@ -1619,6 +1619,8 @@
                   </li>
                   <li class="toctree-l1"><a class="reference internal" href="../track-review/">Tracking Case Review</a>
     <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#from-a-bfs-project-to-a-review">From a BFS project to a review</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../track-review/#manifest">Manifest</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../track-review/#case-csv">Case CSV</a>
@@ -4232,10 +4234,10 @@
 </tr>
 <tr>
 <td>Models bundle</td>
-<td><code>-ModelsPath &lt;dir\|zip&gt;</code></td>
-<td><code>--models &lt;dir&gt;</code></td>
-<td><code>--models-path &lt;dir\|zip&gt;</code></td>
-<td>Copy a bundled models folder in</td>
+<td><code>-ModelsPath &lt;dir\|zip\|url&gt;</code></td>
+<td><code>--models &lt;dir\|zip\|url&gt;</code></td>
+<td><code>--models-path &lt;dir\|zip\|url&gt;</code></td>
+<td>Copy a bundled models folder in; an <code>https://</code> or <code>s3://</code> URL is downloaded first (an <code>s3://</code> bucket must be public). Give the URL of a <code>.zip</code> (with <code>models/</code> at its top level), or of a folder ending in <code>/</code> that holds a <code>SHA256SUMS</code> file: each listed file is downloaded and checked against it</td>
 </tr>
 <tr>
 <td>System Python</td>
