@@ -4004,7 +4004,7 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
 </tr>
 <tr>
 <td><code>snapshots/</code></td>
-<td>Periodic epoch checkpoints (<code>--snapshot-every-n-epochs</code>) — for inspecting the trajectory. The stamped root checkpoint is already the best-test-loss epoch, so you rarely need to deploy one of these. Note the snapshot cadence rarely lands on the best epoch.</td>
+<td>Periodic epoch checkpoints (<code>--snapshot-every-n-epochs</code>) — for inspecting the trajectory. The stamped root checkpoint is already the best-test-loss epoch, so you rarely need to deploy one of these. Note the snapshot cadence rarely lands on the best epoch. A snapshot holds the weights only: to predict with one, put it in a model folder of its own, with no other <code>.ckpt</code> file, together with this run's <code>config.yaml</code>.</td>
 </tr>
 <tr>
 <td><code>recipe.md</code> / <code>recipe.txt</code></td>
@@ -4080,6 +4080,12 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
           <tr><th>SHA</th><th>When</th><th>Change</th></tr>
         </thead>
         <tbody>
+
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/4c1bab9c09d428de74a0809c2714615f745b9e19">4c1bab9</a></td>
+            <td class="when">2026-12-11</td>
+            <td>fix(preprocessing): load a label-free epoch snapshot beside the config of its run</td>
+          </tr>
 
           <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1fd456b9d786724fd1cdc691592b9cf7520a4a91">1fd456b</a></td>
@@ -4181,11 +4187,11 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=1fd456b9d786724fd1cdc691592b9cf7520a4a91" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=4c1bab9c09d428de74a0809c2714615f745b9e19" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/1fd456b9d786724fd1cdc691592b9cf7520a4a91"><code>1fd456b</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/4c1bab9c09d428de74a0809c2714615f745b9e19"><code>4c1bab9</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 

@@ -195,3 +195,48 @@ class TestEmbeddedDynunetConfig:
         d = {"a": 1, "b": [2, 3]}
         assert _as_plain_container(d) is d
         assert _as_plain_container(None) is None
+
+
+# ---------------------------------------------------------------------------
+# _checkpoint_state_dict — a checkpoint's weights, or an epoch snapshot's
+# ---------------------------------------------------------------------------
+
+_SNAPSHOT = {"backbone.input_block.conv1.conv.weight": object(), "backbone.output_block.conv.conv.bias": object()}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("config_path", [None, "run/config.yaml"])
+def test_checkpoint_state_dict_returns_the_state_dict_entry_of_a_checkpoint(config_path):
+    from bfs2.preprocessing.label_free_selection import _checkpoint_state_dict
+
+    ckpt = {"state_dict": dict(_SNAPSHOT), "hyper_parameters": {}}
+
+    assert _checkpoint_state_dict(ckpt, "run/run_epoch010.ckpt", config_path=config_path) is ckpt["state_dict"]
+
+
+@pytest.mark.unit
+def test_checkpoint_state_dict_takes_an_epoch_snapshot_as_the_weights_when_its_config_is_given():
+    """The trainer saves a snapshot as the bare ``backbone.*`` weights, with no ``state_dict`` around them."""
+    from bfs2.preprocessing.label_free_selection import _checkpoint_state_dict
+
+    assert _checkpoint_state_dict(_SNAPSHOT, "run/snapshots/model_epoch010.ckpt", config_path="run/config.yaml") == (
+        _SNAPSHOT
+    )
+
+
+@pytest.mark.unit
+def test_checkpoint_state_dict_refuses_an_epoch_snapshot_without_its_config():
+    from bfs2.preprocessing.label_free_selection import _checkpoint_state_dict
+
+    with pytest.raises(ValueError, match=r"model_epoch010\.ckpt is an epoch snapshot.*config\.yaml"):
+        _checkpoint_state_dict(_SNAPSHOT, "run/snapshots/model_epoch010.ckpt", config_path=None)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("config_path", [None, "run/config.yaml"])
+def test_checkpoint_state_dict_refuses_a_file_without_label_free_weights(config_path):
+    """Read as weights, such a file would fill nothing and leave the model at its random start."""
+    from bfs2.preprocessing.label_free_selection import _checkpoint_state_dict
+
+    with pytest.raises(ValueError, match=r"other\.ckpt is not a label-free checkpoint.*'optimizer'"):
+        _checkpoint_state_dict({"optimizer": {}, "epoch": 3}, "run/other.ckpt", config_path=config_path)

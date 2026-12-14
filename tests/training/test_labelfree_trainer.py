@@ -1484,3 +1484,27 @@ def test_finetune_labelfree_with_deep_supervision_saves_no_head(tmp_path, monkey
     assert {key for key in created if "super_head" in key}  # the run did train with heads
     assert set(saved) == start_keys
     assert set(torch.load(str(snapshot), map_location="cpu", weights_only=True)) == start_keys
+
+
+@pytest.mark.integration
+def test_finetune_labelfree_snapshot_predicts_beside_the_config_of_its_run(tmp_path, monkeypatch):
+    """A one-epoch run's snapshot holds the saved checkpoint's weights, and prediction with either gives one image."""
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    pytest.importorskip("hydra")
+    from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+    data, base_ckpt = _write_tiny_lf_dataset(tmp_path, (16, 48, 48))
+    _tiny_finetune(tmp_path, "run", data, base_ckpt, monkeypatch, seed=3, snapshot_every_n_epochs=1)
+    run = tmp_path / "run"
+    (checkpoint,) = run.glob("*.ckpt")
+    (snapshot,) = (run / "snapshots").glob("*.ckpt")
+    volume = (np.random.default_rng(0).random((16, 48, 48)) * 1000).astype(np.uint16)
+
+    def predict(ckpt_path):
+        predictor = LabelFreePredictor(run / "config.yaml", ckpt_path, device="cpu", backend="pytorch")
+        return predictor.predict(volume, return_float=True)
+
+    expected = predict(checkpoint)
+    assert expected.std() > 0
+    np.testing.assert_array_equal(predict(snapshot), expected)

@@ -1129,7 +1129,7 @@ Each run writes to `<output_dir>/training/<model_name>/`:
 | `accuracy_vs_iou.csv` | **Instance** AP at IoU 0.5–0.9 (with `--seg-eval`, using the project's cell Cellpose model). |
 | `accuracy_vs_depth_and_cnr.csv`, `z_profile.*` | Accuracy vs depth (µm) and CNR. |
 | `loss_curve.png` + `training_report.md/json` | Per-epoch loss, convergence/overfit. |
-| `snapshots/` | Periodic epoch checkpoints (`--snapshot-every-n-epochs`). |
+| `snapshots/` | Periodic epoch checkpoints (`--snapshot-every-n-epochs`). A snapshot holds the weights only: to predict with one, put it in a model folder of its own, with no other `.ckpt` file, together with this run's `config.yaml`. |
 | `recipe.md` / `recipe.txt` | Generated recipe (resolved request + exact CLI). |
 | `predictions/` | Predicted cell stacks (uint16; float32 with `--seg-eval-save-float32`) and their Cellpose masks, all zlib-compressed. Masks are mostly-zero label runs and shrink ~250x; the uint16 prediction only ~1.6x, so budget roughly 160 MB per held-out stack. |
 
