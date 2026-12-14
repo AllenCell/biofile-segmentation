@@ -123,20 +123,36 @@ The Figure 5 sheets are in the BFS repository under `reproducibility/fig5_lattic
 The per-tracker review sheets, which have a `tracker` column, are in `review/bfs/`,
 `review/hoct/` and `review/remaining/`. The curator sheets are in
 `truth/annotations/ANNOTATE_*.csv`. Each sheet belongs to the run named in its
-`open_mask` column. `review/bfs/annotations.csv` was made from the archived BFS run
-`CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0`
-(200 frames, T100–T299). `truth/annotations/ANNOTATE_REVIEW_CORRECT.csv` was made from a
-different run (`CORRECT_FULL`). The run's image is the denoised crop
-`Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0`
-(`*_C1_T*.tif`), with a voxel size of 0.14499 µm on every axis.
+`open_mask` column. `review/bfs/annotations.csv` was made from the BFS run `pr777_lattice`
+(200 frames, T100–T299). `review/review_run.json` records the sha256 of that run's
+`tracking_data.json`. `truth/annotations/ANNOTATE_REVIEW_CORRECT.csv` was made from a
+different run (`CORRECT_FULL`).
+
+The run and its image are on the paper's VAST archive, under two different roots. `<mount>`
+stands for the folder where that archive is mounted: the value of `$BFS_REPRO_VAST_MOUNT`,
+or `\\allen\aics\bfs` on Windows. The manifest does not expand variables or `<mount>`, so
+write that folder out in both paths:
+
+| Layer | Folder under `<mount>` |
+| --- | --- |
+| BFS masks and `tracking_data.json` | `BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0` |
+| Image, the denoised crop (`*_C1_T*.tif`) | `BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0` |
+
+The voxel size is 0.14499 µm on every axis. Take the masks from `BFS_paper_2026_not_released`:
+the folder of the same name under `BFS_paper_2026/CTC_Tracking_Data/` holds 62 of the 200
+masks and no `tracking_data.json`, so it is not a run that can be reviewed.
+
+In the manifest, a Windows path needs each backslash doubled (`"\\\\allen\\aics\\bfs\\..."`),
+because a single backslash starts a JSON escape. Forward slashes also work
+(`"//allen/aics/bfs/..."`).
 
 ```json
 {
   "cases": "BFS/reproducibility/fig5_lattice/review/bfs/annotations.csv",
   "voxel_z_um": 0.14499219272808386,
   "voxel_xy_um": 0.14499219272808386,
-  "image": {"path": "<archive>/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0", "pattern": "*_C1_T*.tif", "name": "H2B denoised"},
-  "trackers": {"BFS": {"masks": "<archive>/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"}},
+  "image": {"path": "<mount>/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0", "pattern": "*_C1_T*.tif", "name": "H2B denoised"},
+  "trackers": {"BFS": {"masks": "<mount>/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"}},
   "ctc_origin": 100
 }
 ```

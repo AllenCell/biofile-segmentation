@@ -192,7 +192,7 @@ fastremap==1.21.0
     # via
     #   cellpose
     #   fill-voids
-filelock==4.5.1
+filelock==4.6.0
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -650,7 +650,7 @@ pint==0.26.2
     #   ome-types
 pip==26.3.1
     # via napari-plugin-manager
-platformdirs==4.14.10
+platformdirs==4.15.0
     # via
     #   choreographer
     #   jupyter-core
@@ -751,7 +751,7 @@ pylibczirw==7.0.0
     # via bfs2 (pyproject.toml)
 pynndescent==0.8.0
     # via umap-learn
-pyopengl==3.1.10
+pyopengl==4.0.0
     # via napari
 pyparsing==3.3.3
     # via matplotlib
@@ -896,7 +896,7 @@ six==1.17.0
     # via python-dateutil
 sortedcontainers==2.4.0
     # via distributed
-sse-starlette==3.7.1
+sse-starlette==3.8.0
     # via mcp
 stack-data==0.6.3
     # via ipython
@@ -923,7 +923,7 @@ termcolor==3.4.0
     # via fire
 threadpoolctl==3.8.0
     # via scikit-learn
-tifffile==2026.11.26
+tifffile==2026.12.12
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -1029,7 +1029,7 @@ urllib3==2.8.0
     # via
     #   botocore
     #   requests
-uvicorn==0.56.0
+uvicorn==0.57.0
     # via
     #   bfs2 (pyproject.toml)
     #   mcp
@@ -1072,7 +1072,7 @@ xmlschema==4.3.2
     # via bioio-ome-tiff
 xmltodict==1.1.1
     # via pylibczirw
-xsdata==26.11.1
+xsdata==26.12
     # via ome-types
 yarl==1.25.1
     # via aiohttp

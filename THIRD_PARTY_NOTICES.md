@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.45.1
+# Third-party software notices — BFS2 2.46.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-12  
+Generated: 2026-12-14  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=4126c2479109c94501800ed39c993f9166f6173fa9eeab857ebcd22d5d41f96e options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=e26b1b6319158cc4de9597aa2cc3041652cec29cab34e74ca49359d7cd4b8ae0 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -109,7 +109,7 @@ release, it will be provided on request.
 
 - cryptography 51.0.1 — <https://github.com/pyca/cryptography>
 
-### BSD (clause count not declared)  (37)
+### BSD (clause count not declared)  (36)
 
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
 - bioio 4.0.2 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
@@ -135,7 +135,6 @@ release, it will be provided on request.
 - omegaconf 2.3.1 — declared as "BSD License" — <https://github.com/omry/omegaconf>
 - partd 1.4.2 — declared as "BSD" — <http://github.com/dask/partd/>
 - prompt_toolkit 3.0.53 — declared as "BSD License" — <https://github.com/prompt-toolkit/python-prompt-toolkit>
-- PyOpenGL 3.1.10 — declared as "BSD License" — <https://mcfletch.github.io/pyopengl/>
 - pywebview 6.2.1 — declared as "BSD License" — <https://pywebview.flowrl.com/>
 - qtconsole 5.7.2 — declared as "BSD" — <http://jupyter.org>
 - s3fs 2026.9.0 — declared as "BSD" — <http://github.com/fsspec/s3fs/>
@@ -164,7 +163,7 @@ release, it will be provided on request.
 
 - llvmlite 0.50.0 — <https://github.com/numba/llvmlite>
 
-### BSD-3-Clause  (61)
+### BSD-3-Clause  (62)
 
 - altair 6.4.0 — <https://github.com/vega/altair>
 - app-model 0.5.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/app-model>
@@ -210,19 +209,20 @@ release, it will be provided on request.
 - psygnal 0.17.0 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/psygnal>
 - pyconify 0.3.0 — <https://github.com/pyapp-kit/pyconify>
 - pycparser 3.12 — <https://github.com/eliben/pycparser>
+- PyOpenGL 4.0.0 — <https://mcfletch.github.io/pyopengl/>
 - python-dotenv 1.2.4 — <https://github.com/theskumar/python-dotenv>
 - pyzmq 27.3.0 — <https://pyzmq.readthedocs.org>
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.10.0 — <https://scikit-learn.org>
 - semver 3.2.1 — <https://github.com/python-semver/python-semver>
-- sse-starlette 3.7.1 — <https://github.com/sysid/sse-starlette>
+- sse-starlette 3.8.0 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
-- tifffile 2026.11.26 — <https://github.com/cgohlke/tifffile/issues>
+- tifffile 2026.12.12 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
-- uvicorn 0.56.0 — <https://uvicorn.dev/>
+- uvicorn 0.57.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
 - websockets 17.4 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
@@ -305,7 +305,7 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.168.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.5.1 — <https://github.com/tox-dev/filelock>
+- filelock 4.6.0 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
@@ -332,7 +332,7 @@ release, it will be provided on request.
 - ome-zarr-models 1.9.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.8 — <https://github.com/davidhalter/parso>
 - pip 26.3.1 — <https://pip.pypa.io/>
-- platformdirs 4.14.10 — <https://github.com/tox-dev/platformdirs>
+- platformdirs 4.15.0 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.2.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -364,7 +364,7 @@ release, it will be provided on request.
 - wcwidth 0.9.6 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
 - xmltodict 1.1.1 — <https://github.com/martinblech/xmltodict>
-- xsdata 26.11.1 — <https://github.com/tefra/xsdata>
+- xsdata 26.12 — <https://github.com/tefra/xsdata>
 - zarr 3.4.2 — <https://github.com/zarr-developers/zarr-python>
 - zipp 4.1.2 — <https://github.com/jaraco/zipp>
 
@@ -4304,7 +4304,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.5.1 — licenses/LICENSE
+### filelock 4.6.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -24527,7 +24527,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.14.10 — licenses/LICENSE
+### platformdirs 4.15.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -28853,6 +28853,207 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### PyOpenGL 4.0.0 — licenses/license.txt
+
+```text
+NOTE:
+
+    THIS SOFTWARE IS NOT FAULT TOLERANT AND SHOULD NOT BE USED IN ANY
+    SITUATION ENDANGERING HUMAN LIFE OR PROPERTY.
+    
+OpenGL-ctypes License
+
+    Copyright (c) 2005-2026, Michael C. Fletcher and Contributors
+    All rights reserved.
+    
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
+    
+        Redistributions of source code must retain the above copyright
+        notice, this list of conditions and the following disclaimer.
+    
+        Redistributions in binary form must reproduce the above
+        copyright notice, this list of conditions and the following
+        disclaimer in the documentation and/or other materials
+        provided with the distribution.
+    
+        The name of Michael C. Fletcher, or the name of any Contributor,
+        may not be used to endorse or promote products derived from this 
+        software without specific prior written permission.
+    
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+    FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+    COPYRIGHT HOLDERS AND CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+    INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+    (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+    HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+    STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+    OF THE POSSIBILITY OF SUCH DAMAGE. 
+
+OpenGL-ctypes includes code from the PyOpenGL 2.x series licensed under
+version 3 of the PyOpenGL License (BSD-style):
+
+    PyOpenGL License (v3)
+
+    PyOpenGL is based on PyOpenGL 1.5.5, Copyright &copy; 1997-1998 by
+    James Hugunin, Cambridge MA, USA, Thomas Schwaller, Munich, Germany
+    and David Ascher, San Francisco CA, USA.
+
+    Contributors to the PyOpenGL project in addition to those listed 
+    above include:
+        * David Konerding
+        * Soren Renner
+        * Rene Liebscher
+        * Randall Hopper
+        * Michael Fletcher
+        * Thomas Malik
+        * Thomas Hamelryck
+        * Jack Jansen
+        * Michel Sanner
+        * Tarn Weisner Burton
+        * Andrew Cox
+        * Rene Dudfield
+
+    PyOpenGL is Copyright (c) 1997-1998, 2000-2006 by the contributors.
+
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+    
+    * Redistributions of source code must retain the above copyright
+        notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+        notice, this list of conditions and the following disclaimer in
+        the documentation and/or other materials provided with the
+        distribution.
+    * The names of the contributors may not be used to endorse or
+        promote products derived from this software without specific prior
+        written permission.
+    
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+    A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+    HOLDERS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+    INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+    BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
+    OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+    ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
+    TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+    USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+    DAMAGE.
+
+OpenGL-ctypes includes code from the Pyglet project, licensed under the 
+Pyglet License (BSD Style):
+
+    Copyright (c) 2006-2008 Alex Holkner
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions 
+    are met:
+    
+    * Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+     * Redistributions in binary form must reproduce the above copyright 
+       notice, this list of conditions and the following disclaimer in
+       the documentation and/or other materials provided with the
+       distribution.
+     * Neither the name of pyglet nor the names of its
+       contributors may be used to endorse or promote products
+       derived from this software without specific prior written
+       permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+    "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+    LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+    FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+    COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+    INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+    BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+    LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+    LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+    ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+    POSSIBILITY OF SUCH DAMAGE.
+
+OpenGL-ctypes may include binary distributions of the Tk Togl widget, which is licensed under the
+following license/copyright notice (available in OpenGL/Tk/*/LICENSE if Togl is included).
+
+    This software is copyrighted by Brian Paul (brian@mesa3d.org),
+    Benjamin Bederson (bederson@cs.umd.edu), and Greg Couch
+    (gregcouch@users.sourceforge.net).  The following terms apply to all
+    files associated with the software unless explicitly disclaimed in
+    individual files.
+
+    The authors hereby grant permission to use, copy, modify, distribute,
+    and license this software and its documentation for any purpose, provided
+    that existing copyright notices are retained in all copies and that this
+    notice is included verbatim in any distributions.  No written agreement,
+    license, or royalty fee is required for any of the authorized uses.
+    Modifications to this software may be copyrighted by their authors
+    and need not follow the licensing terms described here, provided that
+    the new terms are clearly indicated on the first page of each file where
+    they apply.
+
+    IN NO EVENT SHALL THE AUTHORS OR DISTRIBUTORS BE LIABLE TO ANY PARTY
+    FOR DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
+    ARISING OUT OF THE USE OF THIS SOFTWARE, ITS DOCUMENTATION, OR ANY
+    DERIVATIVES THEREOF, EVEN IF THE AUTHORS HAVE BEEN ADVISED OF THE
+    POSSIBILITY OF SUCH DAMAGE.
+
+    THE AUTHORS AND DISTRIBUTORS SPECIFICALLY DISCLAIM ANY WARRANTIES,
+    INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.  THIS SOFTWARE
+    IS PROVIDED ON AN "AS IS" BASIS, AND THE AUTHORS AND DISTRIBUTORS HAVE
+    NO OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR
+    MODIFICATIONS.
+
+OpenGL-ctypes includes an OS-Mesa platform driver which is (MIT
+Licensed), Copyright (c) 2012 Xu, Yuan <xuyuan.cn@gmail.com>:
+
+    https://github.com/xuyuan/PyOSMesa
+    http://opensource.org/licenses/MIT
+
+OpenGL-ctypes uses a table from the Chromium Regal project to provide 
+constant:array-size mappings.  Regal is:
+
+    Copyright (c) 2011-2012 NVIDIA Corporation
+    Copyright (c) 2011-2012 Cass Everitt
+    Copyright (c) 2012 Scott Nations
+    Copyright (c) 2012 Mathias Schott
+    Copyright (c) 2012 Nigel Stewart
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without modification,
+    are permitted provided that the following conditions are met:
+
+    Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+
+    Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+    IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+    INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+    BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+    DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+    LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+    OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+    OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### pyparsing 3.3.3 — licenses/LICENSE
@@ -33422,7 +33623,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### sse-starlette 3.7.1 — licenses/AUTHORS
+### sse-starlette 3.8.0 — licenses/AUTHORS
 
 ```text
 sysid <sysid@gmx.de>
@@ -33437,7 +33638,7 @@ issmirnov <smirnov_i@tass.ru>
 Cyprien <courtot.c@gmail.com>
 ```
 
-### sse-starlette 3.7.1 — licenses/LICENSE
+### sse-starlette 3.8.0 — licenses/LICENSE
 
 ```text
 Copyright © 2020, [sysid](https://sysid.github.io/).
@@ -35395,7 +35596,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### tifffile 2026.11.26 — licenses/LICENSE
+### tifffile 2026.12.12 — licenses/LICENSE
 
 ```text
 BSD-3-Clause license
@@ -40542,7 +40743,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### uvicorn 0.56.0 — licenses/LICENSE.md
+### uvicorn 0.57.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).
@@ -41329,7 +41530,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### xsdata 26.11.1 — licenses/LICENSE
+### xsdata 26.12 — licenses/LICENSE
 
 ```text
 MIT License
@@ -41355,7 +41556,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### xsdata 26.11.1 — licenses/THIRD_PARTY_LICENSES.md
+### xsdata 26.12 — licenses/THIRD_PARTY_LICENSES.md
 
 ```text
 # Third-party licenses
