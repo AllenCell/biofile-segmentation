@@ -14,7 +14,9 @@ Staging (collection + split, :func:`prepare_lf_staging`) is GPU-free and unit-te
 
 from __future__ import annotations
 
+import contextlib
 import math
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +39,32 @@ logger = get_logger(__name__)
 
 #: Intra-epoch progress is logged every this many optimizer steps.
 _LOG_EVERY_STEPS = 50
+
+# Weights the trainer creates rather than loads (a from-scratch backbone, deep-supervision heads, the texture critic)
+# are drawn from request.seed + one of these, apart from the tile and augmentation generators.
+_BACKBONE_INIT_SEED_OFFSET = 0x4249
+_CRITIC_INIT_SEED_OFFSET = 0x4352
+# `bfs train_labelfree_select` trains its candidates on threads of one process, and they share the generator.
+_NEW_WEIGHTS_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _seeded_new_weights(seed: int):  # pragma: no cover - requires torch
+    """Draw the weights of every module created inside the block from ``seed``.
+
+    ``torch.nn`` fills a new module from PyTorch's process-wide CPU generator, which starts in a different state in
+    every process and which ``--seed`` does not otherwise reach. One thread is in the block at a time, and the
+    generator is put back afterwards, so nothing else that draws from it changes.
+    """
+    import torch
+
+    with _NEW_WEIGHTS_LOCK:
+        state = torch.get_rng_state()
+        torch.default_generator.manual_seed(int(seed))
+        try:
+            yield
+        finally:
+            torch.set_rng_state(state)
 
 
 def _primary_output(z):
@@ -1389,7 +1417,10 @@ def finetune_labelfree(
         else:
             logger.warning("deep_supervision requested but backbone %s is not a DynUNet; ignoring.", target)
 
-    backbone = reconstruct_backbone(train_backbone_cfg).to(device)
+    # Whatever the base checkpoint does not supply keeps the values it is created with: every weight of a
+    # from-scratch model, and the deep-supervision heads of a fine-tune.
+    with _seeded_new_weights(int(request.seed) + _BACKBONE_INIT_SEED_OFFSET):
+        backbone = reconstruct_backbone(train_backbone_cfg).to(device)
     if not request.from_scratch:
         load_base_weights(backbone, Path(request.base_ckpt), inflate_to=inflate_to)
         logger.info("Fine-tuning from %s", Path(request.base_ckpt).name)
@@ -1460,7 +1491,9 @@ def finetune_labelfree(
             raise ValueError("perceptual_weight needs --init: the frozen encoder comes from the base checkpoint.")
         from bfs2.training.labelfree_perceptual import build_perceptual_loss
 
-        perceptual_fn = build_perceptual_loss(request.base_ckpt, device)
+        # Every weight of the frozen encoder is loaded, but creating it draws from the generator the seeded blocks use.
+        with _NEW_WEIGHTS_LOCK:
+            perceptual_fn = build_perceptual_loss(request.base_ckpt, device)
     # AdamW: fused kernel on CUDA (single fused step over all params); peak LR is the
     # schedule's starting LR for cosine/exponential, else request.learning_rate.
     init_lr = request.lr_peak if request.lr_schedule in ("cosine", "exponential") else request.learning_rate
@@ -2401,7 +2434,8 @@ def finetune_labelfree(
                         loss = loss + _hfw * highpass_l1(p_main, y, w, sigma=_hfs)
                     if _advw > 0.0:
                         if disc is None:
-                            disc = PatchDiscriminator3D(in_channels=x.shape[1] + y.shape[1]).to(device)
+                            with _seeded_new_weights(int(request.seed) + _CRITIC_INIT_SEED_OFFSET):
+                                disc = PatchDiscriminator3D(in_channels=x.shape[1] + y.shape[1]).to(device)
                             d_opt = optim.Adam(disc.parameters(), lr=float(request.adv_lr), betas=(0.0, 0.9))
                         # Gate: the whole game is played on mitotic-containing tiles when asked.
                         if _adv_gate == "mitotic":

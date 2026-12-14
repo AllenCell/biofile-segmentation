@@ -186,13 +186,13 @@ elementpath==5.1.4
     # via xmlschema
 executing==2.3.0
     # via stack-data
-fastapi==0.165.2
+fastapi==0.166.0
     # via bfs2 (pyproject.toml)
 fastremap==1.21.0
     # via
     #   cellpose
     #   fill-voids
-filelock==4.3.3
+filelock==4.4.1
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -292,7 +292,7 @@ itsdangerous==2.2.0
     #   streamlit
 janus==2.1.1
     # via dash
-jedi==0.20.1
+jedi==0.20.2
     # via ipython
 jinja2==3.1.6
     # via
@@ -628,7 +628,7 @@ pandas==3.1.2
     #   nellie
     #   streamlit
     #   xarray
-parso==0.8.7
+parso==0.8.8
     # via jedi
 partd==1.4.2
     # via dask
@@ -651,7 +651,7 @@ pint==0.26.2
     #   ome-types
 pip==26.3
     # via napari-plugin-manager
-platformdirs==4.14.9
+platformdirs==4.14.10
     # via
     #   choreographer
     #   jupyter-core
@@ -673,7 +673,7 @@ propcache==0.5.4
     # via
     #   aiohttp
     #   yarl
-protobuf==7.36.2
+protobuf==7.37.0
     # via streamlit
 proxy-tools==0.1.0
     # via pywebview
@@ -1071,7 +1071,7 @@ xarray==2026.12.0
     #   bioio-tifffile
 xmlschema==4.3.2
     # via bioio-ome-tiff
-xmltodict==1.1.0
+xmltodict==1.1.1
     # via pylibczirw
 xsdata==26.11.1
     # via ome-types
