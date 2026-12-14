@@ -5,6 +5,30 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.46.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.45.1...v2.46.0) (2026-12-12)
+
+
+### Added
+
+* **cli:** add bfs review-tracks, a napari reviewer for tracking cases ([#988](https://github.com/AllenCell/biofile-segmentation/issues/988)) ([07864b9](https://github.com/AllenCell/biofile-segmentation/commit/07864b9461ed827bce6172c9fcf47c3e0eeb5c64))
+
+
+### Fixed
+
+* **preprocessing:** load a label-free epoch snapshot beside the config of its run ([#986](https://github.com/AllenCell/biofile-segmentation/issues/986)) ([d7beb3a](https://github.com/AllenCell/biofile-segmentation/commit/d7beb3a1d36d548467f6c2a82ed1216961a545f6))
+* **training:** drop leftover head tensors from label-free checkpoints and write every setting to run.sh ([#984](https://github.com/AllenCell/biofile-segmentation/issues/984)) ([74e4e94](https://github.com/AllenCell/biofile-segmentation/commit/74e4e9409f0601066bd66cf9ef07a690691d3356))
+* **training:** make the weights a label-free run creates follow --seed ([#981](https://github.com/AllenCell/biofile-segmentation/issues/981)) ([afa8352](https://github.com/AllenCell/biofile-segmentation/commit/afa8352834857e011c80efed5a5b39c564469d10))
+
+
+### Documentation
+
+* **reproducibility:** point the manifests, training recipes and guides at the public data release ([#987](https://github.com/AllenCell/biofile-segmentation/issues/987)) ([eef7c29](https://github.com/AllenCell/biofile-segmentation/commit/eef7c29f1f07677c000ec825de60cc8d3e8dea48))
+* **training:** bring the label-free time-lapse guide up to date with the retrains and the runs that did not help ([#983](https://github.com/AllenCell/biofile-segmentation/issues/983)) ([1fd456b](https://github.com/AllenCell/biofile-segmentation/commit/1fd456b9d786724fd1cdc691592b9cf7520a4a91))
+* **workflows:** regenerate HTML [skip ci] ([06f55fe](https://github.com/AllenCell/biofile-segmentation/commit/06f55fe486fd7914c2dd0f1e0cd7b81eade1c645))
+* **workflows:** regenerate HTML [skip ci] ([1c4d596](https://github.com/AllenCell/biofile-segmentation/commit/1c4d5965bad4f4e3b8c15a119682f2c9d615d3f8))
+* **workflows:** regenerate HTML [skip ci] ([6debf06](https://github.com/AllenCell/biofile-segmentation/commit/6debf06533d1128997db115d18fa3d8425063733))
+* **workflows:** regenerate HTML [skip ci] ([224df0f](https://github.com/AllenCell/biofile-segmentation/commit/224df0fff735d5a650013dc5a6816c96ced03a26))
+
 ## [2.45.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.45.0...v2.45.1) (2026-12-09)
 
 
