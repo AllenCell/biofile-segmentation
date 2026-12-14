@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,6 +17,7 @@ from bfs2.training.labelfree_trainer import (
     _chunk_coords,
     _random_patch,
     _random_tile_starts,
+    _set_msssim_warmup,
     _should_early_stop,
     _snapshot_name,
     _split_pairs,
@@ -471,7 +473,7 @@ def test_build_loss_msssim_weight_respected_on_zscored_data():
 @pytest.mark.unit
 def test_l1_msssim_weight_warmup_ramps():
     """set_warmup_steps ramps the effective SSIM weight 0 -> target over the warmup window."""
-    torch = pytest.importorskip("torch")
+    pytest.importorskip("torch")
     pytest.importorskip("monai")
     from bfs2.training.labelfree_trainer import _make_l1_msssim_loss
 
@@ -479,16 +481,113 @@ def test_l1_msssim_weight_warmup_ramps():
     assert loss.current_weight() == pytest.approx(0.4)  # no warmup -> constant
     loss.set_warmup_steps(4)
     loss.train()
-    gen = torch.Generator().manual_seed(0)
-    t = torch.randn(1, 1, 16, 16, 16, generator=gen)
-    p = t + 0.2 * torch.randn(1, 1, 16, 16, 16, generator=gen)
     weights = [loss.current_weight()]  # step 0 -> 0.0
     for _ in range(4):
-        loss(p, t)  # each training forward advances the warmup counter
+        loss.advance_warmup()  # the trainer counts each training batch
         weights.append(loss.current_weight())
     assert weights[0] == pytest.approx(0.0)
     assert weights == sorted(weights)  # monotonically increasing
     assert weights[-1] == pytest.approx(0.4)  # reaches target after warmup_steps
+
+
+@pytest.mark.unit
+def test_l1_msssim_scores_evaluation_at_the_full_weight():
+    """The warm-up is a training schedule. In eval mode the loss scores with the full SSIM weight, so a held-out loss
+    inside the warm-up compares with one after it."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    from bfs2.training.labelfree_trainer import _make_l1_msssim_loss
+
+    gen = torch.Generator().manual_seed(0)
+    t = torch.randn(1, 1, 16, 16, 16, generator=gen)
+    p = t + 0.2 * torch.randn(1, 1, 16, 16, 16, generator=gen)
+    full = float(_make_l1_msssim_loss(0.4)(p, t))  # no warm-up: the full weight
+
+    loss = _make_l1_msssim_loss(0.4)
+    loss.set_warmup_steps(4)
+    loss.train()
+    loss(p, t)
+    loss.advance_warmup()  # one training batch: a quarter of the way up
+    assert loss.current_weight() == pytest.approx(0.1)
+
+    loss.eval()
+    assert loss.current_weight() == pytest.approx(0.4)
+    assert [float(loss(p, t)) for _ in range(3)] == [pytest.approx(full)] * 3
+    loss.train()
+    assert loss.current_weight() == pytest.approx(0.1)  # training resumes where it stood
+
+
+@pytest.mark.unit
+def test_l1_msssim_warmup_counts_a_batch_once_however_many_heads_score_it():
+    """Deep supervision calls the loss once per output head. Counted per call, a three-head model would finish the
+    ramp in a third of the batches it was set to, and the heads of one batch would be scored with different weights."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    from bfs2.training.labelfree_trainer import _deep_supervision_loss, _make_l1_msssim_loss
+
+    gen = torch.Generator().manual_seed(0)
+    t = torch.randn(1, 1, 16, 16, 16, generator=gen)
+    heads = torch.stack([t + s * torch.randn(1, 1, 16, 16, 16, generator=gen) for s in (0.1, 0.2, 0.3)], dim=1)
+
+    loss = _make_l1_msssim_loss(0.4)
+    loss.set_warmup_steps(4)
+    loss.train()
+    for batch in range(4):
+        assert loss.current_weight() == pytest.approx(0.1 * batch)
+        _deep_supervision_loss(heads, t, None, loss)  # three calls of the loss
+        assert loss.current_weight() == pytest.approx(0.1 * batch)  # the same weight for every head
+        loss.advance_warmup()
+    assert loss.current_weight() == pytest.approx(0.4)
+
+
+class _CountingLoss:
+    """What ``_set_msssim_warmup`` needs of the SSIM loss, without torch (CI installs neither torch nor MONAI)."""
+
+    warmup_steps = 0
+
+    def set_warmup_steps(self, n: int) -> None:
+        self.warmup_steps = int(n)
+
+
+@pytest.mark.unit
+def test_set_msssim_warmup_sets_the_length_in_batches_and_returns_the_loss_it_set():
+    plain = _CountingLoss()
+    assert _set_msssim_warmup(plain, 2.0, 32) is plain
+    assert plain.warmup_steps == 64
+
+    wrapper = SimpleNamespace(base=_CountingLoss())  # a footprint term around the SSIM loss
+    assert _set_msssim_warmup(wrapper, 1.5, 32) is wrapper.base
+    assert wrapper.base.warmup_steps == 48
+
+    for epochs in (0.0, None, -1.0):  # no warm-up asked for: nothing is set
+        untouched = _CountingLoss()
+        assert _set_msssim_warmup(untouched, epochs, 32) is None
+        assert untouched.warmup_steps == 0
+    assert _set_msssim_warmup(_CountingLoss(), 0.5, 1) is None  # a warm-up that rounds to no batch
+    assert _set_msssim_warmup(object(), 2.0, 32) is None  # a loss without an SSIM term
+
+
+@pytest.mark.unit
+def test_set_msssim_warmup_reaches_the_ssim_loss_inside_a_footprint_term():
+    """With dice_weight > 0 the loss is the footprint wrapper around the SSIM loss. The warm-up has to be set on the
+    loss inside it; set on the wrapper alone it is silently not applied."""
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+
+    plain = _build_loss(_loss_request("l1_msssim"))
+    assert _set_msssim_warmup(plain, 2.0, 32) is plain
+    assert plain.warmup_steps == 64
+
+    wrapped = _build_loss(_loss_request("l1_msssim", dice_weight=0.5))
+    assert not hasattr(wrapped, "set_warmup_steps")  # the wrapper itself has no warm-up
+    assert _set_msssim_warmup(wrapped, 1.5, 32) is wrapped.base
+    assert wrapped.base.warmup_steps == 48
+    wrapped.eval()  # evaluation mode reaches the SSIM loss through the wrapper
+    assert wrapped.base.training is False and wrapped.base.current_weight() == pytest.approx(wrapped.base.ssim_weight)
+
+    assert _set_msssim_warmup(_build_loss(_loss_request("l1_msssim")), 0.0, 32) is None  # no warm-up asked for
+    assert _set_msssim_warmup(_build_loss(_loss_request("l1_msssim")), 0.5, 1) is None  # one that rounds to no batch
+    assert _set_msssim_warmup(_build_loss(_loss_request("l1")), 2.0, 32) is None  # a loss without an SSIM term
 
 
 @pytest.mark.unit

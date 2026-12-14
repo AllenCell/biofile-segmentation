@@ -161,21 +161,17 @@ def test_update_ema_after_step_skips_the_step_the_scaler_skipped(torch, scale_be
 
 @pytest.mark.unit
 def test_extra_held_out_passes_leave_the_training_stream_as_the_held_out_loss_left_it():
-    """The held-out loss draws its tile orders from the trainer's rng and advances an l1_msssim loss's warm-up count,
-    as it does without any option. Everything scored after it (held-out copies, the raw weights beside the EMA) is
-    extra, so both are read AFTER the held-out loss and put back after the extras: read any earlier, they would undo
-    the held-out loss's own draws and every later epoch would train differently from a run without the options.
-    The extras themselves start from the count read BEFORE the held-out loss (the next test)."""
+    """The held-out loss draws its tile orders from the trainer's rng, as it does without any option. Everything
+    scored after it (held-out copies, the raw weights beside the EMA) is extra, so the rng state is taken AFTER the
+    held-out loss and put back after the extras: taken any earlier, it would undo the held-out loss's own draws and
+    every later epoch would train on a different tile order than a run without the options."""
     src = inspect.getsource(labelfree_trainer.finetune_labelfree)
     order = [
-        '_loss_step_before = getattr(loss_fn, "_step", None)',
         "_held_out = _held_out_loss(eval_model, staging.test_pairs)",
         "_rng_state = rng.bit_generator.state",
-        '_loss_step = getattr(loss_fn, "_step", None)',
-        "_held_out_loss(eval_model, _cpairs, _loss_step_before)",
-        "_raw_held_out = _held_out_loss(model, staging.test_pairs, _loss_step_before)",
+        "_held_out_loss(eval_model, _cpairs)",
+        "_raw_held_out = _held_out_loss(model, staging.test_pairs)",
         "rng.bit_generator.state = _rng_state",
-        "loss_fn._step = _loss_step",
     ]
     at = [src.index(text) for text in order]
     assert at == sorted(at)
@@ -183,12 +179,21 @@ def test_extra_held_out_passes_leave_the_training_stream_as_the_held_out_loss_le
 
 
 @pytest.mark.unit
-def test_every_extra_held_out_pass_starts_from_the_warm_up_count_the_held_out_loss_started_from():
-    """An l1_msssim loss ramps its SSIM weight by counting calls, evaluation calls included. A copy or the raw weights
-    scored after the held-out set would otherwise be scored further up the ramp: the same prediction would get a
-    different loss, and the mean over copies that selects the checkpoint would mix the two."""
+def test_every_held_out_pass_runs_with_the_loss_in_eval_mode():
+    """An l1_msssim loss ramps its SSIM weight over the first training batches. Scored in training mode, the held-out
+    set, its copies and the raw weights would be scored part-way up the ramp (what the loss does in eval mode is
+    tested on the loss itself). Full training needs a GPU, so this pins the wiring: every pass goes through the one
+    helper, which puts the loss in eval mode before its loop and back in training mode after it; and the ramp
+    advances once per training batch, after the deep-supervision if/else."""
     src = inspect.getsource(labelfree_trainer.finetune_labelfree)
-    assert src.index("loss_fn._step = loss_step\n") < src.index(
-        "for _pair, stack_in, stack_tgt in _StackPrefetcher(pairs):"
-    )
+    helper = src[src.index("def _held_out_loss(") : src.index("return total / max(1, count)")]
+    body = "\n" + " " * 8  # the helper's own body, outside its loop
+    assert body + "loss_fn.eval()" + body + "total, count = 0.0, 0" + body + "with torch.no_grad():" in helper
+    assert helper.endswith(body + "loss_fn.train()" + body)
     assert src.count("_held_out_loss(") == 4  # the helper, the held-out set, each copy, the raw weights
+    assert "._step" not in src  # nothing outside the loss touches its count
+    assert src.count("advance_warmup()") == 1
+    batch = "\n" + " " * 20  # the per-batch body, after the deep-supervision if/else, not inside either branch
+    assert (
+        batch + "    p_main = pred" + batch + "if _ssim_loss is not None:" + batch + "    _ssim_loss.advance_warmup()"
+    ) in src

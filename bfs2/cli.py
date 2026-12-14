@@ -2040,6 +2040,7 @@ class BFS2CLI:
             msssim_weight: Weight on the (1 - SSIM) term when loss="l1_msssim" (default 0.1).
             msssim_warmup_epochs: Ramp the SSIM weight 0->target over N epochs (0 = constant).
                 Use ~1.0 to stably train a larger weight (constant large weights diverge).
+                Training only: the held-out loss is scored at the target weight.
             grad_weight: Weight on the gradient-difference term when loss="l1_grad" (default 0.5).
             grad_z_weight: Relative z-axis weight in the l1_grad gradient term (default 0.5).
             grad_clip_norm: Clip global grad-norm before each optimizer step (0 = off). Use

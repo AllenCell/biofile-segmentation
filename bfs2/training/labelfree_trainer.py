@@ -883,7 +883,7 @@ def _make_l1_msssim_loss(ssim_weight: float = 0.1):  # pragma: no cover - requir
             self.ssim = SSIMLoss(spatial_dims=3, data_range=1.0)
             self.ssim_weight = float(ssim_weight)
             # Optional weight warmup: ramp the SSIM weight 0 -> ssim_weight over the first
-            # ``warmup_steps`` training steps so it doesn't fight the LR warmup (which is what
+            # ``warmup_steps`` training batches so it doesn't fight the LR warmup (which is what
             # makes a large constant SSIM weight diverge). 0 = constant weight from step 1.
             self.warmup_steps = 0
             self._step = 0
@@ -891,15 +891,20 @@ def _make_l1_msssim_loss(ssim_weight: float = 0.1):  # pragma: no cover - requir
         def set_warmup_steps(self, n: int) -> None:
             self.warmup_steps = int(n)
 
+        def advance_warmup(self) -> None:
+            """Move the warm-up on by one training batch. Not done in ``forward``: deep supervision scores every
+            output head."""
+            self._step += 1
+
         def current_weight(self) -> float:
-            if self.warmup_steps > 0 and self._step < self.warmup_steps:
+            # The ramp is a training schedule. In eval mode the weight is the target, so a held-out loss
+            # inside the warm-up compares with one after it.
+            if self.training and self.warmup_steps > 0 and self._step < self.warmup_steps:
                 return self.ssim_weight * (self._step / self.warmup_steps)
             return self.ssim_weight
 
         def forward(self, pred, target):
             w = self.current_weight()
-            if self.training and self.warmup_steps > 0:
-                self._step += 1
             # Normalize to [0, 1] (SSIM data_range=1.0). The affine uses the target's span as
             # DETACHED calibration constants (not a gradient path), floored at 1.0 -- z-scored
             # data has std~1, so a low-variance tile must not divide by a near-zero scale.
@@ -1211,6 +1216,20 @@ def _build_loss(request):
     return base
 
 
+def _set_msssim_warmup(loss_fn, warmup_epochs: float, batches_per_epoch: int):
+    """Set an ``l1_msssim`` loss's SSIM-weight warm-up; return that loss, or None when no warm-up was set.
+
+    The warm-up is counted in training batches (micro-batches), not optimizer steps: the trainer calls the returned
+    loss's ``advance_warmup()`` once per batch. A footprint term (``dice_weight``) wraps the base loss, so the SSIM
+    loss is looked for inside that wrapper too.
+    """
+    ssim_loss = getattr(loss_fn, "base", loss_fn)
+    if not warmup_epochs or warmup_epochs <= 0 or not hasattr(ssim_loss, "set_warmup_steps"):
+        return None
+    ssim_loss.set_warmup_steps(int(warmup_epochs * batches_per_epoch))
+    return ssim_loss if ssim_loss.warmup_steps else None
+
+
 def cosine_lr_factor(step: int, total_steps: int, warmup_steps: int, min_lr_ratio: float) -> float:
     """LR multiplier at optimizer step ``step``: linear warmup, cosine decay, then HELD at the floor.
 
@@ -1232,7 +1251,7 @@ def epoch_step_counts(stack_batches: Sequence[int], grad_accum_steps: int) -> tu
     """(micro-batches, optimizer steps) per epoch from the measured per-stack batch counts.
 
     The two units are not interchangeable: the scheduler steps once per optimizer step, while
-    the SSIM-weight warmup and the heartbeat count forward calls (micro-batches).
+    the SSIM-weight warmup and the heartbeat count micro-batches.
     """
     batches = max(1, sum(stack_batches))
     return batches, max(1, -(-batches // max(1, grad_accum_steps)))
@@ -2232,14 +2251,12 @@ def finetune_labelfree(
     # ``msssim_warmup_epochs`` epochs so it doesn't fight the LR warmup. Lets a larger target
     # weight train stably (a large constant weight diverges during warmup).
     _warmup_epochs = getattr(request, "msssim_warmup_epochs", 0.0)
-    if request.loss == "l1_msssim" and _warmup_epochs and _warmup_epochs > 0 and hasattr(loss_fn, "set_warmup_steps"):
-        # The loss counts forward calls (micro-batches), not optimizer steps.
-        _ws = int(_warmup_epochs * batches_per_epoch)
-        loss_fn.set_warmup_steps(_ws)
+    _ssim_loss = _set_msssim_warmup(loss_fn, _warmup_epochs, batches_per_epoch)
+    if _ssim_loss is not None:
         logger.info(
             "SSIM-weight warmup: ramping weight 0 -> %.3f over %d steps (%.2f epochs).",
             request.msssim_weight,
-            _ws,
+            _ssim_loss.warmup_steps,
             _warmup_epochs,
         )
 
@@ -2259,13 +2276,13 @@ def finetune_labelfree(
     # inside the training fn (import here, not at module top) so the GPU-free import path is unaffected.
     import time
 
-    def _held_out_loss(net: torch.nn.Module, pairs: list[LFSourcePair], loss_step: int | None = None) -> float:
+    def _held_out_loss(net: torch.nn.Module, pairs: list[LFSourcePair]) -> float:
         """Mean loss of ``net`` over the grid tiles of ``pairs``; the tile orders draw from ``rng``.
 
-        ``loss_step``, if given, resets an ``l1_msssim`` loss's warm-up counter first.
+        The loss is in eval mode for the pass, so an ``l1_msssim`` loss scores it at its target SSIM weight, wherever
+        its warm-up stands. No other loss depends on the mode.
         """
-        if loss_step is not None:
-            loss_fn._step = loss_step
+        loss_fn.eval()
         total, count = 0.0, 0
         with torch.no_grad():
             for _pair, stack_in, stack_tgt in _StackPrefetcher(pairs):
@@ -2279,6 +2296,7 @@ def finetune_labelfree(
                     count += x.shape[0]
                     del x, y, loss
                 del stack_in, stack_tgt
+        loss_fn.train()
         return total / max(1, count)
 
     per_epoch_s: list[float] = []
@@ -2369,6 +2387,8 @@ def finetune_labelfree(
                     else:
                         loss = _call_loss(loss_fn, pred, y, w, fg_loss)
                         p_main = pred
+                    if _ssim_loss is not None:
+                        _ssim_loss.advance_warmup()
                     if perceptual_fn is not None:
                         if _pgate == "mitotic":
                             # Undiluted: feature loss only on tiles that CONTAIN mitotic voxels.
@@ -2485,22 +2505,15 @@ def finetune_labelfree(
             # are the last TRAINING stack's, and with padding on a foreign centroid can miss the
             # held-out volume entirely (S9 coordinates inside S11 -> "crop start misses volume").
             _mit_cents, _shal_cents = [], []
-            # An l1_msssim loss counts its calls to ramp its SSIM weight, in this pass too. Every extra pass below
-            # starts from the same count, so all of them are scored with the weights the held-out loss had.
-            _loss_step_before = getattr(loss_fn, "_step", None)
             _held_out = _held_out_loss(eval_model, staging.test_pairs)
-            # Everything scored after this is extra monitoring, and must leave what training reads as the held-out
-            # loss left it: the numpy stream its tile orders draw from, and that count.
+            # Everything scored after this is extra monitoring, and must leave the numpy stream that training's
+            # tile orders draw from as the held-out loss left it.
             _rng_state = rng.bit_generator.state
-            _loss_step = getattr(loss_fn, "_step", None)
             if not _copy_sets:
                 test_losses.append(_held_out)
             else:
                 # Each copy is scored exactly like the held-out set; the selection loss is their mean.
-                _losses = [
-                    _held_out,
-                    *(_held_out_loss(eval_model, _cpairs, _loss_step_before) for _name, _cpairs in _copy_sets),
-                ]
+                _losses = [_held_out, *(_held_out_loss(eval_model, _cpairs) for _name, _cpairs in _copy_sets)]
                 test_losses.append(float(np.mean(_losses)))
                 _copy_rows.append([epoch + 1, *_losses, test_losses[-1]])
                 write_epoch_losses(
@@ -2514,7 +2527,7 @@ def finetune_labelfree(
                 )
             if ema is not None:
                 # The raw weights' held-out loss, logged beside the EMA weights' and never used.
-                _raw_held_out = _held_out_loss(model, staging.test_pairs, _loss_step_before)
+                _raw_held_out = _held_out_loss(model, staging.test_pairs)
                 _ema_rows.append([epoch + 1, _held_out, _raw_held_out])
                 write_epoch_losses(output_root / "ema_heldout_loss.csv", ["ema", "raw"], _ema_rows)
                 logger.info(
@@ -2524,8 +2537,6 @@ def finetune_labelfree(
                     _raw_held_out,
                 )
             rng.bit_generator.state = _rng_state
-            if _loss_step is not None:
-                loss_fn._step = _loss_step
         elif staging.test_pairs:
             test_losses.append(float("nan"))  # skipped-eval epoch; keeps lists epoch-aligned
 
