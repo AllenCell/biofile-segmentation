@@ -1,11 +1,11 @@
 # Third-party software notices — BFS2 2.45.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-09  
+Generated: 2026-12-12  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=7136bdbb9b00df3b19409abdc2ac4f06d445ca594d952ff7d1762a7f1e8b1157 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=4126c2479109c94501800ed39c993f9166f6173fa9eeab857ebcd22d5d41f96e options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -76,7 +76,7 @@ release, it will be provided on request.
 - opentelemetry-api 1.46.1 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
 - propcache 0.5.4 — <https://matrix.to/#/#aio-libs:matrix.org>
 - pyarrow 26.0.1 — <https://arrow.apache.org/>
-- pydeck 0.9.3 — declared as "Apache License 2.0" — <https://github.com/visgl/deck.gl/tree/master/bindings/pydeck>
+- pydeck 0.9.4 — declared as "Apache License 2.0" — <https://github.com/visgl/deck.gl/tree/master/bindings/pydeck>
 - python-multipart 0.0.34 — <https://github.com/Kludex/python-multipart>
 - requests 2.34.2 — <https://github.com/psf/requests>
 - retrying 1.4.2 — <https://github.com/groodt/retrying>
@@ -112,8 +112,8 @@ release, it will be provided on request.
 ### BSD (clause count not declared)  (37)
 
 - antlr4-python3-runtime 4.9.3 — declared as "BSD" — <http://www.antlr.org>
-- bioio 4.0.1 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
-- bioio-base 4.0.3 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
+- bioio 4.0.2 — declared as "BSD License" — <https://github.com/bioio-devs/bioio>
+- bioio-base 4.0.4 — declared as "BSD License" — <https://github.com/bioio-devs/bioio-base>
 - cachey 0.2.1 — declared as "BSD" — <http://github.com/dask/cachey/>
 - cellpose 4.2.1.1 — declared as "BSD" — <https://github.com/MouseLand/cellpose>
 - centrosome 1.3.4 — declared as "BSD" — <https://github.com/CellProfiler/centrosome>
@@ -178,7 +178,7 @@ release, it will be provided on request.
 - fsspec 2026.9.0 — <https://github.com/fsspec/filesystem_spec>
 - httpcore2 2.18.1 — <https://github.com/pydantic/httpx2>
 - httpx2 2.18.1 — <https://github.com/pydantic/httpx2>
-- idna 3.21 — <https://github.com/kjd/idna>
+- idna 3.22 — <https://github.com/kjd/idna>
 - imagecodecs 2026.11.11 — <https://github.com/cgohlke/imagecodecs/issues>
 - in-n-out 0.2.1 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/in-n-out>
 - ipykernel 7.4.0 — <https://ipython.org>
@@ -197,7 +197,7 @@ release, it will be provided on request.
 - napari-matplotlib 3.0.2 — <https://github.com/matplotlib/napari-matplotlib/issues>
 - napari-ome-zarr 0.11.0 — <https://github.com/ome/napari-ome-zarr/issues>
 - napari-plugin-manager 0.1.12 — <https://github.com/napari/napari-plugin-manager>
-- napari-resources 1.0.1 — <https://github.com/napari/napari-resources>
+- napari-resources 1.0.2 — <https://github.com/napari/napari-resources>
 - napari-svg 0.2.1 — declared as "BSD-3" — <https://github.com/napari/napari-svg>
 - nd2 0.12.1 — declared as "BSD 3-Clause License" — <https://github.com/tlambert03/nd2>
 - networkx 3.7 — <https://networkx.org/>
@@ -214,7 +214,7 @@ release, it will be provided on request.
 - pyzmq 27.3.0 — <https://pyzmq.readthedocs.org>
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
-- scikit-learn 1.9.1 — <https://scikit-learn.org>
+- scikit-learn 1.10.0 — <https://scikit-learn.org>
 - semver 3.2.1 — <https://github.com/python-semver/python-semver>
 - sse-starlette 3.7.1 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
@@ -279,11 +279,11 @@ release, it will be provided on request.
 - anyio 4.16.0 — <https://anyio.readthedocs.io/en/latest/>
 - array-api-compat 1.16.0 — <https://data-apis.org/array-api-compat/>
 - attrs 26.1.0 — <https://www.attrs.org/>
-- bioio-dv 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
-- bioio-nd2 3.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
-- bioio-ome-tiff 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
-- bioio-ome-zarr 4.1.2 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
-- bioio-tifffile 2.0.1 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
+- bioio-dv 2.0.2 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-dv>
+- bioio-nd2 3.0.2 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-nd2>
+- bioio-ome-tiff 2.0.2 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-tiff>
+- bioio-ome-zarr 4.1.3 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-ome-zarr>
+- bioio-tifffile 2.0.2 — declared as "MIT License" — <https://github.com/bioio-devs/bioio-tifffile>
 - blinker 1.9.0 — declared as "MIT License" — <https://github.com/pallets-eco/blinker/>
 - bottle 0.13.5 — <https://github.com/bottlepy/bottle>
 - build 1.6.1 — <https://build.pypa.io>
@@ -304,8 +304,8 @@ release, it will be provided on request.
 - duckdb 2.0.1 — declared as "MIT License" — <https://github.com/duckdb/duckdb-python>
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
-- fastapi 0.166.0 — <https://github.com/fastapi/fastapi>
-- filelock 4.4.1 — <https://github.com/tox-dev/filelock>
+- fastapi 0.168.0 — <https://github.com/fastapi/fastapi>
+- filelock 4.5.1 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
@@ -331,7 +331,7 @@ release, it will be provided on request.
 - ome-types 0.7.0 — <https://github.com/imaging-formats/ome-types>
 - ome-zarr-models 1.9.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.8 — <https://github.com/davidhalter/parso>
-- pip 26.3 — <https://pip.pypa.io/>
+- pip 26.3.1 — <https://pip.pypa.io/>
 - platformdirs 4.14.10 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.2.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
@@ -1734,7 +1734,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### bioio 4.0.1 — licenses/LICENSE
+### bioio 4.0.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1767,7 +1767,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-base 4.0.3 — licenses/LICENSE
+### bioio-base 4.0.4 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1800,7 +1800,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-dv 2.0.1 — licenses/LICENSE
+### bioio-dv 2.0.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1833,7 +1833,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-nd2 3.0.1 — licenses/LICENSE
+### bioio-nd2 3.0.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1866,7 +1866,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-tiff 2.0.1 — licenses/LICENSE
+### bioio-ome-tiff 2.0.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1899,7 +1899,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-ome-zarr 4.1.2 — licenses/LICENSE
+### bioio-ome-zarr 4.1.3 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -1932,7 +1932,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### bioio-tifffile 2.0.1 — licenses/LICENSE
+### bioio-tifffile 2.0.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -4278,7 +4278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### fastapi 0.166.0 — licenses/LICENSE
+### fastapi 0.168.0 — licenses/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -4304,7 +4304,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.4.1 — licenses/LICENSE
+### filelock 4.5.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -6325,7 +6325,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### idna 3.21 — licenses/LICENSE.md
+### idna 3.22 — licenses/LICENSE.md
 
 ```text
 BSD 3-Clause License
@@ -10390,7 +10390,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### napari-resources 1.0.1 — licenses/LICENSE
+### napari-resources 1.0.2 — licenses/LICENSE
 
 ```text
 BSD 3-Clause License
@@ -22362,7 +22362,7 @@ SOFTWARE AND DOCUMENTATION, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGE.
 ```
 
-### pip 26.3 — licenses/AUTHORS.txt
+### pip 26.3.1 — licenses/AUTHORS.txt
 
 ```text
 @Switch01
@@ -23262,7 +23262,7 @@ Zvezdan Petkovic
 Семён Марьясин
 ```
 
-### pip 26.3 — licenses/LICENSE.txt
+### pip 26.3.1 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2008-present The pip developers (see AUTHORS.txt file)
@@ -23287,7 +23287,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/cachecontrol/LICENSE.txt
+### pip 26.3.1 — licenses/src/pip/_vendor/cachecontrol/LICENSE.txt
 
 ```text
 Copyright 2012-2021  Eric Larson
@@ -23305,7 +23305,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/certifi/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/certifi/LICENSE
 
 ```text
 This package contains a modified version of ca-bundle.crt:
@@ -23330,7 +23330,7 @@ one at http://mozilla.org/MPL/2.0/.
 @(#) $RCSfile: certdata.txt,v $ $Revision: 1.80 $ $Date: 2011/11/03 15:11:58 $
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/distlib/LICENSE.txt
+### pip 26.3.1 — licenses/src/pip/_vendor/distlib/LICENSE.txt
 
 ```text
 A. HISTORY OF THE SOFTWARE
@@ -23619,7 +23619,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/distro/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/distro/LICENSE
 
 ```text
 Apache License
@@ -23825,7 +23825,7 @@ Apache License
    limitations under the License.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/idna/LICENSE.md
+### pip 26.3.1 — licenses/src/pip/_vendor/idna/LICENSE.md
 
 ```text
 BSD 3-Clause License
@@ -23861,7 +23861,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/msgpack/COPYING
+### pip 26.3.1 — licenses/src/pip/_vendor/msgpack/COPYING
 
 ```text
 Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
@@ -23879,7 +23879,7 @@ Copyright (C) 2008-2011 INADA Naoki <songofacandy@gmail.com>
    limitations under the License.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/packaging/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/packaging/LICENSE
 
 ```text
 This software is made available under the terms of *either* of the licenses
@@ -23887,7 +23887,7 @@ found in LICENSE.APACHE or LICENSE.BSD. Contributions to this software is made
 under the terms of *both* these licenses.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/packaging/LICENSE.APACHE
+### pip 26.3.1 — licenses/src/pip/_vendor/packaging/LICENSE.APACHE
 
 ```text
 
@@ -24069,7 +24069,7 @@ under the terms of *both* these licenses.
    END OF TERMS AND CONDITIONS
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/packaging/LICENSE.BSD
+### pip 26.3.1 — licenses/src/pip/_vendor/packaging/LICENSE.BSD
 
 ```text
 Copyright (c) Donald Stufft and individual contributors.
@@ -24097,7 +24097,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/pkg_resources/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/pkg_resources/LICENSE
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -24119,7 +24119,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/platformdirs/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/platformdirs/LICENSE
 
 ```text
 MIT License
@@ -24145,7 +24145,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/pygments/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/pygments/LICENSE
 
 ```text
 Copyright (c) 2006-2022 by the respective authors (see AUTHORS file).
@@ -24175,7 +24175,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/pyproject_hooks/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/pyproject_hooks/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -24201,7 +24201,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/requests/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/requests/LICENSE
 
 ```text
 
@@ -24381,7 +24381,7 @@ THE SOFTWARE.
       of your accepting any such warranty or additional liability.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/resolvelib/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/resolvelib/LICENSE
 
 ```text
 Copyright (c) 2018, Tzu-ping Chung <uranusjr@gmail.com>
@@ -24399,7 +24399,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/rich/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/rich/LICENSE
 
 ```text
 Copyright (c) 2020 Will McGugan
@@ -24423,7 +24423,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/tomli/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/tomli/LICENSE
 
 ```text
 MIT License
@@ -24449,7 +24449,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/tomli_w/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/tomli_w/LICENSE
 
 ```text
 MIT License
@@ -24475,7 +24475,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/truststore/LICENSE
+### pip 26.3.1 — licenses/src/pip/_vendor/truststore/LICENSE
 
 ```text
 The MIT License (MIT)
@@ -24501,7 +24501,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pip 26.3 — licenses/src/pip/_vendor/urllib3/LICENSE.txt
+### pip 26.3.1 — licenses/src/pip/_vendor/urllib3/LICENSE.txt
 
 ```text
 MIT License
@@ -27579,7 +27579,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### pydeck 0.9.3 — licenses/LICENSE.txt
+### pydeck 0.9.4 — licenses/LICENSE.txt
 
 ```text
    Copyright vis.gl contributors, a project of the OpenJS Foundation
@@ -32024,7 +32024,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### scikit-learn 1.9.1 — licenses/COPYING
+### scikit-learn 1.10.0 — licenses/COPYING
 
 ```text
 BSD 3-Clause License
