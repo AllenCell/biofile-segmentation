@@ -308,6 +308,8 @@ of the same scene (the edge frame repeats at the first and last timepoint). Ever
 neighbouring timepoints in its brightfield folder, and a single-frame `--init` checkpoint is widened
 with zero weights on the new frames, so training starts from exactly the single-frame model. The
 checkpoint records k, and preprocessing refuses to run it unless `lf_temporal_context` is the same k.
+On the one time-lapse plate where it was measured, k = 1 gave no gain over k = 0
+([result](workflows/training/labelfree-finetune-nuclei.md#temporal-context-result)); the default is 0.
 
 `bfs make_labelfree_project <source_project> <output_project>` writes a training project from one position
 of a preprocessed time-lapse project. `--model-voxel-z-um` resamples the brightfield and the target along z
