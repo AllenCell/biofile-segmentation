@@ -3456,6 +3456,30 @@ class BFS2CLI:
         print(f"{result.cases} review cases: {result.annotations_file}")
         return 0
 
+    def review_tracks(self, manifest: str, annotations_file: str = "", validate: bool = False, row: int = 0) -> int:
+        """Step through tracking review cases (divisions, new tracks, identity breaks) in napari.
+
+        The manifest names the case CSV, each tracker's masks and tracking_data.json,
+        the image, optional segmentation/comparison masks and the voxel size
+        (docs/track-review.md). N / Alt+Left move between cases; G / X / C / Alt+U set
+        the verdict; Alt+O jumps to the context frame; Shift+S shows only the case's
+        mask. Verdicts, classes and notes save atomically to the CSV (a
+        .before-review.bak copy is kept); images and masks are never modified.
+
+        Example: bfs review-tracks review.json --annotations-file my_verdicts.csv
+        Use --validate to check every case and layer and create the CSV without Qt.
+        """
+        from pathlib import Path
+
+        from bfs2.visualization.track_review_launch import TrackReviewRequest, launch_review, validate_review
+
+        request = TrackReviewRequest(
+            Path(manifest).expanduser(), Path(annotations_file).expanduser() if annotations_file else None, int(row)
+        )
+        result = validate_review(request) if validate else launch_review(request)
+        print(f"{result.cases} review cases over {result.frames} frames: {result.annotations_file}")
+        return 0
+
     def review_sheets(
         self,
         index_csv: str,

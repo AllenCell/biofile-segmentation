@@ -855,6 +855,26 @@ def test_console_review_sheets_delegates_to_base(monkeypatch):
 
 
 @pytest.mark.unit
+def test_console_review_tracks_delegates_to_base(monkeypatch):
+    """BFS2Console.review_tracks forwards its arguments to BFS2CLI.review_tracks."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+
+    def fake_review_tracks(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return 0
+
+    monkeypatch.setattr(cli._base, "review_tracks", fake_review_tracks)
+
+    assert cli.review_tracks("review.json", annotations_file="mine.csv", validate=True) == 0
+    assert captured["args"] == ("review.json",)
+    assert captured["kwargs"] == {"annotations_file": "mine.csv", "validate": True}
+
+
+@pytest.mark.unit
 def test_console_formats_delegates_to_base(monkeypatch):
     """BFS2Console.formats forwards to BFS2CLI.formats."""
     from bfs2.cli_entry import BFS2Console

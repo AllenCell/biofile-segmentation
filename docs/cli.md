@@ -1520,3 +1520,12 @@ opens a shared raw/restored membrane-point review in napari. Use `--validate`
 to verify crops and initialize the sheet without Qt. See
 [the membrane review guide](membrane-boundary-review.md) for the portable package
 format, tutorial example, keyboard navigation and atomic CSV saving.
+
+### Tracking case review
+
+`bfs review-tracks review.json --annotations-file mine.csv` steps through a CSV of
+tracking cases (divisions, parentless tracks, identity breaks) in napari. Each case is
+shown in its own tracker's masks and lineage, and its verdict, class and notes are saved
+to the CSV. The manifest names the case sheet, each tracker's masks and
+`tracking_data.json`, the image and the voxel size. Use `--validate` to check every case
+and layer without Qt. See [the tracking review guide](track-review.md).
