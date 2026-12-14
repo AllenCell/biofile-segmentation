@@ -1254,27 +1254,27 @@ def _tiny_finetune(root, name, data, base_ckpt, monkeypatch, *, seed, **options)
         return backbone
 
     monkeypatch.setattr(labelfree_trainer, "reconstruct_backbone", spy)
-    request = LabelFreeTrainingRequest(
-        dataset_dirs=[data],
-        base_ckpt=base_ckpt,
-        output_dir=root / name,
-        n_epochs=1,
-        batch_size=2,
-        seed=seed,
-        test_split=0.25,
-        use_gpu=False,
-        use_amp=False,
-        torch_compile=False,
-        channels_last=False,
-        gpu_resident_stacks=False,
-        prefetch=False,
-        cnr_gate=False,
-        seg_eval=False,
-        eval_every_n_epochs=1,
-        snapshot_every_n_epochs=0,
-        early_stop_patience=0,
-        **options,
-    )
+    settings = {
+        "dataset_dirs": [data],
+        "base_ckpt": base_ckpt,
+        "output_dir": root / name,
+        "n_epochs": 1,
+        "batch_size": 2,
+        "seed": seed,
+        "test_split": 0.25,
+        "use_gpu": False,
+        "use_amp": False,
+        "torch_compile": False,
+        "channels_last": False,
+        "gpu_resident_stacks": False,
+        "prefetch": False,
+        "cnr_gate": False,
+        "seg_eval": False,
+        "eval_every_n_epochs": 1,
+        "snapshot_every_n_epochs": 0,
+        "early_stop_patience": 0,
+    }
+    request = LabelFreeTrainingRequest(**{**settings, **options})
     staging = prepare_lf_staging(request, Path(request.output_dir))
     outcome = labelfree_trainer.finetune_labelfree(request, staging, Path(request.output_dir))
     (checkpoint,) = Path(outcome.model_path).glob("*.ckpt")
@@ -1407,3 +1407,80 @@ def test_finetune_labelfree_with_a_critic_repeats_from_its_seed(tmp_path, monkey
     _, again_saved = _tiny_finetune(tmp_path, "again", data, base_ckpt, monkeypatch, seed=3, **options)
 
     assert _same_weights(first_saved, again_saved)
+
+
+# The keys MONAI gives the two heads of a DynUNet built with deep_supr_num=2: each head is in the list of heads and
+# is the super_head of the skip layer it hangs off.
+_HEAD_KEYS = (
+    "deep_supervision_heads.0.conv.conv.weight",
+    "deep_supervision_heads.0.conv.conv.bias",
+    "deep_supervision_heads.1.conv.conv.weight",
+    "deep_supervision_heads.1.conv.conv.bias",
+    "skip_layers.next_layer.super_head.conv.conv.weight",
+    "skip_layers.next_layer.super_head.conv.conv.bias",
+    "skip_layers.next_layer.next_layer.super_head.conv.conv.weight",
+    "skip_layers.next_layer.next_layer.super_head.conv.conv.bias",
+)
+
+
+@pytest.mark.unit
+def test_checkpoint_backbone_state_leaves_the_heads_out_under_both_of_their_names():
+    """A saved file holds no deep-supervision head: the save dropped one of a head's two names and kept the other."""
+    from bfs2.training.labelfree_trainer import checkpoint_backbone_state, is_deep_supervision_head_key
+
+    class _Weights:
+        def __init__(self, on_cpu=False):
+            self.on_cpu = on_cpu
+
+        def cpu(self):
+            return _Weights(on_cpu=True)
+
+    kept = (
+        "input_block.conv1.conv.weight",
+        "skip_layers.downsample.conv1.conv.weight",
+        "skip_layers.next_layer.upsample.transp_conv.conv.weight",
+        "output_block.conv.conv.bias",
+    )
+    backbone = SimpleNamespace(state_dict=lambda: {key: _Weights() for key in (*kept, *_HEAD_KEYS)})
+
+    state = checkpoint_backbone_state(backbone)
+
+    assert set(state) == {f"backbone.{key}" for key in kept}
+    assert all(weights.on_cpu for weights in state.values())
+    assert all(is_deep_supervision_head_key(key) for key in _HEAD_KEYS)
+    assert not any(is_deep_supervision_head_key(key) for key in kept)
+
+
+@pytest.mark.unit
+def test_checkpoint_backbone_state_has_the_keys_of_a_backbone_built_without_heads():
+    """Checked against the installed MONAI: what is left is exactly what the inference model has."""
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    pytest.importorskip("hydra")
+    from bfs2.training.labelfree_arch import reconstruct_backbone
+    from bfs2.training.labelfree_trainer import checkpoint_backbone_state
+
+    plain = reconstruct_backbone(dict(_TINY_DYNUNET))
+    with_heads = reconstruct_backbone({**_TINY_DYNUNET, "deep_supervision": True, "deep_supr_num": 2})
+
+    assert set(with_heads.state_dict()) - set(plain.state_dict()) == set(_HEAD_KEYS)
+    assert set(checkpoint_backbone_state(with_heads)) == {f"backbone.{key}" for key in plain.state_dict()}
+
+
+@pytest.mark.integration
+def test_finetune_labelfree_with_deep_supervision_saves_no_head(tmp_path, monkeypatch):
+    """The checkpoint and the snapshots of a --deep-supervision run hold the keys of the start checkpoint, no more."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    pytest.importorskip("hydra")
+    data, base_ckpt = _write_tiny_lf_dataset(tmp_path, (16, 48, 48))
+    start_keys = set(torch.load(str(base_ckpt), map_location="cpu", weights_only=True)["state_dict"])
+
+    options = {"deep_supervision": True, "deep_supr_num": 2, "snapshot_every_n_epochs": 1}
+
+    created, saved = _tiny_finetune(tmp_path, "run", data, base_ckpt, monkeypatch, seed=3, **options)
+    (snapshot,) = (tmp_path / "run" / "snapshots").glob("*.ckpt")
+
+    assert {key for key in created if "super_head" in key}  # the run did train with heads
+    assert set(saved) == start_keys
+    assert set(torch.load(str(snapshot), map_location="cpu", weights_only=True)) == start_keys
