@@ -6,7 +6,7 @@ const_ch1_out_max,1.00559,denoise,Ch1 float threshold: maps to 65535
 const_ch1_out_min,0.10004709,denoise,Ch1 float threshold: values below become 0
 const_ch1_raw_max,685,denoise,"Ch1 input raw max for [0,1] scaling"
 bf_channel_index,3,io,Brightfield channel index for label-free prediction (set in Load Data)
-br_path,s3://production.files.allencell.org/28e/25e/983/159/08c/488/045/965/dde/313/4d/br_20260622.nd2,io,Path to black reference file
+br_path,s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/black_reference/br_20260622.nd2,io,Path to black reference file
 ch0_name,488,io,Channel 0 name
 ch1_name,640,io,Channel 1 name
 ch2_name,EM B525/50,io,Channel 2 name

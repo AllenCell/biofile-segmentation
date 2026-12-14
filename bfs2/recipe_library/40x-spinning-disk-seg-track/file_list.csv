@@ -1,2 +1,2 @@
 path,selected,tp_start,tp_end,scene
-s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2,True,1,30,0
+s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008201/3500008201_20251202_Nikon1_6.3_10.2.nd2,True,1,30,0

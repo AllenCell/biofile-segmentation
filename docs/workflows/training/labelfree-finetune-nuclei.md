@@ -42,9 +42,9 @@ So "make the boundaries tighter" is mostly a question of **edge-aware loss** + *
 
 ## Run the published example
 
-The example dataset is the 19 paired wells that the published nuclei model `n_l1gb_nogate` was trained (15) and held out (4) on: plates 3500008807, 3500008811, 3500008816 and 3500008817, one timepoint each, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, EM B525/50, TL = brightfield), 305 planes at 0.162 × 0.162 × 0.5 µm (1192 × 1192 px; 1450 × 1450 for plate 3500008807). That model is `Nikon_40x_WI_l1grad_boundary/nuclei/n_l1gb_nogate_epoch090.ckpt` (sha256 `0c02e196e8fc499e24a04f1a4405773a7992f02f7dc81326150edaa49d85bf5d`), the label-free nuclei model of Figure S1 and of the Figure 1 label-free channels. The one-scene test is the held-out well `s3://production.files.allencell.org/306/8e6/8b2/cc5/646/8e9/447/16d/69f/876/65/3500008816_20260624_B2_1.nd2`. The images and both black references are publicly readable: BFS reads them anonymously when no AWS credentials are set.
+The example dataset is the 19 paired wells that the published nuclei model `n_l1gb_nogate` was trained (15) and held out (4) on: plates 3500008807, 3500008811, 3500008816 and 3500008817, one timepoint each, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, EM B525/50, TL = brightfield), 305 planes at 0.162 × 0.162 × 0.5 µm (1192 × 1192 px; 1450 × 1450 for plate 3500008807). That model is `Nikon_40x_WI_l1grad_boundary/nuclei/n_l1gb_nogate_epoch090.ckpt` (sha256 `0c02e196e8fc499e24a04f1a4405773a7992f02f7dc81326150edaa49d85bf5d`), the label-free nuclei model of Figure S1 and of the Figure 1 label-free channels. The one-scene test is the held-out well `s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008816/3500008816_20260624_B2_1.nd2`. The images and both black references are publicly readable: BFS reads them anonymously when no AWS credentials are set.
 
-> **Draft.** These settings were re-authored on 2026-11-17 from the published run records and have not been run with current BFS yet. The two Cellpose models of the gold masks have no public URL yet, so the shipped settings leave them out and the segment stage falls back to the built-in `cpsam`: set them by hand (table below) to reproduce the published masks.
+> **Draft.** These settings were re-authored on 2026-11-17 from the published run records and have not been run with current BFS yet. The shipped settings name the two Cellpose models of the gold masks by their public URLs (table below), so the segment stage uses the models that made the published masks.
 
 The recipe reproduces the processing that made the training inputs:
 
@@ -68,12 +68,12 @@ bfs batch my-labelfree-finetune-nuclei/configs/processing_parameters.csv my-labe
   --output-dir my-labelfree-finetune-nuclei --stages preprocess,segment --gpu=True
 ```
 
-Run the full list with `bfs batch`: it applies each row's black reference, crop box and recast. Denoising needs the Cellpose 3 environment (`cp3_python` or `cp3_env_path` in the project's settings). Until the models below have public URLs, set them by hand:
+Run the full list with `bfs batch`: it applies each row's black reference, crop box and recast. Denoising needs the Cellpose 3 environment (`cp3_python` or `cp3_env_path` in the project's settings). The recipe sets the gold-mask models below by their public URLs in the paper's data release; segmentation downloads each once into the Cellpose model cache and refuses a file whose sha256 differs:
 
-| Setting | Model | sha256 |
+| Setting | Model | Public URL (pinned by sha256) |
 |---|---|---|
-| `seg_model_nuc` | `H2B_3D_compare_cpdino` | `614022963be86e765802c14bf13aedb3dc6130b074edec87c409f80284027acc` |
-| `seg_model_cyto` | `cpsam_20250930_083829` | `f9807c3daf11569c11baff58d281073fb17328558292048e20e452e3f453af34` |
+| `seg_model_nuc` | `H2B_3D_compare_cpdino` | `https://s3.us-east-1.amazonaws.com/allencell/aics/bfs2_segmentation_tracking_datasets/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/cellpose_models/H2B_3D_compare_cpdino#sha256=614022963be86e765802c14bf13aedb3dc6130b074edec87c409f80284027acc` |
+| `seg_model_cyto` | `cpsam_20250930_083829` | `https://s3.us-east-1.amazonaws.com/allencell/aics/bfs2_segmentation_tracking_datasets/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/models/cellpose_models/cpsam_20250930_083829#sha256=f9807c3daf11569c11baff58d281073fb17328558292048e20e452e3f453af34` |
 
 In the GUI, open `my-labelfree-finetune-nuclei` as the project; in the Claude window, ask to use recipe `labelfree-finetune-nuclei`. Expected results, from the published run on the test scene: `preprocessed/Raw_Crop/3500008816_20260624_B2_1_S0/` (C0, C1, C3) and `preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/3500008816_20260624_B2_1_S0/` (C0, C1), each 222 × 823 × 793 voxels, and gold masks with 188 nuclei (C1) and 255 cells (C0). The published gold-mask run failed on `001_3500008817_20260622_B2_1` (`No cyto model for device 1`), so that training stack had no masks; a rerun writes them.
 

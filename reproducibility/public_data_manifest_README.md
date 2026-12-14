@@ -7,9 +7,10 @@ S3 version id. A sha256 is given only where an earlier run had already recorded 
 No raw file was downloaded or hashed to build this manifest.
 
 [`public_data_manifest.csv`](public_data_manifest.csv) is a byte copy of the manifest published on the paper's data
-archive as `00_index/public_data_manifest_20261206.csv` (sha256 `c58e4fcd64eb4568549d2ea8a0f0b271b7aea981dc1c2ecf6e4bb7e5c97f93e0`). That version
-is the 2026-11-17 manifest with these updates (the archive's `00_index` keeps only the current version and its
-`public_data_manifest_README_20261206.md`; the earlier dated copies were moved out of it):
+archive as `00_index/public_data_manifest_20261211.csv` (sha256 `56760d52412e38488d6b27bf451ebfc4770f3c7fe82818464f4df061022669d7`). That version
+is the 2026-11-17 manifest with these updates (the archive's `00_index` keeps the current version with its
+`public_data_manifest_README_20261211.md`, and the 2026-12-09 version it replaces; earlier dated copies are moved
+out of it):
 - the recipe examples, and the label-free benchmark's raw data;
 - the 1,601 lattice tile and concatenated CZI rows moved to
   [`public_data_manifest_provenance.csv`](public_data_manifest_provenance.csv), because no BFS run read them;
@@ -21,6 +22,24 @@ is the 2026-11-17 manifest with these updates (the archive's `00_index` keeps on
   that `regen/jobs/fig2_4/post.py fig3` reads, archived on 2026-12-01.
 - location notes of 7 rows rechecked against the archive index (2026-12-05 update): two rows' `notes` change here
   (`ann_fig6_finetune_train_v5`, `ann_s3_s5_debris_ledger`); the rest is in the internal companion.
+- the public release (2026-12-09 update): the paper's data release is public at
+  `s3://allencell/aics/bfs2_segmentation_tracking_datasets/` (us-east-1). 711 sources point there
+  (`common/move_public_urls.py`, from the bucket's own listing): the 695 ND2s, CZIs and black references that were
+  on the FMS bucket (`raw_nd2/<plate barcode>/`, `raw_czi/<plate barcode>/`, `raw_nd2/black_reference/`, each file
+  under its own name; the FMS URL is kept in the new `previous_urls` column and still resolves), and 16 sources that
+  were `not_public_yet` (now `public_s3`): the Figure 5 stitched series and its OME-Zarr store, the Liberali OME-Zarr,
+  the calibration export, the screen captures, and the annotations and reference labels the release holds whole.
+  For each, `s3_etag`, `s3_last_modified`, `s3_version_id` and `public_url_check` describe the new object; no other
+  cell changed. The 125 figure assets keep `vast_only`: the release holds the released part of each, at its archive
+  path.
+- the figure assets in the release (2026-12-11 update): 78 of the 125 figure assets are one file or one folder that
+  the release holds whole (the same object count and bytes as `size_bytes`, from the bucket's listing). They are now
+  `public_s3` at that file or folder URL (`common/move_public_urls.py`), with `s3_etag`, `s3_last_modified`,
+  `s3_version_id` and `public_url_check` as for the raw sources; among them every checkpoint, classifier and model
+  weight file the figures use. The other 47 keep `vast_only`, and their `notes` now say what the release holds:
+  11 are held whole but spread over several folders, which one URL cannot name (the notes list the folders), 18 are
+  held in part (the notes give the files and bytes held and where), and 18 are not in the release. Only `notes` of
+  those rows changed.
 
 It is the authoritative list of raw sources. [`raw_data_manifest.csv`](raw_data_manifest.csv) does not list sources of its own: each of its rows names
 one `source_id` of this manifest and says how one display item uses it (panels, scenes, the parameter CSV and file list,
@@ -32,7 +51,7 @@ the BFS stages and the guide). [`common/check_manifests.py`](common/check_manife
 
 | File | Contents |
 |---|---|
-| `public_data_manifest.csv` | 866 rows (741 raw sources and 125 figure assets), one per object (a folder, zip or annotation set counts as one row). Public columns only: no storage paths and no internal file ids. |
+| `public_data_manifest.csv` | 866 rows (741 raw sources and 125 figure assets, 78 of them public), one per object (a folder, zip or annotation set counts as one row). Public columns only: no storage paths and no internal file ids. |
 | `public_data_manifest_README.md` | This file. |
 
 All files are UTF-8 with LF line endings. The CSV uses RFC 4180 quoting, and a cell holding several values separates them with `; ` or ` | `.
@@ -47,8 +66,8 @@ file id in the Allen Institute's file management system (FMS), the plate barcode
 |---|---|
 | `source_id` | Stable row id. For rows found in both inventories, the figures inventory's id is used. |
 | `file_name` | Object name. A folder or annotation set is described in words. |
-| `public_url` | Anonymous HTTPS URL. For S3 objects: `https://s3.us-west-2.amazonaws.com/production.files.allencell.org/<key>`, percent-encoded (spaces become `%20`). For external sources: the provider's URL. Empty when there is no public copy yet. |
-| `size_bytes` | `Content-Length` from the HEAD request. For a row with no public object, the recorded size when it is a single number. |
+| `public_url` | Anonymous HTTPS URL. For S3 objects: `https://s3.us-east-1.amazonaws.com/allencell/aics/bfs2_segmentation_tracking_datasets/<key>`, percent-encoded (spaces become `%20`; parentheses stay). An S3 URL ending in `/` is a folder (an OME-Zarr store, a folder of TIFFs, an annotation set): every object under that prefix. For external sources: the provider's URL. Empty when there is no public copy. |
+| `size_bytes` | `Content-Length` from the HEAD request (a folder: its objects' total, where recorded). For a row with no public object, the recorded size when it is a single number. |
 | `s3_etag` | S3 ETag without quotes. A `-N` suffix marks a multipart upload: that ETag is not an MD5 of the file content, but it does identify this upload. For the Cell Tracking Challenge zips, this column holds that web server's HTTP `ETag` header instead. |
 | `s3_last_modified` | `Last-Modified` from the same HEAD, in ISO 8601 UTC. |
 | `recorded_sha256` | A sha256 recorded by an earlier run or receipt. Never computed for this manifest. Multi-file rows name the file each hash belongs to. |
@@ -58,12 +77,13 @@ file id in the Allen Institute's file management system (FMS), the plate barcode
 | `used_by_figures` | Display items, in manuscript order. The qualifier `(indirect)` means the file trained a model whose output the item shows. `(plate container only)` means the file belongs to the plate's file list but its scene was not segmented. |
 | `used_by_models` | Models this file trained or evaluated: the figures inventory's description first, then, after `\|`, the model names used by the model summary below. |
 | `used_by_recipes` | BFS workflow recipes that use the file as their example dataset. |
-| `public_status` | `public_s3`: the object answers an anonymous HEAD in the public Allen bucket. `external_public`: it is public at a third-party site. `not_public_yet`: it has no public copy. |
+| `public_status` | `public_s3`: the object (a folder: each object under it) is public in the Allen bucket, anonymously. `external_public`: it is public at a third-party site. `not_public_yet`: it has no public copy. `vast_only` (figure assets): on the VAST archive, and not public as one file or folder; `notes` say what of it the release holds. |
 | `notes` | Free-text caveats. Sentences carrying internal references (storage paths, issue and PR numbers, file names of internal records) were removed, and rows with no public object have notes written for this manifest. |
 | `s3_version_id` | S3 `VersionId` from the HEAD request. It pins the exact object version. |
-| `public_url_check` | Result and UTC time of the check: `HEAD 200 on 2026-11-17 (...)`, or `no public URL`. |
+| `public_url_check` | Result and UTC time of the check: `HEAD 200 on 2026-12-09 (...)`, for a folder `listed <n> objects, <bytes> B on 2026-12-09 (...)`, or `no public URL`. |
+| `previous_urls` | Earlier public URLs of the source, `;`-separated (2026-12-09: the FMS URL of each raw file). They still answer, and `common/raw_urls.py` maps each to `public_url`, so file lists written with them keep working. |
 
-The columns `s3_version_id` and `public_url_check` were added after `notes`. Every column requested for the public file keeps its order.
+The columns `s3_version_id` and `public_url_check` were added after `notes`, and `previous_urls` after them on 2026-12-09. Every column requested for the public file keeps its order.
 
 ## Agreement with raw_data_manifest.csv
 
@@ -83,6 +103,14 @@ corrected copy would be published under a new name.
 
 ## How the public objects were checked
 
+**2026-12-09, the public release.** The whole release (232,274 objects, 51,771,937,744,929 bytes) was listed
+anonymously and compared with the staging copy and with the archive's lists: 0 missing, 0 extra, 0 size and 0 ETag
+differences (the staging copy had been checked against the archive and FMS on 2026-12-04). 419 objects (3.4 GB,
+every top folder) were downloaded anonymously over HTTPS: all match their recorded sha256. Each of the 697 moved
+files (and the files of the two single-file sources) answered an anonymous HTTPS HEAD with its `size_bytes`; the
+14 folder sources were listed and their object counts and totals compared with the archive's lists. Earlier checks,
+of the FMS objects:
+
 - **S3 objects:** all 2,260 were checked with an anonymous `aws s3api head-object --bucket production.files.allencell.org --key <key> --no-sign-request --region us-west-2`, 16 at a time, between 2026-11-17T07:03:33Z and 07:04:45Z.
   - **0 failures:** every object returned 200. Together they total 32,793,904,213,664 bytes. Each has a `VersionId`, the storage class is INTELLIGENT_TIERING, and no object carries user metadata. The FMS file id is therefore not published in the S3 metadata and is left out of the public file.
   - **The URL strings themselves:** every `public_url` in the CSV was also requested with an anonymous `curl -sI` between 07:16:27Z and 07:16:46Z. All 2,260 returned 200 with the same `Content-Length` and `ETag`, so the percent-encoding is correct.
@@ -98,8 +126,9 @@ corrected copy would be published under a new name.
 
 ## Counts
 
-866 rows: 741 raw sources (695 `public_s3`, 23 `external_public`, 23 `not_public_yet`) and 125 figure assets
-(`vast_only`). The table below counts the 2,303 rows of the 2026-11-17 version, before the 1,601 lattice tile rows
+866 rows: 741 raw sources (711 `public_s3`, 23 `external_public`, 7 `not_public_yet`) and 125 figure assets
+(78 `public_s3`, 47 `vast_only`; all `vast_only` before 2026-12-11); before 2026-12-09, the raw sources were 695, 23
+and 23. The table below counts the 2,303 rows of the 2026-11-17 version, before the 1,601 lattice tile rows
 moved to the provenance file; the nine rows added at 19:00 that day are seven Nikon ND2s of the 40x recipe examples
 (`raw_acquisition`, `public_s3`) and the two EMT release rows (`external_public_dataset`, `external_public`).
 
@@ -126,37 +155,30 @@ A row's primary role is its first role token. These are the rows carrying each t
 
 ## Sources not yet public (`not_public_yet`)
 
-None of these has a public copy, so each needs a deposit before publication: an FMS upload, which makes the file public in the Allen bucket, or another route the authors choose.
+On 2026-12-09 the release deposited 16 of the 23: `lls_3500008842_stitched_tp100_299`, `calib_argolight_slpm115_nikon1_20250923`, `liberali_w1p11_roi00_fused_omezarr`, `rec_s11_video_s1_screen_recording`, `rec_s12_data_viewer_screenshots`, `ann_fig5_lattice_review`, `labels_caax_finetuning_3d_flows`, `labels_h2b_nuclei_train_cp_masks`, `ann_fig6_finetune_train_v5`, `ann_fig6_gold_reference`, `ann_fig7_mitotic_phase`, `ann_s3_s5_debris_ledger`, `annot_no_batch_norm_multiclass_mitotic_20260719_095432`, `labels_labelfree_gold_masks_no_batch_norm`, `syn_ooc_tile_r6` (now
+`public_s3`, each with the folder or file URL of its copy). The 7 below stay unpublished. The first three are in the
+release, but spread over several of its folders together with other files, so no one URL names them (their files are
+at the archive paths the internal companion gives). The release does not hold the other four: three early annotation
+sets that no display item uses, and `annot_8816_mitotic_20260814_083239` (Figure 1), which was not located; the
+classifier it trained is deposited (`asset_model_caax_random_forest`).
 
 | source_id | What it is | Display items | Where it is held now |
 |---|---|---|---|
-| `lls_3500008842_stitched_tp100_299` | stitched_with_metadata/stitched_TP100_stitched.ome.tif ... stitched_TP299_stitched.ome.tif (200 externally ... | Figure 1; Figure 5; Figure S9; Figure S11; Figure S12; Figure S14; Table S3; Table S4; Video S1; Graphical abstract | internal archive (two copies) |
-| `calib_argolight_slpm115_nikon1_20250923` | Nikon1_ArgoPower_SLPM115_20250923.csv (Argolight ArgoPower export; plus the derived Nikon1_10X_power_conver... | Figure 2; Figure 3; Figure 4; Table S1 | author workstation only |
-| `liberali_w1p11_roi00_fused_omezarr` | fused.ome.zarr (W1-P11 roi00; OME-Zarr directory, 8,246 files) | Figure 6; Figure S10; Table S4 | internal archive (external owner) |
-| `rec_s11_video_s1_screen_recording` | page@cd3c42e674d3c93c6e2e0ea9aa0d5121.webm (raw 31-minute Playwright screen recording) + full stills rec/fr... | Figure S11; Video S1 | internal archive |
-| `rec_s12_data_viewer_screenshots` | data_viewer_screenshots_2026-11-12/{A1,A2,B,C,D,E}.png + receipt.json (crops; full frames not kept) | Figure S12 | figures repository |
-| `ann_fig5_lattice_review` | Fig 5 human lineage review: reviewer sheets (user_annotations, 6 files) and curator verdict sheets ANNOTATE... | Figure 1; Figure 5; Figure S12; Table S3 | internal archive + figures repository |
-| `annot_8816_mitotic_20260814_083239` | mitotic_annotations_20260814_083239.csv (1,409 training objects) | Figure 1 | not located |
-| `labels_caax_finetuning_3d_flows` | CAAX_FineTuning/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows (C0 cell + C1 nucle... | Figure 1; Figure 3; Figure 4 | author workstation (3 files in the internal archive) |
-| `labels_h2b_nuclei_train_cp_masks` | Training/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_nuclei_train/*_cp_masks.tif (25 files, dated ... | Figure 2; Figure 4; Table S1; Table S2 | author workstation only |
-| `ann_fig6_finetune_train_v5` | train_v5/ (18 hand-corrected whole frames liberali_T00NN_whole.tif + _whole_masks.tif; 37 files) | Figure 6 | author workstation only |
-| `ann_fig6_gold_reference` | Fig 6 gold reference: goldmask_fix10 (251 files), gold_v7_divisions.json, founder_reference.json, curated l... | Figure 6 | internal archive |
-| `ann_fig7_mitotic_phase` | Fig 7 mitotic-phase annotations: mitotic_annotations_20261110_150913.{csv,json} (headline), earlier exports... | Figure 7 | internal archive + figures repository |
-| `ann_s3_s5_debris_ledger` | excluded_objects.csv / hand_reviewed_exclusions.csv (human debris and fragment decisions) + review crops ap... | Figure S3; Figure S5 | author workstation only (crops); ledger in an older figures-repo commit |
 | `ann_s5_membrane_perimeter_rounds` | human membrane perimeter markings, rounds 1 and 2 (BFS_membrane_perimeter_review_20261023, BFS_membrane_per... | Figure S5 | internal archive |
+| `ref_fig2_fig3_restored_cpdino` | restored cpdino predictions used as the Figs 2/3 reference (50 + 50 scenes) | Figure 2; Figure 3; Figure 4; Table S1; Table S2 | author workstation only |
+| `syn_tracking_ladder_50k_1m` | synthetic ten-frame series syn{50k,100k,250k,500k,1000k} + control ctl1000k_r7 (generated by gen_synth.py; ... | Figure S8; Figure S14; Table S4 | generated; images deleted |
+| `annot_8816_mitotic_20260814_083239` | mitotic_annotations_20260814_083239.csv (1,409 training objects) | Figure 1 | not located |
 | `annot_3500007355_debug` | mitotic_3class_annotations_20260512_121436/_124046.json (274-397 objects, S12) | none | author workstation only |
 | `annot_lattice_20260220_aics61_h2b` | mitotic_3_class_annotations_20260613_145549/_203206, 20260614_081455/_165143.json (287-2,281 objects, S0) | none | author workstation only |
-| `annot_no_batch_norm_multiclass_mitotic_20260719_095432` | multiclass_mitotic_annotations_20260719_095432.json (718 objects, 10 scenes) | none | author workstation only |
 | `annot_project_3p13_wininstaller_allscenes_gui` | annotations_20260329_214618.json (338, S0); annotations_20260329_215552.json (338, S0); annotations_2026041... | none | author workstation only |
-| `labels_labelfree_gold_masks_no_batch_norm` | no_batch_norm_trainingset/segmented/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows (19 volumes) | none | author workstation only |
-| `ref_fig2_fig3_restored_cpdino` | restored cpdino predictions used as the Figs 2/3 reference (50 + 50 scenes) | Figure 2; Figure 3; Figure 4; Table S1; Table S2 | author workstation only |
-| `syn_ooc_tile_r6` | synthetic nuclei tile tile_r6 (300 nuclei) repeated/zoomed: z<k> ladders, 512-tile 155 Gvox frames, 33x10x1... | Figure S8; Table S4 | generated; large frames deleted (generator inputs in the internal archive) |
-| `syn_tracking_ladder_50k_1m` | synthetic ten-frame series syn{50k,100k,250k,500k,1000k} + control ctl1000k_r7 (generated by gen_synth.py; ... | Figure S8; Figure S14; Table S4 | generated; images deleted |
 
-Notes on this table:
-- **Lattice series:** for `lls_3500008842_stitched_tp100_299` (the Figure 5 lattice inputs), every parent tile CZI and the concatenated CZI are public (`lls_3500008842_*` rows). Only the stitched OME-TIFFs are missing.
-- **Liberali OME-Zarr:** `liberali_w1p11_roi00_fused_omezarr` belongs to the Liberali laboratory, and its access route is an open author decision.
-- **Synthetic sets:** the two synthetic rows hold generated data, not acquisitions.
+Notes:
+- **Lattice series:** `lls_3500008842_stitched_tp100_299` (the 200 stitched OME-TIFFs that every Figure 5 run read)
+  and `lls_3500008842_stitched_tp100_299_omezarr` are public, and so are every parent tile CZI and the concatenated
+  CZI (`lls_3500008842_*` rows).
+- **Liberali OME-Zarr:** `liberali_w1p11_roi00_fused_omezarr` belongs to the Liberali laboratory, which agreed to its
+  deposit.
+- **Synthetic sets:** the synthetic rows hold generated data, not acquisitions.
 
 ## Models whose training-data provenance is unrecorded
 

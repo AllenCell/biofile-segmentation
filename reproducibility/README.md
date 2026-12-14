@@ -164,18 +164,19 @@ The main folders, with the workstation folder each one was:
 | Records of this folder (logs, outputs, drive listings, past runner scripts) | `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/reproduction_guide_records/BFS_PR841_4074fbfcf/reproducibility/…` | this repository at `4074fbfcf` |
 
 The raw acquisitions are not on VAST. [`public_data_manifest.csv`](public_data_manifest.csv) is the authoritative
-list of raw sources (741 raw sources with their public URL, size and S3 version, and 125 figure assets on VAST; byte
-copy of the archive's `00_index/public_data_manifest_20261206.csv`, explained in [`public_data_manifest_README.md`](public_data_manifest_README.md)),
+list of raw sources (741 raw sources with their public URL, size and S3 version, and 125 figure assets on VAST, 78 of them also public as one file or folder; byte
+copy of the archive's `00_index/public_data_manifest_20261211.csv`, explained in [`public_data_manifest_README.md`](public_data_manifest_README.md)),
 and [`raw_data_manifest.csv`](raw_data_manifest.csv) says which display item uses which source and how;
-`common/check_manifests.py` keeps them in agreement. The Nikon ND2s and black references are public on S3 (FMS); the
-Figure 5 stitched lattice series is not public yet (it is on VAST, above), but the tile CZIs it was stitched from
-are; the CTC data are public at celltrackingchallenge.net ([QUICKSTART.md](QUICKSTART.md#the-raw-files)).
+`common/check_manifests.py` keeps them in agreement. The Nikon ND2s, black references and CZIs are public on S3, since
+2026-12-09 in the paper's release `s3://allencell/aics/bfs2_segmentation_tracking_datasets/` (before on FMS, whose URLs still resolve); so are the
+Figure 5 stitched lattice series and its OME-Zarr store, and the tile CZIs it was stitched from; the CTC data are
+public at celltrackingchallenge.net ([QUICKSTART.md](QUICKSTART.md#the-raw-files)).
 
 <a id="raw-urls"></a>**Raw URLs live in one place.** `public_data_manifest.csv` is the only place a raw source's URL
 is kept. The route files name a raw source as `${RAW:<source_id>}`; file lists and settings written earlier still
 name the URL they had then, and `beaker_run.py plan` maps each one to the source's current `public_url`
 ([`common/raw_urls.py`](common/raw_urls.py); every change is listed in the plan's `rewrites.tsv`); `fetch_raw.py`
-reads `public_url` directly. The FMS URLs will be replaced by new public buckets. When they are, write the
+reads `public_url` directly. On 2026-12-09 the FMS URLs were replaced by the paper's public release. For such a move, write the
 `source_id<TAB>new_url` list from the new bucket's listing, never from FMS metadata (four plate-3500008054 ND2s carry
 plate 3500008044 in FMS):
 `python3 -I reproducibility/common/moves_from_listing.py <bucket> <release>/raw_nd2/ <release>/raw_czi/` finds each
@@ -183,10 +184,14 @@ FMS source by file name and size, fails on a source it cannot find or finds twic
 `python3 -I reproducibility/common/move_public_urls.py <moves.tsv>`: it sets `public_url` (in `raw_data_manifest.csv`
 too) and keeps the old URL in a `previous_urls` column, so every route, file list and guide follows without an edit. Publish the changed manifest as a
 dated copy in the archive's `00_index` and update `common/check_manifests.py`'s `PUBLIC_SHA256`, as for any manifest
-change, and run `fetch_raw.py check`. `common/selftest_raw_urls.py` checks the mapping and
-`common/selftest_moves_from_listing.py` the listing match. The same applies to the
-inputs that are only on VAST today: once they are deposited publicly, the bfs2-paper-figures release inventories carry
-each file's public copy (`destination_s3_uri`) next to its VAST path.
+change, and run `fetch_raw.py check`. `common/selftest_raw_urls.py` checks the mapping,
+`common/selftest_moves_from_listing.py` the listing match and `common/selftest_fetch_raw.py` the folder sources
+(an S3 `public_url` ending in `/`). This was done on 2026-12-09, when the release became public at
+`s3://allencell/aics/bfs2_segmentation_tracking_datasets/`: the moves.tsv also carried each new object's
+`public_status`, `s3_etag`, `s3_last_modified`, `s3_version_id` and `public_url_check` (further columns of the
+header row, which `move_public_urls.py` sets), and `--recipes` pointed the training recipes at the release. The inputs that were only
+on VAST are in the release too: the bfs2-paper-figures release inventories carry each file's public copy
+(`destination_s3_uri`) next to its VAST path.
 
 <a id="the-moved-tracking-folder"></a>**`D:\BFS_tracking_figure` moved to VAST on 2026-11-09.** The whole folder is
 `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure` (created 2026-11-09 07:21). On
@@ -428,11 +433,12 @@ The last column lists GPU runs made outside the three routes, by the job runner,
 
   The cluster gets HTTP 403 from these URLs, so a Beaker run uploads copies from a workstation.
 - **Public elsewhere.** The CTC data, at celltrackingchallenge.net.
-- **Not public yet.** The Figure 5 lattice series (200 stitched OME-TIFFs, 770 GB), which is in no public store and
-  not on VAST; the tile CZIs it was stitched from are public on S3. The 22 sources that are not public yet are
-  listed in [`public_data_manifest_README.md`](public_data_manifest_README.md#sources-not-yet-public-not_public_yet).
-- **On VAST, not public.** The Figure 6 OME-Zarr and every processed input the tiers read
-  ([above](#data-the-vast-archive)). Since 2026-11-09 the Figure 5 tracking inputs that were under
+- **Public since 2026-12-09.** The paper's data release, `s3://allencell/aics/bfs2_segmentation_tracking_datasets/`: the raw files above, the Figure 5
+  lattice series (200 stitched OME-TIFFs, 770 GB, and its OME-Zarr store), the Figure 6 OME-Zarr and the processed
+  inputs the tiers read, at their archive paths (`BFS_paper_2026/<path>` on VAST is `<path>` there). The 7 sources
+  that are still not public are listed in
+  [`public_data_manifest_README.md`](public_data_manifest_README.md#sources-not-yet-public-not_public_yet).
+- **On VAST only.** What the release leaves out (`BFS_paper_2026_not_released`; [above](#data-the-vast-archive)). Since 2026-11-09 the Figure 5 tracking inputs that were under
   `D:\BFS_tracking_figure` are on VAST as well ([above](#the-moved-tracking-folder)).
 
 **Where the producing code is.** I checked each commit on 2026-10-27 with `gh api repos/derekthirstrup/BFS/commits/<sha>`

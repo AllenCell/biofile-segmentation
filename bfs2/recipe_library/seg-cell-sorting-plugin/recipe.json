@@ -40,7 +40,7 @@
  ],
  "dataset": {
   "uris": [
-   "s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2"
+   "s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/20260126_96well_glass_001/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2"
   ],
   "public": true,
   "access": "Publicly readable: BFS reads the s3:// files anonymously when no AWS credentials are set."

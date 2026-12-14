@@ -1,8 +1,10 @@
 # Figure 5 (lattice): BFS vs HOCT, reproducible workflow and scoring
 
 Dataset: AICS61 H2B lattice light-sheet, 26 June 2026, T100–T299 (200 frames, 5 min/frame),
-isotropic 0.14499 µm voxels. Raw input: 200 stitched OME-TIFFs (770 GB), in no public store and not on VAST
-(`public_data_manifest.csv` source `lls_3500008842_stitched_tp100_299`, `not_public_yet`). Every run read the
+isotropic 0.14499 µm voxels. Raw input: 200 stitched OME-TIFFs (770 GB), public since 2026-12-09 at
+`s3://allencell/aics/bfs2_segmentation_tracking_datasets/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/stitched_with_metadata/`
+(`public_data_manifest.csv` source `lls_3500008842_stitched_tp100_299`), with the same frames as one OME-Zarr store
+(`lls_3500008842_stitched_tp100_299_omezarr`). Every run read the
 workstation copy `F:\Lattice_20260626_AICS61_H2B_2.34_3.13\stitched_with_metadata` (769,887,723,878 B). A second
 internal copy,
 `\\allen\aics\lumenoid\assay_optimization\data\3500008842_LLS_20260626\2026-06-26_17-01-54\deskewed\100-299\stitched\`,

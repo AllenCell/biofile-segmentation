@@ -34,7 +34,7 @@ Object labels identify instances within a frame. Track IDs link observations acr
 
 ## Run the published example
 
-The example dataset is `s3://production.files.allencell.org/ea0/9d0/c0e/a07/45a/ed9/041/7a9/14b/d6c/07/3500008201_20251202_Nikon1_6.3_10.2.nd2`: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
+The example dataset is `s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008201/3500008201_20251202_Nikon1_6.3_10.2.nd2`: a Nikon spinning-disk time series of 4 scenes × 120 timepoints every 360 s, 4 channels (488, 640 = H2B nuclei, Dummy, TL), 153 × 1952 × 1952 voxels at 0.1625 × 0.1625 × 1.0 µm. The recipe binds scene 0, timepoints 1–30. It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
 
 ```bash
 bfs recipes prepare 40x-spinning-disk-seg-track my-40x-spinning-disk-seg-track

@@ -80,7 +80,7 @@
  },
  "dataset": {
   "uris": [
-   "s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2"
+   "s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008161/3500008161_20251118_Nikon1_25.23_40.6.nd2"
   ],
   "public": true,
   "access": "Publicly readable: BFS reads the s3:// files anonymously when no AWS credentials are set."

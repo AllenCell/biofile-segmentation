@@ -113,9 +113,12 @@ one on VAST, run `python3 -I reproducibility/common/repro_settings.py vast '<pat
 `00_index/path_map.tsv`. In these guides, a path that still begins with a drive letter is a workstation folder that
 was not archived: a superseded run, a test run or a code checkout. No tier below reads one.
 
-**Raw acquisitions are not on VAST.** The Nikon ND2s and their black references are on the public Allen Cell S3
-bucket (FMS). The CTC benchmarks are public at celltrackingchallenge.net. The lattice series of Figure 5 (770 GB)
-is not public yet (its parent CZIs are). [`public_data_manifest.csv`](public_data_manifest.csv) lists every raw
+**Raw acquisitions are not on VAST.** Since 2026-12-09 the paper's data release is public at
+`s3://allencell/aics/bfs2_segmentation_tracking_datasets/` (us-east-1; anonymous access): the Nikon ND2s and their black references
+(`raw_nd2/`), the CZIs (`raw_czi/`), the Figure 5 lattice series (200 stitched OME-TIFFs, 770 GB, and its OME-Zarr
+store) and the released figure data, in the archive's layout. The ND2s and CZIs were public before on the Allen file
+management system's bucket (FMS); those URLs still answer and resolve to the new ones. The CTC benchmarks are public at
+celltrackingchallenge.net. [`public_data_manifest.csv`](public_data_manifest.csv) lists every raw
 source, [`raw_data_manifest.csv`](raw_data_manifest.csv) says which display item uses which, and
 [`fetch_raw.py`](fetch_raw.py) fetches them ([section 4](#the-raw-files)).
 
@@ -210,10 +213,10 @@ perimeter review (`membrane-perimeter-review`, 15 s; tier 2 as S5, with **no sta
 
 Two tables, kept in agreement by [`common/check_manifests.py`](common/check_manifests.py):
 
-- [`public_data_manifest.csv`](public_data_manifest.csv) is the **authoritative list of raw sources**: 741 raw-source rows (and 125 figure-asset rows, role `figure_asset`, on VAST only),
+- [`public_data_manifest.csv`](public_data_manifest.csv) is the **authoritative list of raw sources**: 741 raw-source rows (and 125 figure-asset rows, role `figure_asset`, on VAST; 78 of them also public),
   one per object, keyed by `source_id`, each with its public URL, size, S3 ETag and version id, the display items it
-  serves and its public status (2,260 on the public Allen Cell S3 bucket, 21 at external public sites, 22 not public
-  yet). It is a byte copy of the manifest published on the archive; its README,
+  serves and its public status (711 on the public Allen Cell S3 bucket, 23 at external public sites, 7 not public).
+  An S3 `public_url` ending in `/` is a folder (an OME-Zarr store, a folder of TIFFs). It is a byte copy of the manifest published on the archive; its README,
   [`public_data_manifest_README.md`](public_data_manifest_README.md), explains the columns, how every URL was checked
   (anonymous HEAD, 2026-11-17), the sources not yet public and which source serves which display item.
 - [`raw_data_manifest.csv`](raw_data_manifest.csv) says **how each display item uses those sources**: 543 rows, one
@@ -271,22 +274,30 @@ python3 -I $R/fetch_raw.py filelist $R/fig7_mitotic/paper_params/file_lists/file
 Figure 1, S1 and S10) is left out unless `--indirect` is given, and `--in-figure` leaves out Figure 7's 116
 never-segmented scenes.
 
-**Not public yet.** Every ND2 and every black reference is on the public Allen Cell S3 bucket, and the CTC
-benchmarks are public at celltrackingchallenge.net. Of the raw inputs BFS reads, these have no public copy
-(`public_status` `not_public_yet`; the README lists all 22 such sources, annotations included):
+**Deposited 2026-12-09.** Every ND2, CZI and black reference is in the public release, and the CTC benchmarks are
+public at celltrackingchallenge.net. The raw inputs that had no public copy before are public too, each as one
+folder or file of the release (`public_status` `public_s3`):
 
 - `lls_3500008842_stitched_tp100_299`, the Figure 5 lattice series (200 stitched OME-TIFFs, 770 GB), also used by
-  Table S3, Figure 1C tracking, S9, S11, S12, S14, Video S1 and the graphical abstract. Its parents are public:
-  the 1,600 tile CZIs (raw and deskewed) and the concatenated CZI they were stitched from (`lls_3500008842_*`,
-  about 3 TB; `fetch_raw.py --figure "Figure 5"` selects them). The stitcher is not identified in the records, so
-  the stitched files cannot be remade from the CZIs here;
-- `liberali_w1p11_roi00_fused_omezarr`, the Figure 6 / S10 C Liberali OME-Zarr: on VAST,
-  `$BFS_REPRO_VAST_MOUNT/BFS_paper_2026/Fig6_S1_S8-S11_TableS4_organoid_and_scaling/inputs/liberali_datasets`;
-  it belongs to the Liberali laboratory;
+  Table S3, Figure 1C tracking, S9, S11, S12, S14, Video S1 and the graphical abstract, and
+  `lls_3500008842_stitched_tp100_299_omezarr`, the same 200 frames as one OME-Zarr store (804 GB, 95,205 objects).
+  Their parents are public as well: the 1,600 tile CZIs (raw and deskewed) and the concatenated CZI
+  (`lls_3500008842_*`, about 3 TB; `fetch_raw.py --figure "Figure 5"` selects them). The stitcher is not identified
+  in the records, so the stitched files cannot be remade from the CZIs here;
+- `liberali_w1p11_roi00_fused_omezarr`, the Figure 6 / S10 C Liberali OME-Zarr (8,246 objects, 32 GB), deposited
+  with the agreement of the Liberali laboratory, which owns it;
 - `calib_argolight_slpm115_nikon1_20250923`, the power-meter export behind the irradiance values of Figures 2 to 4
   and Table S1;
 - `rec_s11_video_s1_screen_recording` and `rec_s12_data_viewer_screenshots`, the screen captures behind S11, Video S1
-  and S12 (their crops and the edited video are in the figures repository).
+  and S12;
+- the annotations and reference labels of Figures 2 to 7 (`ann_*`, `labels_*`; the README lists them).
+
+`fetch_raw.py download DIR --source <id>` fetches a folder source into `DIR/<folder name>/`, skipping objects already
+complete there; for the two OME-Zarr stores `aws s3 sync --no-sign-request <public_url as s3://> DIR/<name>` is faster.
+Seven sources stay unpublished: three annotation sets that are spread over several release folders
+(`ann_s5_membrane_perimeter_rounds`, `ref_fig2_fig3_restored_cpdino`, `syn_tracking_ladder_50k_1m`; their files are
+in the release) and four annotation sets the release does not hold
+([README](public_data_manifest_README.md#sources-not-yet-public-not_public_yet)).
 
 The black-reference path the S1 run originally named was not found later; its row maps to the public copy
 `br_nikon0_20260622`, which is taken to be the same file.
@@ -410,11 +421,10 @@ These are the open items on 2026-11-16. Each needs a decision or new code.
 3. **Figure code refuses partial data.** It requires exact counts: 400, 400 and 800 rows for Figures 2–4, 38
    sequences for S7, T1–T600 for Figure 6, and all annotated scenes for Figure 7. A subset can be rebuilt only if
    those checks accept "published for the rest". `rebuild_from_run.py` already keeps unstaged files as published.
-4. **Inputs that are on VAST but not public:** the Liberali OME-Zarr (Figure 6, S10C), the six fine-tuned Figure 2/3
-   checkpoints, the Figure 6 project and its gold annotation, the S1 Nellie labels and the Figure 7 annotations (the
-   headline export and the review are also in the figures repository). The lattice series (Figure 5, Table S3, S9)
-   is on `\\allen\aics\lumenoid` only. Each needs a public home (the BioImage Archive or Zenodo) or a decision that
-   it stays internal.
+4. **Inputs that were on VAST only are public since 2026-12-09:** the Liberali OME-Zarr (Figure 6, S10C), the six
+   fine-tuned Figure 2/3 checkpoints, the Figure 6 project and its gold annotation, the S1 Nellie labels, the Figure 7
+   annotations and the lattice series (Figure 5, Table S3, S9) are in the release at `s3://allencell/aics/bfs2_segmentation_tracking_datasets/`, at
+   their archive paths (`BFS_paper_2026/<path>` on VAST is `<path>` there).
 5. **Some figures start from intermediates:**
    - Figure 7's preprocessing and segmentation from the ND2s were never scripted;
    - S10 A/B starts from a label-free crop of unrecorded origin;

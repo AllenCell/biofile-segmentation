@@ -42,7 +42,7 @@ An 8-minute voice-over walkthrough of this recipe in the BFS2 GUI, page by page,
 
 ## Run the published example
 
-The example dataset is `s3://production.files.allencell.org/643/9cb/7ac/168/b52/9f8/64e/c91/a26/bb3/f9/3500008161_20251118_Nikon1_25.23_40.6.nd2`: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and runs every stage of this guide: cells on the 488 channel and nuclei on 640 with `3d_flows`, features, the **Spheroid Thickness Metrics** plugin, then a local OME-Zarr export with manifests (`post_network_base` is blank; set your VAST path to copy it out). It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
+The example dataset is `s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008161/3500008161_20251118_Nikon1_25.23_40.6.nd2`: a 25-scene lumenoid plate with one timepoint per scene, 4 channels (488 = CAAX membrane, 640 = H2B nuclei, Dummy, TL), 305 × 2048 × 2048 voxels at 0.1625 × 0.1625 × 0.5 µm. The recipe binds scene 0 and runs every stage of this guide: cells on the 488 channel and nuclei on 640 with `3d_flows`, features, the **Spheroid Thickness Metrics** plugin, then a local OME-Zarr export with manifests (`post_network_base` is blank; set your VAST path to copy it out). It is publicly readable: BFS reads it anonymously when no AWS credentials are set.
 
 ```bash
 bfs recipes prepare 3d-spheroid-thickness-pipeline my-3d-spheroid-thickness-pipeline

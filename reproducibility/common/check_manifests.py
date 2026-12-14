@@ -36,9 +36,9 @@ R = Path(__file__).resolve().parents[1]
 PUBLIC = R / "public_data_manifest.csv"
 RAW = R / "raw_data_manifest.csv"
 DATASETS = R / "datasets.csv"
-PUBLISHED = "public_data_manifest_20261206.csv"  # the archive's 00_index copy this file is a byte copy of
+PUBLISHED = "public_data_manifest_20261211.csv"  # the archive's 00_index copy this file is a byte copy of
 PUBLIC_SHA256 = (
-    "c58e4fcd64eb4568549d2ea8a0f0b271b7aea981dc1c2ecf6e4bb7e5c97f93e0"  # 00_index/public_data_manifest.SHA256SUMS
+    "56760d52412e38488d6b27bf451ebfc4770f3c7fe82818464f4df061022669d7"  # 00_index/public_data_manifest.SHA256SUMS
 )
 
 ITEMS = (
