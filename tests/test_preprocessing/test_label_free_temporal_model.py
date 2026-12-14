@@ -26,12 +26,15 @@ from bfs2.preprocessing.label_free_prediction import (  # noqa: E402
 )
 from bfs2.preprocessing.label_free_temporal import TemporalContextMismatchError  # noqa: E402
 from bfs2.training.labelfree_arch import (  # noqa: E402
-    BACKBONE_PREFIX,
     emit_inference_config,
     inflate_input_weights,
     plan_input_inflation,
 )
-from bfs2.training.labelfree_trainer import build_checkpoint_payload, load_base_weights  # noqa: E402
+from bfs2.training.labelfree_trainer import (  # noqa: E402
+    build_checkpoint_payload,
+    checkpoint_backbone_state,
+    load_base_weights,
+)
 
 _ARCH = {
     "_target_": "monai.networks.nets.DynUNet",
@@ -51,9 +54,10 @@ def _dynunet(in_channels: int) -> torch.nn.Module:
     return DynUNet(**{**{k: v for k, v in _ARCH.items() if k != "_target_"}, "in_channels": in_channels}).eval()
 
 
-def _write_ckpt(path: Path, temporal_context: int, *, with_hparams: bool = True) -> Path:
+def _write_ckpt(path: Path, temporal_context: int, *, as_snapshot: bool = False) -> Path:
+    """A checkpoint as the trainer saves it at the end of a run, or as it saves an epoch snapshot: the weights alone."""
     n = 2 * temporal_context + 1
-    state = {f"{BACKBONE_PREFIX}{k}": v for k, v in _dynunet(n).state_dict().items()}
+    state = checkpoint_backbone_state(_dynunet(n))
     payload = build_checkpoint_payload(
         state,
         {**_ARCH, "in_channels": n},
@@ -64,7 +68,7 @@ def _write_ckpt(path: Path, temporal_context: int, *, with_hparams: bool = True)
         temporal_context=temporal_context,
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(payload if with_hparams else {"state_dict": state}, str(path))
+    torch.save(state if as_snapshot else payload, str(path))
     return path
 
 
@@ -167,7 +171,7 @@ def test_an_epoch_snapshot_is_checked_against_the_config_written_beside_it(tmp_p
     """Snapshots hold weights only; the trainer's config.yaml carries the temporal context."""
     pytest.importorskip("omegaconf")
     folder = tmp_path / "nuclei"
-    ckpt = _write_ckpt(folder / "snapshot_epoch010.ckpt", 1, with_hparams=False)
+    ckpt = _write_ckpt(folder / "snapshot_epoch010.ckpt", 1, as_snapshot=True)
     config = emit_inference_config(
         {**_ARCH, "in_channels": 3},
         folder / "config.yaml",
@@ -183,6 +187,46 @@ def test_an_epoch_snapshot_is_checked_against_the_config_written_beside_it(tmp_p
         config_path=config, ckpt_path=ckpt, device="cpu", backend="pytorch", temporal_context=1
     )
     assert predictor.in_channels == 3
+
+
+@pytest.mark.unit
+def test_an_epoch_snapshot_predicts_as_the_checkpoint_holding_the_same_weights(tmp_path):
+    pytest.importorskip("omegaconf")
+    checkpoint = _write_ckpt(tmp_path / "final" / "run_epoch010.ckpt", 0)
+    snapshot = _write_ckpt(tmp_path / "snapshot" / "model_epoch010.ckpt", 0, as_snapshot=True)
+    config = emit_inference_config(_ARCH, tmp_path / "config.yaml", roi_size=(8, 16, 16), overlap=0.25, sw_batch_size=1)
+    volume = (np.random.default_rng(0).random((8, 16, 16)) * 1000).astype(np.uint16)
+
+    def predict(ckpt_path: Path) -> np.ndarray:
+        predictor = LabelFreePredictor(config_path=config, ckpt_path=ckpt_path, device="cpu", backend="pytorch")
+        return predictor.predict(volume, return_float=True)
+
+    expected = predict(checkpoint)
+    assert expected.std() > 0
+    np.testing.assert_array_equal(predict(snapshot), expected)
+
+
+@pytest.mark.unit
+def test_an_epoch_snapshot_is_refused_beside_a_config_whose_model_it_does_not_fill(tmp_path):
+    """The config asks for residual blocks the snapshot was not trained with: their weights would stay random."""
+    pytest.importorskip("omegaconf")
+    plain = DynUNet(**{k: v for k, v in _ARCH.items() if k != "_target_"} | {"res_block": False})
+    snapshot = tmp_path / "nuclei" / "model_epoch010.ckpt"
+    snapshot.parent.mkdir()
+    torch.save(checkpoint_backbone_state(plain), str(snapshot))
+    config = emit_inference_config(_ARCH, tmp_path / "config.yaml", roi_size=(8, 16, 16), overlap=0.25, sw_batch_size=1)
+
+    with pytest.raises(ValueError, match=r"does not supply \d+ weight\(s\).*conv3.*its own training run"):
+        LabelFreePredictor(config_path=config, ckpt_path=snapshot, device="cpu", backend="pytorch")
+
+
+@pytest.mark.unit
+def test_an_epoch_snapshot_without_its_config_is_refused_with_what_to_add(tmp_path):
+    """Without the config nothing records its patch size or frame count; built from tensor shapes it would still run."""
+    snapshot = _write_ckpt(tmp_path / "nuclei" / "model_epoch010.ckpt", 1, as_snapshot=True)
+
+    with pytest.raises(ValueError, match=r"is an epoch snapshot.*config\.yaml"):
+        LabelFreePredictor(config_path=None, ckpt_path=snapshot, device="cpu", backend="pytorch", temporal_context=1)
 
 
 @pytest.mark.unit

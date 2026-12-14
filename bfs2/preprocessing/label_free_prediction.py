@@ -53,6 +53,7 @@ from bfs2.utils.trt_cache import label_free_trt_cache_dir
 # Used by preload_lf_models and re-exported for back-compat; this torch-heavy
 # module is not importable in CI, so the line is excluded from coverage.
 from .label_free_selection import (  # pragma: no cover
+    _checkpoint_state_dict,
     _derive_dynunet_config_from_ckpt,
     _embedded_dynunet_config,
     select_models_to_run,
@@ -395,7 +396,7 @@ class LabelFreePredictor:
         # ---- Load Lightning checkpoint weights ----
         logger.info(f"Loading checkpoint: {ckpt_path}")
         ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
-        state_dict = ckpt["state_dict"]
+        state_dict = _checkpoint_state_dict(ckpt, ckpt_path, config_path=config_path)
         # An epoch snapshot carries no hyper_parameters; the config.yaml written beside it does.
         check_temporal_context(_trained_temporal_context(ckpt, model_cfg), temporal_context, ckpt_path)
 
@@ -419,6 +420,13 @@ class LabelFreePredictor:
                 cleaned[k] = v
 
         missing, unexpected = self.model.load_state_dict(cleaned, strict=False)
+        if missing and "state_dict" not in ckpt:
+            # A snapshot carries nothing to check the config against, and a layer it does not fill stays random.
+            raise ValueError(
+                f"Epoch snapshot {ckpt_path} does not supply {len(missing)} weight(s) of the model that "
+                f"{config_path} describes (e.g. {missing[:3]!r}); those would be randomly initialised. Load it "
+                f"with the config.yaml its own training run wrote."
+            )
         if missing:
             logger.warning(f"Missing keys in checkpoint: {missing[:10]}...")
         if unexpected:
@@ -502,7 +510,8 @@ class LabelFreePredictor:
     ) -> None:
         """Load a DynUNet backbone from a checkpoint that has no config.yaml.
 
-        The checkpoint must contain only backbone.* weights (no task_heads.*).
+        The checkpoint must contain only backbone.* weights (no task_heads.*). An epoch snapshot (weights
+        only) is refused: it loads with the config.yaml of its run.
 
         The architecture comes from ``hyper_parameters.backbone`` when the checkpoint carries it
         (exact), and is derived from the weight tensor shapes otherwise (inferred). Prefer the
@@ -515,7 +524,7 @@ class LabelFreePredictor:
         Inference args come from ``hyper_parameters.inference_args``.
         """
         ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
-        state_dict = ckpt["state_dict"]
+        state_dict = _checkpoint_state_dict(ckpt, ckpt_path, config_path=None)
         check_temporal_context(_trained_temporal_context(ckpt), self.temporal_context, ckpt_path)
 
         task_head_keys = [k for k in state_dict if k.startswith("task_heads.")]
