@@ -9,6 +9,7 @@ import pytest
 import tifffile
 
 from bfs2.utils.xp import get_array_module
+from bfs2.visualization.track_review_cases import ReviewCasesRequest, make_review_cases, review_cases
 from bfs2.visualization.track_review_data import (
     AnnotationTable,
     TiffSeries,
@@ -482,6 +483,197 @@ def test_fire_routes_review_tracks_validate(package):
     from bfs2.cli_entry import BFS2Console
 
     assert fire.Fire(BFS2Console(), command=["review-tracks", str(package / "review.json"), "--validate"]) == 0
+
+
+def _run_json(path: Path, tracks: dict[int, list[tuple]]) -> None:
+    """tracking_data.json as BFS writes it: (timepoint, parent_id, children_ids, volume_um3) per record."""
+    payload = {
+        "tracks": {
+            str(tid): [
+                {
+                    "timepoint": t,
+                    "centroid": [1.0, 2.0, 2.0],
+                    "parent_id": parent,
+                    "children_ids": children,
+                    "volume_um3": volume,
+                }
+                for t, parent, children, volume in points
+            ]
+            for tid, points in tracks.items()
+        }
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+@pytest.fixture
+def tracking_run(tmp_path):
+    """A three-frame BFS project: track 1 divides into 2 and 3; track 4 starts at T101 without a parent."""
+    root = tmp_path / "project"
+    _write_series(
+        root / "preprocessed/S0", "img_C1_T{t:04d}.tif", {t: xp.full(SHAPE, t, dtype=xp.uint16) for t in TIMES}
+    )
+    _write_series(root / "tracked/S0", "img_C1_T{t:04d}_tracked.tif", _masks({100: 1, 101: 1, 102: 2}))
+    _run_json(
+        root / "tracked/S0/tracking_data.json",
+        {
+            1: [(100, None, [], 800.0), (101, None, [2, 3], 820.0)],
+            2: [(102, 1, [], 400.0)],
+            3: [(102, 1, [], 410.0)],
+            4: [(101, None, [], 55.5), (102, None, [], 60.0)],
+        },
+    )
+    return root
+
+
+def _cases_request(root: Path, **changes) -> ReviewCasesRequest:
+    values = {
+        "masks": root / "tracked/S0",
+        "image": root / "preprocessed/S0",
+        "output_dir": root / "review",
+        "voxel_z_um": 0.5,
+        "voxel_xy_um": 0.25,
+        "image_pattern": "*_C1_T*.tif",
+    }
+    return ReviewCasesRequest(**{**values, **changes})
+
+
+@pytest.mark.unit
+def test_review_cases_lists_divisions_and_late_parentless_tracks(tmp_path):
+    path = tmp_path / "tracking_data.json"
+    _run_json(
+        path,
+        {
+            1: [(100, None, [], 800.0), (101, None, [2, 3], 820.0)],  # divides; starts in the first frame
+            2: [(102, 1, [], 400.0)],
+            3: [(102, 1, [], 410.0)],
+            4: [(101, None, [], 55.5), (102, None, [], 60.0)],  # starts late without a parent
+            5: [(100, None, [6, 50], None), (101, None, [], None), (102, None, [], None)],  # runs on past its split
+            6: [(101, 5, [], None)],
+            7: [(102, 99, [], 70.0)],  # its parent is not in the run
+            8: [],
+        },
+    )
+    mask_at = {t: tmp_path / f"run/S0/img_T{t:04d}_tracked.tif" for t in TIMES}
+
+    rows = review_cases(path, mask_at, "BFS")
+
+    assert [row["case_id"] for row in rows] == [
+        "T101:parent5:children6",
+        "T102:parent1:children2,3",
+        "T101:unlinked4",
+        "T102:unlinked7",
+    ]
+    one_daughter, division, late, orphan = rows
+    assert (division["case_type"], division["timepoint"], division["track_ids"]) == ("division_candidate", 101, "1 2 3")
+    assert (division["z"], division["y"], division["x"], division["tracker"]) == (1.0, 2.0, 2.0, "BFS")
+    assert division["open_mask"] == str(mask_at[101]) and division["compare_with"] == mask_at[102].name
+    assert division["evidence"] == "mother 820.0 um3 at T101; daughters 400.0 um3, 410.0 um3 at T102"
+    # Track 5 is shown where it divides (T100), not in its last frame, and the missing child 50 is dropped.
+    assert (one_daughter["timepoint"], one_daughter["track_ids"]) == (100, "5 6")
+    assert "the only daughter recorded, unknown volume at T101" in one_daughter["evidence"]
+    assert (late["case_type"], late["track_ids"], late["compare_with"]) == ("new_id_without_parent", "4", "")
+    assert late["evidence"] == "55.5 um3 in its first frame; the track is 2 frames long"
+    assert (orphan["timepoint"], orphan["track_ids"]) == (102, "7")
+
+
+@pytest.mark.unit
+def test_make_review_cases_writes_a_sheet_and_manifest_that_validate(tracking_run):
+    result = make_review_cases(_cases_request(tracking_run))
+
+    review = (tracking_run / "review").resolve()
+    assert (result.manifest, result.cases_file) == (review / "review.json", review / "cases.csv")
+    assert (result.cases, result.divisions, result.parentless) == (2, 1, 1)
+    manifest = json.loads(result.manifest.read_text(encoding="utf-8"))
+    assert manifest == {
+        "cases": "cases.csv",
+        "voxel_z_um": 0.5,
+        "voxel_xy_um": 0.25,
+        "image": {"path": (tracking_run / "preprocessed/S0").resolve().as_posix(), "pattern": "*_C1_T*.tif"},
+        "trackers": {"BFS": {"masks": (tracking_run / "tracked/S0").resolve().as_posix()}},
+    }
+    sheet = pd.read_csv(result.cases_file, dtype=str, keep_default_na=False)
+    assert list(sheet["case_id"]) == ["T102:parent1:children2,3", "T101:unlinked4"]
+    assert list(sheet["compare_with"]) == ["img_C1_T0102_tracked.tif", ""]
+    checked = validate_review(TrackReviewRequest(result.manifest))
+    assert (checked.cases, checked.frames) == (2, 3)
+    assert load_review(load_manifest(result.manifest)).warnings == []
+
+
+@pytest.mark.unit
+def test_make_review_cases_never_overwrites_a_sheet_or_manifest(tracking_run):
+    review = tracking_run / "review"
+    review.mkdir()
+    for name in ("cases.csv", "review.json"):
+        (review / name).write_text("verdicts", encoding="utf-8")
+        with pytest.raises(FileExistsError, match="may hold review verdicts"):
+            make_review_cases(_cases_request(tracking_run))
+        assert (review / name).read_text(encoding="utf-8") == "verdicts"
+        (review / name).unlink()
+    assert not list(review.iterdir())
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["cases.csv", "review.json"])
+def test_make_review_cases_keeps_a_file_that_appears_while_it_runs(tracking_run, monkeypatch, name):
+    """A second run that passed every earlier check must still not replace or remove the first run's file."""
+    from bfs2.visualization import track_review_cases
+
+    review = tracking_run / "review"
+
+    def rows_after_the_other_run_wrote(*args, **kwargs):
+        review.mkdir()
+        (review / name).write_text("verdicts", encoding="utf-8")
+        return review_cases(*args, **kwargs)
+
+    monkeypatch.setattr(track_review_cases, "review_cases", rows_after_the_other_run_wrote)
+
+    with pytest.raises(FileExistsError, match="may hold review verdicts"):
+        make_review_cases(_cases_request(tracking_run))
+
+    assert {path.name: path.read_text(encoding="utf-8") for path in review.iterdir()} == {name: "verdicts"}
+
+
+@pytest.mark.unit
+def test_make_review_cases_names_a_folder_without_tracking_json_and_a_run_without_cases(tracking_run):
+    with pytest.raises(FileNotFoundError, match="No tracking_data.json"):
+        make_review_cases(_cases_request(tracking_run, masks=tracking_run / "preprocessed/S0"))
+    _run_json(tracking_run / "tracked/S0/tracking_data.json", {1: [(100, None, [], 800.0), (101, None, [], 820.0)]})
+    with pytest.raises(ValueError, match="nothing to review"):
+        make_review_cases(_cases_request(tracking_run))
+    assert not (tracking_run / "review").exists()
+
+
+@pytest.mark.unit
+def test_make_review_cases_leaves_no_files_when_the_review_does_not_validate(tracking_run):
+    other = tracking_run / "preprocessed/other_crop"
+    _write_series(other, "img_C1_T{t:04d}.tif", {t: xp.zeros((3, 4, 4), dtype=xp.uint16) for t in TIMES})
+
+    with pytest.raises(ValueError, match="image is"):
+        make_review_cases(_cases_request(tracking_run, image=other))
+
+    assert not list((tracking_run / "review").iterdir())
+
+
+@pytest.mark.unit
+def test_fire_routes_make_review_cases(tracking_run, capsys):
+    fire = pytest.importorskip("fire")
+    from bfs2.cli_entry import BFS2Console
+
+    command = [
+        "make-review-cases",
+        str(tracking_run / "tracked/S0"),
+        str(tracking_run / "preprocessed/S0"),
+        str(tracking_run / "my review"),
+        "--voxel-z-um=0.5",
+        "--voxel-xy-um=0.25",
+        "--image-pattern=*_C1_T*.tif",
+    ]
+    assert fire.Fire(BFS2Console(), command=command) == 0
+    printed = capsys.readouterr().out
+    assert "2 review cases (1 recorded divisions, 1 tracks that start without a parent)" in printed
+    manifest = tracking_run / "my review/review.json"
+    assert f'bfs review-tracks "{manifest.resolve()}"' in printed  # quoted: the folder name has a space
+    assert fire.Fire(BFS2Console(), command=["review-tracks", str(manifest), "--validate"]) == 0
 
 
 def _viewer_and_keys():

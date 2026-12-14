@@ -18,7 +18,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 |---|---|
 | Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`), `profile` (Cell Painting plate profiles; the `profiling` stage of `batch`) |
 | Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `memory where/export/merge` (the Claude assistant's memory), `tune grid/analyze` |
-| Post-segmentation and QC | `merge_fragments`, `review_sheets`, `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
+| Post-segmentation and QC | `merge_fragments`, `review_sheets`, `make_review_cases` and `review_tracks` ([tracking case review](track-review.md) in napari), `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
 | Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `make_labelfree_project`, `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
 | Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
 | Batch effects across projects | `qc_report` (graded batch-QC report), `batch_correct` (a corrected copy of the features for the viewer), `data_viewer` (the interactive Data Viewer on one project or several compared; see [Data Viewer](data-viewer.md#comparing-projects)) |
@@ -1529,3 +1529,11 @@ shown in its own tracker's masks and lineage, and its verdict, class and notes a
 to the CSV. The manifest names the case sheet, each tracker's masks and
 `tracking_data.json`, the image and the voxel size. Use `--validate` to check every case
 and layer without Qt. See [the tracking review guide](track-review.md).
+
+`bfs make-review-cases <tracked masks folder> <image folder> <output folder> --voxel-z-um Z --voxel-xy-um XY`
+writes that case sheet and manifest from one BFS tracking run: one case for each division
+the run recorded and one for each track that starts after the first frame without a
+parent. The result is checked as a review before the command returns, and an existing
+sheet is never overwritten. The guide's
+[From a BFS project to a review](track-review.md#from-a-bfs-project-to-a-review) section
+walks through it.

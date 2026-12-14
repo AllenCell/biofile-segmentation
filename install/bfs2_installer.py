@@ -29,6 +29,7 @@ import threading
 import time
 import tkinter as tk
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -849,6 +850,66 @@ def _packaged_streamlit_entrypoint(bfs_dir: Path) -> Path | None:
     return next((c for c in candidates if c.is_file()), None)
 
 
+def models_download_url(value) -> str | None:
+    """Return the https URL to download for a ``--models-path`` value, or None for a local path.
+
+    ``https://`` and ``http://`` values pass through. ``s3://bucket/key`` becomes
+    ``https://bucket.s3.amazonaws.com/key`` (unsigned, so the bucket must be public). The URL
+    must name a ``.zip`` archive, or end in ``/`` to name a folder that holds a ``SHA256SUMS``
+    manifest (see ``models_url_is_folder``); anything else raises ``ValueError`` here rather
+    than failing partway through the install.
+    """
+    text = str(value).strip()
+    low = text.lower()
+    if low.startswith("s3://"):
+        bucket, slash, key = text[5:].partition("/")
+        if not bucket or not slash:
+            raise ValueError(
+                f"Invalid S3 URL for models: {text!r}. Expected s3://bucket/path/models.zip or s3://bucket/path/models/"
+            )
+        url = f"https://{bucket}.s3.amazonaws.com/{urllib.parse.quote(key, safe='/')}"
+    elif low.startswith(("https://", "http://")):
+        url = text
+    else:
+        return None
+    path = urllib.parse.urlsplit(url).path
+    if not (path.lower().endswith(".zip") or path.endswith("/")):
+        raise ValueError(
+            f"Models URL must point to a .zip archive or end in / for a folder: {text!r}. "
+            "Zip the models folder with models/ at the top of the archive, or give the folder's "
+            "URL ending in / (it must hold the SHA256SUMS file)."
+        )
+    return url
+
+
+def models_url_is_folder(url: str) -> bool:
+    """True when a models URL names a folder (ends in ``/``) rather than a ``.zip`` archive."""
+    return urllib.parse.urlsplit(url).path.endswith("/")
+
+
+def parse_sha256sums(text: str) -> list[tuple[str, str]]:
+    """Parse ``sha256sum`` output into ``(sha256, relative_path)`` pairs.
+
+    Raises ``ValueError`` for an unsafe path (absolute, ``..``, backslash) or an empty manifest.
+    """
+    entries: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        m = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](.+)", line)
+        if not m:
+            raise ValueError(f"Unreadable line in SHA256SUMS: {line[:80]!r}")
+        rel = m.group(2).strip()
+        parts = rel.split("/")
+        if rel.startswith("/") or "\\" in rel or ".." in parts or "" in parts or re.match(r"^[A-Za-z]:", rel):
+            raise ValueError(f"Unsafe path in SHA256SUMS: {rel!r}")
+        entries.append((m.group(1).lower(), rel))
+    if not entries:
+        raise ValueError("SHA256SUMS lists no files")
+    return entries
+
+
 class BFS2Installer:
     """Handles the full BFS2 installation."""
 
@@ -868,7 +929,10 @@ class BFS2Installer:
         self.gpu = gpu
         self.install_cp3 = install_cp3
         self.dev = dev
-        self.models_path = Path(models_path).expanduser() if models_path else None
+        # An http(s):// or s3:// value is a URL of a models .zip to download, not a local path
+        # (Path() would also collapse the "//" of a URL).
+        self.models_url = models_download_url(models_path) if models_path else None
+        self.models_path = Path(models_path).expanduser() if models_path and not self.models_url else None
         self.shortcuts = shortcuts
         self.log = log_fn or print
         self._uv: str | None = None
@@ -1057,7 +1121,7 @@ class BFS2Installer:
             ("Creating main environment", self._step_create_main_env),
             ("Installing BFS2", self._step_install_bfs2),
         ]
-        if self.models_path is not None:
+        if self.models_path is not None or getattr(self, "models_url", None):
             steps.append(("Copying models folder", self._step_copy_models))
         if self.install_cp3:
             steps.append(("Creating CP3 environment", self._step_create_cp3_env))
@@ -1317,10 +1381,42 @@ class BFS2Installer:
                 if self._sha256(src_file) != self._sha256(dst_file):
                     raise RuntimeError(f"Bundled source file was copied incorrectly: {dst_file}")
 
+    def _download_models_folder(self, base_url: str, dest: Path) -> None:
+        """Download the files listed in ``<base_url>SHA256SUMS`` into ``dest``, verifying each hash."""
+        dest.mkdir(parents=True, exist_ok=True)
+        manifest = dest.parent / "SHA256SUMS.download"
+        self.log(f"  Downloading models manifest from {base_url}SHA256SUMS...")
+        try:
+            self._download_file(base_url + "SHA256SUMS", manifest, timeout=120)
+            entries = parse_sha256sums(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"Could not read {base_url}SHA256SUMS: {exc}. The models folder URL must end in / "
+                "and hold a SHA256SUMS file (an s3:// bucket must be public)."
+            ) from exc
+        manifest.unlink(missing_ok=True)
+        for i, (expected, rel) in enumerate(entries, 1):
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            file_url = base_url + urllib.parse.quote(rel, safe="/")
+            self.log(f"  [{i}/{len(entries)}] {rel}")
+            try:
+                self._download_file(file_url, target, timeout=600)
+            except OSError as exc:
+                raise RuntimeError(f"Could not download {file_url}: {exc}") from exc
+            if self._sha256(target) != expected:
+                raise RuntimeError(
+                    f"Checksum mismatch for {rel} downloaded from {file_url}. "
+                    "The upload may be incomplete or SHA256SUMS out of date."
+                )
+
     def _step_copy_models(self):
         """Copy the user-supplied models folder (or zip) into <install>/BFS/models/.
 
-        Accepts either a directory or a ``.zip`` archive. When a zip is given,
+        Accepts a directory, a ``.zip`` archive, or an ``https://`` / ``s3://`` URL of a ``.zip``
+        archive or of a folder ending in ``/`` (downloaded first; ``s3://`` needs a public bucket;
+        a folder must hold a ``SHA256SUMS`` manifest, and every file is checked against it).
+        When a zip is given,
         it's extracted to a temp dir and then the extracted tree is scanned for
         a ``models`` subfolder; if one is present, that subfolder becomes the
         copy source, otherwise the extraction root itself is the source. Same
@@ -1328,10 +1424,11 @@ class BFS2Installer:
         ``models/`` folder or its parent.
         """
         src = self.models_path
-        if src is None:
+        url = getattr(self, "models_url", None)
+        if src is None and not url:
             return
 
-        if not src.exists():
+        if src is not None and not src.exists():
             raise RuntimeError(
                 f"Models path does not exist: {src}. Pass a directory or .zip archive, "
                 f"or re-run without --models-path to skip."
@@ -1343,6 +1440,24 @@ class BFS2Installer:
 
         with tempfile.TemporaryDirectory(prefix="bfs2-models-") as tmp_str:
             tmp_dir = Path(tmp_str)
+            extract_dir = tmp_dir / "extract"
+            extract_dir.mkdir()
+
+            if url and models_url_is_folder(url):
+                self._download_models_folder(url, extract_dir / "models")
+                src = extract_dir
+            elif url:
+                src = tmp_dir / "download" / "models.zip"
+                src.parent.mkdir()
+                self.log(f"  Downloading models from {url}...")
+                try:
+                    self._download_file(url, src, timeout=600)
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Could not download the models archive from {url}: {exc}. "
+                        "Check the URL (an s3:// bucket must be public), or download it yourself "
+                        "and pass the .zip or its extracted folder instead."
+                    ) from exc
 
             if src.is_file():
                 if src.suffix.lower() != ".zip":
@@ -1352,7 +1467,7 @@ class BFS2Installer:
                     )
                 self.log(f"  Extracting {src.name}...")
                 with zipfile.ZipFile(src) as zf:
-                    tmp_root = tmp_dir.resolve()
+                    tmp_root = extract_dir.resolve()
                     for member in zf.namelist():
                         member_path = (tmp_root / member).resolve()
                         try:
@@ -1362,8 +1477,8 @@ class BFS2Installer:
                                 f"Zip archive contains unsafe path: {member}. "
                                 "Unpack manually and pass the folder instead."
                             )
-                    zf.extractall(tmp_dir)
-                scan_root = tmp_dir
+                    zf.extractall(extract_dir)
+                scan_root = extract_dir
             else:
                 scan_root = src
 
@@ -4496,8 +4611,9 @@ def cli_main():
     parser.add_argument(
         "--models-path",
         default=None,
-        help="Path to a models folder or .zip archive to copy into <install_dir>/BFS/models/ "
-        "(optional; skipped if not provided)",
+        help="Path to a models folder or .zip archive, or an https:// or s3:// URL of a .zip "
+        "archive (downloaded first; an s3:// bucket must be public), to copy into "
+        "<install_dir>/BFS/models/ (optional; skipped if not provided)",
     )
     parser.add_argument("--no-gui", action="store_true", help="Run in CLI mode (no GUI)")
     parser.add_argument(

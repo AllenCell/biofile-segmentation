@@ -3480,6 +3480,51 @@ class BFS2CLI:
         print(f"{result.cases} review cases over {result.frames} frames: {result.annotations_file}")
         return 0
 
+    def make_review_cases(
+        self,
+        masks: str,
+        image: str,
+        output_dir: str,
+        voxel_z_um: float,
+        voxel_xy_um: float,
+        image_pattern: str = "*_T*.tif*",
+        tracker: str = "BFS",
+    ) -> int:
+        """Write a first case sheet and manifest for bfs review-tracks from one tracking run.
+
+        masks is the folder a BFS tracking run wrote (its *_tracked.tif masks and
+        tracking_data.json); image is the folder of per-timepoint TIFFs, or the
+        OME-Zarr store, those masks were made from. The sheet holds one case per
+        recorded division and one per track that starts after the first frame without
+        a parent. cases.csv and review.json are written to output_dir, checked as a
+        review, and never overwritten (docs/track-review.md).
+
+        Example: bfs make-review-cases tracked/Denoised_Crop/P1_S0 preprocessed/Denoised_Crop/P1_S0 review
+            --voxel-z-um 0.29 --voxel-xy-um 0.108 --image-pattern "*_C1_T*.tif"
+        Then: bfs review-tracks review/review.json
+        """
+        from pathlib import Path
+
+        from bfs2.visualization.track_review_cases import ReviewCasesRequest, make_review_cases
+
+        result = make_review_cases(
+            ReviewCasesRequest(
+                Path(masks),
+                Path(image),
+                Path(output_dir),
+                float(voxel_z_um),
+                float(voxel_xy_um),
+                str(image_pattern),
+                str(tracker),
+            )
+        )
+        print(
+            f"{result.cases} review cases ({result.divisions} recorded divisions, "
+            f"{result.parentless} tracks that start without a parent): {result.cases_file}"
+        )
+        print(f'Review them with: bfs review-tracks "{result.manifest}"')
+        return 0
+
     def review_sheets(
         self,
         index_csv: str,
