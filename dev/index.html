@@ -1002,6 +1002,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#making-the-mitotic-cell-visible-the-2026-09-sweep">Making the mitotic cell visible — the 2026-09 sweep</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: cellprob_threshold</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters</a>
@@ -1411,7 +1413,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    <li class="toctree-l3"><a class="reference internal" href="cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select-bfs-make_labelfree_project">Label-free models (bfs train_labelfree, bfs train_labelfree_select, bfs make_labelfree_project)</a>
     </li>
         </ul>
     </li>
@@ -1692,6 +1694,28 @@
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#where-the-ceiling-is-50-condensed-chromatin-examples">Where the ceiling is: ~50 condensed-chromatin examples</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#the-exact-recipes">The exact recipes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#step-1-process-and-track-the-labelled-position">Step 1 — process and track the labelled position</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#step-2-build-the-training-projects-bfs-make_labelfree_project">Step 2 — build the training projects (bfs make_labelfree_project)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#step-3-train">Step 3 — train</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#step-4-deploy">Step 4 — deploy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#what-the-frames-buy">What the frames buy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — --noise-aug and --holdout-copy-dirs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#averaged-weights-ema-decay">Averaged weights — --ema-decay</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#test-time-augmentation-lf_tta">Test-time augmentation — lf_tta</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#what-was-re-run-with-the-released-code">What was re-run with the released code</a>
     </li>
         </ul>
     </li>
@@ -4074,7 +4098,7 @@
 <li><strong><a href="data-viewer/">Data Viewer</a></strong> - Interactive per-track analysis linked to napari</li>
 <li><strong><a href="workflows/cell-painting-plates/">Cell Painting Plates</a></strong> - Plate schema, plate loaders, embeddings and profiling</li>
 <li><strong><a href="cli/">CLI Usage</a></strong> - Complete command-line reference and parity notes</li>
-<li><strong><a href="BFS2_Parameter_Guide/">Parameter Guide</a></strong> - Auto-generated reference for all <!-- stat:params -->800+<!-- /stat --> parameters</li>
+<li><strong><a href="BFS2_Parameter_Guide/">Parameter Guide</a></strong> - Auto-generated reference for all <!-- stat:params -->900+<!-- /stat --> parameters</li>
 <li><strong><a href="nellie_structure_tuning/">Nellie Structure Tuning</a></strong> - Structure/organelle segmentation tuning</li>
 <li><strong><a href="PLUGINS/">Plugin System</a></strong> - Custom postprocessing plugins</li>
 <li><strong><a href="troubleshooting/">Troubleshooting</a></strong> - Common issues and solutions</li>
@@ -4149,5 +4173,5 @@
 
 <!--
 MkDocs version : 1.6.1
-Build Date UTC : 2026-12-08 18:50:40.365422+00:00
+Build Date UTC : 2026-12-14 19:54:51.786211+00:00
 -->

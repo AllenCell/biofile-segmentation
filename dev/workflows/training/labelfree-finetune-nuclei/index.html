@@ -1002,6 +1002,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#making-the-mitotic-cell-visible-the-2026-09-sweep">Making the mitotic cell visible — the 2026-09 sweep</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: cellprob_threshold</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters</a>
@@ -1411,7 +1413,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select-bfs-make_labelfree_project">Label-free models (bfs train_labelfree, bfs train_labelfree_select, bfs make_labelfree_project)</a>
     </li>
         </ul>
     </li>
@@ -1692,6 +1694,28 @@
     <li class="toctree-l3"><a class="reference internal" href="#where-the-ceiling-is-50-condensed-chromatin-examples">Where the ceiling is: ~50 condensed-chromatin examples</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#the-exact-recipes">The exact recipes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#step-1-process-and-track-the-labelled-position">Step 1 — process and track the labelled position</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-2-build-the-training-projects-bfs-make_labelfree_project">Step 2 — build the training projects (bfs make_labelfree_project)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-3-train">Step 3 — train</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-4-deploy">Step 4 — deploy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#what-the-frames-buy">What the frames buy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — --noise-aug and --holdout-copy-dirs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#averaged-weights-ema-decay">Averaged weights — --ema-decay</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#test-time-augmentation-lf_tta">Test-time augmentation — lf_tta</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#what-was-re-run-with-the-released-code">What was re-run with the released code</a>
     </li>
         </ul>
     </li>
@@ -5520,6 +5544,7 @@ back half the gain. Per-class recall tells the same story at lower resolution: m
 0.386 → 0.421 (seed 1: 0.509), on n=57.</p>
 <p><strong>Verdict:</strong> <code>--mitotic-centered-fraction 0.5 --mitotic-center-jitter 8</code> is the one lever in this
 sweep that changed mitotic rendering, and it is free — same data, same loss, same wall-clock.</p>
+<p><a id="lever-1b-padding-and-shallow-centring-the-caax-plate"></a></p>
 <h3 id="lever-1b-padding-and-shallow-centring-the-caax-plate">Lever 1b — padding and shallow centring (the CAAX plate)<a class="headerlink" href="#lever-1b-padding-and-shallow-centring-the-caax-plate" title="Permanent link">&para;</a></h3>
 <p><code>mc_c50</code> does not transfer to a different plate: zero-shot on the CAAX H2B plate
 (<code>3500008161_20251118_Nikon1</code>, same microscope) it scores AP@0.5 <strong>0.03</strong> and RF AUC <strong>0.48</strong> —
@@ -6139,6 +6164,7 @@ gradient and that is exactly the lever that moved.</p>
 <li>Only then revisit the adversarial term (<code>--adv-weight 0.2 --adv-gate mitotic</code>), which needs
    the information to be present before it can reward it.</li>
 </ol>
+<p><a id="mitotic-sweep-exact-recipes"></a></p>
 <h3 id="the-exact-recipes">The exact recipes<a class="headerlink" href="#the-exact-recipes" title="Permanent link">&para;</a></h3>
 <p>The one that moved (Nikon set, <code>mc_c50</code>). <code>--holdout-stems</code> pins the 4-stack test set;
 <code>--cnr-gate False --early-stop-patience 0</code> are <strong>required</strong> — both default on, and the trainer's
@@ -6185,6 +6211,418 @@ is clamped at <code>min_lr_ratio</code> past its estimated total (<code>cosine_l
 costs an early floor and never a re-warm. The arms above were all affected equally and were not
 re-run; the comparison between them stands, their absolute numbers are a 24-epoch model's.</p>
 </blockquote>
+<p><a id="fine-tuning-to-a-time-lapse-plate-the-2026-11-models"></a></p>
+<h2 id="fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models<a class="headerlink" href="#fine-tuning-to-a-time-lapse-plate-the-2026-11-models" title="Permanent link">&para;</a></h2>
+<p>Every model above was trained on single timepoints. A time-lapse plate asks for two more things. Its z spacing may
+not be the model's (1.0 µm here, against the 0.5 µm <code>pad_mit50</code> was trained at), and what matters downstream is
+tracking, which breaks where two daughters are drawn as one nucleus. This section is the recipe that adapted
+<code>pad_mit50</code> to one such plate from a single H2B-labelled position, the learning curve over how many frames of that
+position are used, and three options trained or run on top of it: simulated dim transmitted light, an average of the
+weights, and test-time augmentation.</p>
+<p>The plate is 3500008245 (Nikon 40x, three positions, 100 timepoints used, 0.1625 × 0.1625 × 1.0 µm, H2B nuclei in
+channel 1, brightfield in channel 3). Position S1 trains, six frames of S0 are held out to select the checkpoint, and
+S2 is the test position.</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>What it is</th>
+<th>Checkpoint</th>
+<th>sha256</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pad_mit50</code></td>
+<td>the base (<a href="#lever-1b-padding-and-shallow-centring-the-caax-plate">above</a>)</td>
+<td><code>pad_mit50_epoch092.ckpt</code></td>
+<td><code>906be37b2f26cdda41d278235527b6d63f6e0b86a25fab6d88525a2c70d54e09</code></td>
+</tr>
+<tr>
+<td><code>pad_mit50_tc0</code></td>
+<td><code>pad_mit50</code> fine-tuned on 20 frames of S1</td>
+<td><code>pad_mit50_tc0_epoch052.ckpt</code></td>
+<td><code>c55ab91a292cd264ae90deb0b47b29ea85600bd89d3270b95e21ef1a41e1c4ef</code></td>
+</tr>
+<tr>
+<td><strong><code>pad_mit50_r2_e1a</code></strong></td>
+<td><code>pad_mit50</code> fine-tuned on all 100 frames of S1</td>
+<td><code>pad_mit50_r2_e1a_epoch012.ckpt</code></td>
+<td><code>72c54293c02679754132198261d446fbac48500fa648d74b30423f2377749afe</code></td>
+</tr>
+<tr>
+<td><code>pad_mit50_na</code></td>
+<td>the 20-frame fine-tune with simulated dim light</td>
+<td><code>pad_mit50_na_epoch050.ckpt</code></td>
+<td><code>b8dbd270decac91adf4e08baeceb50317588edfd18bb80bd19aaeaf6b8e6da11</code></td>
+</tr>
+<tr>
+<td><code>nae</code></td>
+<td><code>mc_c50</code>'s recipe with simulated dim light and averaged weights</td>
+<td><code>nae_epoch100.ckpt</code></td>
+<td><code>485a5244b9296f4883372996e1a43924b0a586f1782aa5f082ffcc88a85efaf0</code></td>
+</tr>
+</tbody>
+</table>
+<p>None of these checkpoints has a public URL yet.</p>
+<h3 id="step-1-process-and-track-the-labelled-position">Step 1 — process and track the labelled position<a class="headerlink" href="#step-1-process-and-track-the-labelled-position" title="Permanent link">&para;</a></h3>
+<p>Run the ordinary pipeline on the labelled positions (preprocess, segment, track on the H2B channel). The training
+project is built from three of its outputs: the brightfield stacks in <code>preprocessed/Raw_Crop</code>, the denoised H2B
+stacks, and the position's tracked folder (<code>tracking_data.json</code> and <code>*_tracked.tif</code>).</p>
+<h3 id="step-2-build-the-training-projects-bfs-make_labelfree_project">Step 2 — build the training projects (<code>bfs make_labelfree_project</code>)<a class="headerlink" href="#step-2-build-the-training-projects-bfs-make_labelfree_project" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nv">FL</span><span class="o">=</span>BROffsetCorrected_AttenuationCorrected_Denoised_Crop
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="nv">S1</span><span class="o">=</span>3500008245_20251212_Nikon1_6.2_10.1_S1
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="nv">S0</span><span class="o">=</span>3500008245_20251212_Nikon1_6.2_10.1_S0
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="c1"># The training position: all 100 frames (pad_mit50_r2_e1a) ...</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>train_s1<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S1</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">1</span>-100<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span><span class="w"> </span>--tracks-dir<span class="w"> </span>plate_8245/tracked/<span class="si">${</span><span class="nv">FL</span><span class="si">}</span>_3d_flows_tracked/<span class="nv">$S1</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="c1"># ... or the 20 frames pad_mit50_tc0 and pad_mit50_na trained on:</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="c1">#   --timepoints 5,13,14,15,23,24,31,32,39,45,46,47,50,58,66,72,79,86,87,96</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="c1"># Six frames of another position, held out to select the checkpoint. No masks are needed.</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>heldout_s0<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S0</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">4</span>,22,59,70,82,92<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span>
+</code></pre></div>
+<p>What the command does, and why:</p>
+<ul>
+<li><strong><code>--model-voxel-z-um 0.5</code> puts the stacks on the model's z grid.</strong> The model learns the brightfield defocus
+  pattern plane by plane, so it has to be trained on the grid it will predict on. Brightfield and target are
+  resampled along z with the linear resampling prediction itself uses, the masks by nearest neighbour, and the
+  written project's <code>voxel_z_um</code> becomes 0.5. Predict with <code>lf_model_voxel_z_um</code> set to the same value (step 4).</li>
+<li><strong><code>--tracks-dir</code> supplies gold masks and the mitotic objects without a phase classifier.</strong> The tracked masks
+  become the gold masks that <code>l1grad_boundary</code> takes its rim weights from. Every division in the lineage is written
+  to <code>classifier_predictions/track_divisions/predictions.csv</code>: the mother in her last four frames as <code>metaphase</code>,
+  each daughter in her first three as <code>telophase</code>. That table is what <code>--oversample-fraction</code> and
+  <code>--mitotic-centered-fraction</code> read. The 20 frames above hold 340 such objects.</li>
+<li><strong>Which frames.</strong> The 20 frames were picked to cover divisions: repeatedly take the frame within three frames of
+  the most division events not yet covered, then the frames with the most dividing nuclei. With all 100 frames
+  there is nothing to pick.</li>
+<li>The output folder must be new, and a build that fails removes what it wrote. <code>labelfree_project.json</code> in it
+  records what was built. Its settings file is the source project's with <code>voxel_z_um</code> set to the new spacing and
+  <code>anisotropy_ratio</code> recomputed from it.</li>
+</ul>
+<p><code>bfs train_labelfree</code> reads a project that has already run label-free prediction correctly from this release on:
+earlier releases took the <code>LabelFree_Crop</code> output folder for the brightfield folder and found no training pairs.</p>
+<h3 id="step-3-train">Step 3 — train<a class="headerlink" href="#step-3-train" title="Permanent link">&para;</a></h3>
+<p>This is the command of the 20-frame run (<code>pad_mit50_tc0</code>), with this section's project names. The run passed
+<code>--gpu-device 1</code>, a choice of machine.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span>--project-dirs<span class="w"> </span>train_s1,heldout_s0<span class="w"> </span>--holdout-stems<span class="w"> </span>_S0_T<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">  </span>--init<span class="w"> </span>/path/to/pad_mit50_epoch092.ckpt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span>--fl-source<span class="w"> </span>BROffsetCorrected_AttenuationCorrected_Denoised_Crop<span class="w"> </span>--use-aligned<span class="w"> </span>auto<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">  </span>--output-dir<span class="w"> </span>lf_out<span class="w"> </span>--model-name<span class="w"> </span>pad_mit50_tc0<span class="w"> </span>--temporal-context<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">  </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="w">  </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">60</span><span class="w"> </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--weight-decay<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--batch-size<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="w">  </span>--loss<span class="w"> </span>l1grad_boundary<span class="w"> </span>--grad-weight<span class="w"> </span><span class="m">1</span>.5<span class="w"> </span>--grad-z-weight<span class="w"> </span><span class="m">1</span>.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="w">  </span>--boundary-weight-alpha<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span>--boundary-weight-sigma<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span>--grad-clip-norm<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="w">  </span>--oversample-fraction<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--mitotic-centered-fraction<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--mitotic-center-jitter<span class="w"> </span><span class="m">8</span><span class="w"> </span>--mitotic-center-pad<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="w">  </span>--cnr-gate<span class="w"> </span>False<span class="w"> </span>--seg-eval<span class="w"> </span>False<span class="w"> </span>--early-stop-patience<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="w">  </span>--eval-every-n-epochs<span class="w"> </span><span class="m">2</span><span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">20</span><span class="w"> </span>--cache-normalized-stacks<span class="w"> </span>False<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="w">  </span>--gpu<span class="w"> </span>True<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span><span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span>
+</code></pre></div>
+<p><code>--holdout-stems _S0_T</code> holds out every frame of position S0, so the checkpoint is the epoch with the lowest loss
+on a position the model never trains on. The 100-frame run (<code>pad_mit50_r2_e1a</code>) differs in three flags:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="w">  </span>--model-name<span class="w"> </span>pad_mit50_r2_e1a<span class="w"> </span>--n-epochs<span class="w"> </span><span class="m">12</span><span class="w"> </span>--eval-every-n-epochs<span class="w"> </span><span class="m">1</span><span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">4</span>
+</code></pre></div>
+<p>The epoch count keeps the number of crops seen the same, not the number of epochs:</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>S1 frames</th>
+<th>Crops per epoch</th>
+<th>Epochs</th>
+<th>Crops seen</th>
+<th>Kept epoch</th>
+<th>Held-out loss</th>
+<th>Hours</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5-frame point</td>
+<td>5</td>
+<td>1,247</td>
+<td>240</td>
+<td>299,280</td>
+<td>32</td>
+<td>0.38140</td>
+<td>6.1</td>
+</tr>
+<tr>
+<td><code>pad_mit50_tc0</code></td>
+<td>20</td>
+<td>5,121</td>
+<td>60</td>
+<td>307,260</td>
+<td>52</td>
+<td>0.36761</td>
+<td>9.0</td>
+</tr>
+<tr>
+<td><code>pad_mit50_r2_e1a</code></td>
+<td>100</td>
+<td>26,098</td>
+<td>12</td>
+<td>313,176</td>
+<td>12</td>
+<td>0.35782</td>
+<td>6.8</td>
+</tr>
+</tbody>
+</table>
+<h3 id="step-4-deploy">Step 4 — deploy<a class="headerlink" href="#step-4-deploy" title="Permanent link">&para;</a></h3>
+<p>Put the checkpoint and its <code>config.yaml</code> in <code>&lt;label_free_model_dir&gt;/&lt;variant&gt;/nuclei/</code> and set, in the project
+that will be predicted:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>label_free_enabled</code></td>
+<td><code>True</code></td>
+</tr>
+<tr>
+<td><code>lf_model_variant</code></td>
+<td>the variant folder's name</td>
+</tr>
+<tr>
+<td><code>lf_models_to_run</code></td>
+<td><code>nuclei</code></td>
+</tr>
+<tr>
+<td><code>lf_model_voxel_z_um</code></td>
+<td><code>0.5</code></td>
+</tr>
+<tr>
+<td><code>lf_temporal_context</code></td>
+<td><code>0</code></td>
+</tr>
+<tr>
+<td><code>seg_nuclei_input_source</code></td>
+<td><code>Label Free</code></td>
+</tr>
+</tbody>
+</table>
+<p>The held-out plate below was run this way with <code>bfs batch</code>.</p>
+<h3 id="what-the-frames-buy">What the frames buy<a class="headerlink" href="#what-the-frames-buy" title="Permanent link">&para;</a></h3>
+<p>On the plate's test position S2 (100 frames, scored against the H2B tracks of the same position):</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>S1 frames</th>
+<th>TRA</th>
+<th>LNK</th>
+<th>IDF1</th>
+<th>AP@0.5</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5-frame point</td>
+<td>5</td>
+<td>0.9199</td>
+<td>0.8349</td>
+<td>0.7090</td>
+<td>0.7025</td>
+</tr>
+<tr>
+<td><code>pad_mit50_tc0</code></td>
+<td>20</td>
+<td>0.9433</td>
+<td>0.8750</td>
+<td>0.7439</td>
+<td>0.7296</td>
+</tr>
+<tr>
+<td><code>pad_mit50_r2_e1a</code></td>
+<td>100</td>
+<td>0.9495</td>
+<td>0.8886</td>
+<td>0.7555</td>
+<td>0.7430</td>
+</tr>
+</tbody>
+</table>
+<p><code>pad_mit50</code> itself, not fine-tuned, has TRA 0.8694 there. The 100-frame model is ahead of the 20-frame model by
+TRA +0.0061 [+0.0042, +0.0081] (paired lineage bootstrap). S2 was scored for many models while these were developed,
+so treat the table as a learning curve, not as a test result.</p>
+<p>On a plate neither model saw, 3500008295 (two positions, 132 and 112 frames), the TRA difference from <code>pad_mit50</code> is
++0.0743 [+0.0651, +0.0836] for <code>pad_mit50_tc0</code> and +0.0924 [+0.0814, +0.1033] for <code>pad_mit50_r2_e1a</code>. Read it with
+two cautions. That plate's transmitted light is about 25 times dimmer than the training plate's (mid-plane mean 517
+against 13,103 counts at the first timepoint), and every model's absolute TRA is low there (pooled 0.3017 for
+<code>pad_mit50</code>, 0.3760, 0.3941). And the fraction of daughters merged just after a division was higher than
+<code>pad_mit50</code>'s on that plate, by 0.0420 and 0.0611.</p>
+<h3 id="dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — <code>--noise-aug</code> and <code>--holdout-copy-dirs</code><a class="headerlink" href="#dim-transmitted-light-noise-aug-and-holdout-copy-dirs" title="Permanent link">&para;</a></h3>
+<p>A model fine-tuned on a bright plate collapses when the transmitted light is dim, and plates differ: the held-out
+plate above is 25 times dimmer than this one. Simulated on ten frames of S2 by dimming the recorded brightfield with
+a camera model, detection (DET) fell as follows:</p>
+<table>
+<thead>
+<tr>
+<th>Brightfield mid-plane mean (counts)</th>
+<th><code>pad_mit50</code></th>
+<th><code>pad_mit50_tc0</code></th>
+<th><code>pad_mit50_na</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>about 15,700 (as recorded)</td>
+<td>0.890</td>
+<td>0.950</td>
+<td>0.943</td>
+</tr>
+<tr>
+<td>1,904.5</td>
+<td>0.868</td>
+<td>0.731</td>
+<td>0.909</td>
+</tr>
+<tr>
+<td>517</td>
+<td>0.648</td>
+<td>0.161</td>
+<td>0.849</td>
+</tr>
+</tbody>
+</table>
+<p><code>pad_mit50_na</code> is the 20-frame recipe with one change: half of the training tiles are dimmed by a random factor
+before they are normalised. It costs a little at full light (DET −0.008 [−0.014, −0.002] against <code>pad_mit50_tc0</code>)
+and removes the collapse.</p>
+<p><strong>The camera model.</strong> A tile's recorded counts x become
+<code>offset + gain × Poisson(max(x − offset, 0) × f / gain) + Normal(0, read_noise²)</code>: the light is scaled by f and the
+photon noise that level would have is drawn anew. The three camera values are measurements, and BFS has no default
+for them:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>This camera</th>
+<th>How it was measured</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>offset</code> (dark level, counts)</td>
+<td>101.54</td>
+<td>mean of a dark reference of the same camera (its two channels read 101.99 and 101.10)</td>
+</tr>
+<tr>
+<td><code>gain</code> (counts per electron)</td>
+<td>4.41</td>
+<td>photon-transfer fit: temporal variance against mean over flat background patches of the brightfield; median of 10 runs, range 4.16 to 4.49</td>
+</tr>
+<tr>
+<td><code>read_noise</code> (counts)</td>
+<td>2.12</td>
+<td>spatial standard deviation of single dark frames (2.46 and 1.78); an upper bound</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Held-out copies.</strong> With dimmed tiles in training, the plain held-out loss no longer says which epoch is best at
+the light levels that matter. The checkpoint was therefore selected on the mean of the held-out loss and the loss
+on two dimmed copies of the same six frames, built with the same command:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="nv">CAM</span><span class="o">=</span><span class="m">101</span>.54258019832538,4.41,2.119325148565795
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>heldout_s0_D1<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S0</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">4</span>,22,59,70,82,92<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span><span class="w"> </span>--dim-to-mean<span class="w"> </span><span class="m">1904</span>.5<span class="w"> </span>--camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span>--dim-seed<span class="w"> </span><span class="m">20261130</span>,1
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>plate_8245<span class="w"> </span>heldout_s0_D2<span class="w"> </span>--scene<span class="w"> </span><span class="nv">$S0</span><span class="w"> </span>--timepoints<span class="w"> </span><span class="m">4</span>,22,59,70,82,92<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="w">  </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--fl-source<span class="w"> </span><span class="nv">$FL</span><span class="w"> </span>--dim-to-mean<span class="w"> </span><span class="m">517</span><span class="w"> </span>--camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span>--dim-seed<span class="w"> </span><span class="m">20261130</span>,2
+</code></pre></div>
+<p><code>--dim-to-mean</code> is the mid-plane mean each frame is brought to; choose the levels of the plates the model has to
+work on. The dimming is applied to the recorded stack, before the z resampling.</p>
+<p>Training adds these flags to the 20-frame command (and the run saved a snapshot every 2 epochs):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="w">  </span>--model-name<span class="w"> </span>pad_mit50_na<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span>--noise-aug<span class="w"> </span>True<span class="w"> </span>--noise-aug-prob<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--noise-aug-f-range<span class="w"> </span><span class="m">0</span>.025,1.0<span class="w"> </span>--noise-aug-camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span>--noise-aug-native-dirs<span class="w"> </span>plate_8245/preprocessed/Raw_Crop/<span class="nv">$S1</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span>--holdout-copy-dirs<span class="w"> </span>heldout_s0_D1,heldout_s0_D2<span class="w"> </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">2</span>
+</code></pre></div>
+<p><code>--noise-aug-native-dirs</code> names the folder that holds each training frame's brightfield as recorded, under the
+same file name. The trainer checks that every training input is exactly that stack resampled, and dims the
+recorded planes under each tile before resampling them, so the added noise has the plane-to-plane correlation a
+real dim stack has after resampling. It needs tile sampling and temporal context 0.</p>
+<p>The run kept epoch 50 of 60: mean loss 0.39071 (as recorded 0.37093, dimmed copies 0.38938 and 0.41183). The
+per-epoch table is <code>holdout_copies_loss.csv</code>.</p>
+<p>Two limits. The table above tests the model on the noise model it was trained with, so it shows the augmentation
+does what it is meant to. On the real dim plate 3500008295 the pooled TRA of <code>pad_mit50_na</code> was 0.3637, between
+<code>pad_mit50</code> (0.3017) and <code>pad_mit50_tc0</code> (0.3760): there it did not beat the plain 20-frame fine-tune.</p>
+<h3 id="averaged-weights-ema-decay">Averaged weights — <code>--ema-decay</code><a class="headerlink" href="#averaged-weights-ema-decay" title="Permanent link">&para;</a></h3>
+<p><code>--ema-decay d</code> keeps a second copy of the model that follows the trained weights slowly
+(<code>average ← d × average + (1 − d) × weights</code> after every optimizer step). The held-out loss, the checkpoint
+selection, the epoch snapshots and the saved checkpoint all use the average; the trained weights' own held-out loss
+is written beside it in <code>ema_heldout_loss.csv</code>.</p>
+<p><code>nae</code> is <a href="#mitotic-sweep-exact-recipes"><code>mc_c50</code>'s command</a> with simulated dim light and this average added. <code>mc_c50</code> was
+trained before padded centred crops existed, hence <code>--mitotic-center-pad False</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="w">  </span>--model-name<span class="w"> </span>nae<span class="w"> </span>--mitotic-center-pad<span class="w"> </span>False<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span>--include-stems<span class="w"> </span><span class="s2">"&lt;the 15 training stems&gt;;&lt;the 4 held-out stems&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">  </span>--noise-aug<span class="w"> </span>True<span class="w"> </span>--noise-aug-prob<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--noise-aug-f-range<span class="w"> </span><span class="m">0</span>.025,1.0<span class="w"> </span>--noise-aug-camera<span class="w"> </span><span class="nv">$CAM</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">  </span>--noise-aug-native-dirs<span class="w"> </span><span class="s2">"&lt;the Raw_Crop folder of each of the 19 stacks, comma-separated&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">  </span>--ema-decay<span class="w"> </span><span class="m">0</span>.9994456359721023
+</code></pre></div>
+<p>The decay is 0.5^(8/10000): a half-life of 10,000 training crops, 1,250 steps at batch 8. The run kept epoch 100 of
+100 (averaged-weight held-out loss 0.60632, trained weights 0.60631).</p>
+<p>On 16 positions of plate 3500008847 that no model had seen, <code>nae</code> scored <strong>below</strong> <code>mc_c50</code>: AP@0.5 difference
+−0.034 [−0.059, −0.009]. Nothing measured so far favours the average for this model; the flag is here so the run
+can be repeated, and for training runs whose held-out loss is noisy from epoch to epoch.</p>
+<h3 id="test-time-augmentation-lf_tta">Test-time augmentation — <code>lf_tta</code><a class="headerlink" href="#test-time-augmentation-lf_tta" title="Permanent link">&para;</a></h3>
+<p>Setting <code>lf_tta</code> to <code>d4_xy</code> (Preprocessing → Label-Free → Test-time augmentation in the app) predicts each stack
+under the 8 flips and 90-degree rotations of the Y/X plane, maps each prediction back and averages them. z is never
+flipped. It costs 8 predictions per stack, and needs a patch that is square in Y and X (64 × 160 × 160, the patch of
+every model here, is). As with any label-free setting, a prediction that already exists is reused: remove it to
+predict again after changing the mode.</p>
+<p>On the same 16 positions it lowered AP@0.5 for <code>mc_c50</code> (−0.025 [−0.043, −0.008]) and did not change it for <code>nae</code>
+(+0.006 [−0.019, +0.036]). The default is <code>none</code>.</p>
+<h3 id="what-was-re-run-with-the-released-code">What was re-run with the released code<a class="headerlink" href="#what-was-re-run-with-the-released-code" title="Permanent link">&para;</a></h3>
+<p>The four trainings above were not repeated with the BFS release that added <code>bfs make_labelfree_project</code>,
+<code>--noise-aug</code>, <code>--holdout-copy-dirs</code>, <code>--ema-decay</code> and <code>lf_tta</code>. They ran on the code those options were developed
+in. What was checked instead, against that code and the original data:</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The held-out project (six frames), rebuilt with <code>bfs make_labelfree_project</code></td>
+<td>all 24 stacks byte-identical to the original; the settings file differs in one row, the recomputed <code>anisotropy_ratio</code></td>
+</tr>
+<tr>
+<td>The two dimmed held-out copies</td>
+<td>all 12 dimmed stacks byte-identical</td>
+</tr>
+<tr>
+<td>Gold masks and division table of the 20 training frames, rebuilt from the tracked folder</td>
+<td>the same voxels in every frame, up to how nuclei are numbered (336 to 393 nuclei a frame), and the same 340 division objects</td>
+</tr>
+<tr>
+<td>The four recorded command lines</td>
+<td>each builds the same training request, field for field</td>
+</tr>
+<tr>
+<td>Two epochs on one training frame with noise augmentation and held-out copies, and with noise augmentation and averaged weights</td>
+<td>saved checkpoint bit-identical to the original code's</td>
+</tr>
+<tr>
+<td>Two epochs on three training frames with every new option off</td>
+<td>bit-identical to the release before</td>
+</tr>
+<tr>
+<td>One stack predicted with <code>n_l1gb_nogate</code>, with <code>lf_tta</code> <code>none</code> and <code>d4_xy</code></td>
+<td>both bit-identical to the original outputs</td>
+</tr>
+</tbody>
+</table>
+<p>One deliberate difference: with <code>--ema-decay</code>, epoch snapshots now hold the averaged weights (in the original runs
+they held the trained weights; no result above used a snapshot).</p>
 <h2 id="mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: <code>cellprob_threshold</code><a class="headerlink" href="#mask-size-vs-volumetric-accuracy-cellprob_threshold" title="Permanent link">&para;</a></h2>
 <p>Cellpose's <code>cellprob_threshold</code> is a clean, monotonic size dial on the predicted masks — higher
 shrinks, lower grows. Swept on the best nuclei model, re-segmenting the SAME saved uint16
@@ -7052,7 +7490,7 @@ result in <a href="../labelfree-finetune-cell/#what-we-measured-for-cell-final_l
 <h3 id="pin-the-holdout-or-your-sweep-is-uninterpretable">Pin the holdout, or your sweep is uninterpretable<a class="headerlink" href="#pin-the-holdout-or-your-sweep-is-uninterpretable" title="Permanent link">&para;</a></h3>
 <p><code>--test-split 0.2</code> draws a <em>random</em> split. <code>--seed</code> makes it reproducible <strong>only for a fixed input set</strong> — add or remove one stack and the split re-rolls, silently. That is exactly what happened between the two generations above: the held-out volumes changed, and each generation's holdout volumes were in the <em>other</em> generation's training set, so no direct comparison was possible in either direction.</p>
 <p>For any multi-run comparison, name the holdout explicitly:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>--holdout-stems<span class="w"> </span><span class="s2">"004_..._B2_4_S0_T0001,3500008816_..._B2_1_S0_T0001"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>--holdout-stems<span class="w"> </span><span class="s2">"004_..._B2_4_S0_T0001,3500008816_..._B2_1_S0_T0001"</span>
 </code></pre></div>
 <p>Every run in the sweep then reports on the same volumes and the numbers mean something. <code>training_set.csv</code> in each output dir records the split that was actually used — <strong>diff it across runs before you trust a comparison table.</strong></p>
 <h3 id="the-low-cnr-crop-gate-cnr-gate-now-on-by-default">The low-CNR crop gate (<code>--cnr-gate</code>) — now on by default<a class="headerlink" href="#the-low-cnr-crop-gate-cnr-gate-now-on-by-default" title="Permanent link">&para;</a></h3>
@@ -7167,18 +7605,18 @@ result in <a href="../labelfree-finetune-cell/#what-we-measured-for-cell-final_l
 <p>We tried hard to make an SSIM term work and it <strong>diverged at essentially every setting</strong>: weights 0.25/0.5 blew up immediately; weight 0.05 looked stable for ~8 epochs then <strong>diverged late</strong> (Pearson collapsed 0.78→0.47, AP@0.5→0.0); lowering the LR, turning off oversampling, gradient clipping, and a 0→target <strong>weight warmup</strong> each only <em>delayed</em> the blow-up. The instability is real: the SSIM gradient destabilizes the optimizer as the LR warms up, and oversampled high-contrast tiles make it worse. <strong>Default to <code>l1_grad</code> for an edge-aware loss.</strong> If you must use <code>l1_msssim</code>, use <code>--msssim-weight 0.05 --msssim-warmup-epochs 1.0</code>, a reduced <code>--lr-peak</code> (~6e-5), <code>--grad-clip-norm 1.0</code>, and <strong>watch the per-epoch loss like a hawk</strong> — kill it the moment <code>train_loss</code> climbs two epochs in a row.</p>
 <h2 id="train-it-raw-vs-preprocessed">Train it — raw vs preprocessed<a class="headerlink" href="#train-it-raw-vs-preprocessed" title="Permanent link">&para;</a></h2>
 <p>Run two fine-tunes from the same ANM checkpoint, one per fluorescence source, on separate GPUs:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># (A) Target = raw fluorescence — the model must learn z-attenuation itself</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_raw<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="c1"># (B) Target = preprocessed fluorescence — z-attenuation already corrected upstream</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_prep<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># (A) Target = raw fluorescence — the model must learn z-attenuation itself</span>
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_raw<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+<a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="c1"># (B) Target = preprocessed fluorescence — z-attenuation already corrected upstream</span>
+<a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_prep<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span>
 </code></pre></div>
 <p><strong>Why two runs?</strong> Fluorescent nuclei dim with depth (z-attenuation). Run (A) asks the predictor to reproduce that falloff directly from brightfield — an end-to-end model. Run (B) trains against fluorescence whose attenuation was already corrected by preprocessing, so the predictor learns a flat-in-z target and the correction stays a preprocessing concern. Comparing the two <code>eval_metrics.csv</code> tables tells you <strong>whether z-attenuation is a training-data property or a preprocessing-pipeline property</strong> for your microscope.</p>
 <p><strong>From scratch</strong> (ignore ANM, random init) — only with a large dataset; a ~20-volume fine-tune from <code>--init scratch</code> underfits badly:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>scratch<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_scratch<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>scratch<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_scratch<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
 </code></pre></div>
 <h2 id="training-stability-avoiding-divergence">Training stability &amp; avoiding divergence<a class="headerlink" href="#training-stability-avoiding-divergence" title="Permanent link">&para;</a></h2>
 <p>The per-epoch line <code>epoch N/M train_loss=… test_loss=… lr=…</code> is streamed live — <strong>watch it</strong>.</p>
@@ -7191,9 +7629,9 @@ result in <a href="../labelfree-finetune-cell/#what-we-measured-for-cell-final_l
 <h2 id="sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining: the <code>out_max_percentile</code> lever<a class="headerlink" href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever" title="Permanent link">&para;</a></h2>
 <p>Before Cellpose, the float prediction is contrast-stretched to uint16: values below the modal noise floor → 0, <strong>values at/above the <code>out_max_percentile</code>-th percentile → 65535</strong>. With the default <code>99</code>, the brightest <strong>top 1%</strong> of voxels saturate to max — i.e. the nucleus cores flatten and their internal intensity gradient is thrown away. (Confirmed empirically: exactly 1.00% of voxels sit at 65535.)</p>
 <p>Because the <strong>boundary</strong> is set by the falloff between the floor and the white-point, raising the white-point keeps more of that gradient:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># re-run only the seg-eval at a higher white-point (no retraining)</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.5<span class="w">   </span><span class="c1"># only top 0.5% saturate</span>
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.9<span class="w">   </span><span class="c1"># only top 0.1% saturate</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="c1"># re-run only the seg-eval at a higher white-point (no retraining)</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.5<span class="w">   </span><span class="c1"># only top 0.5% saturate</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.9<span class="w">   </span><span class="c1"># only top 0.1% saturate</span>
 </code></pre></div>
 <p>This is a <strong>free, no-retrain knob</strong> — sweep it on your held-out volumes before reaching for a fancier loss.</p>
 <p><strong>Measured on nuclei</strong> (<code>n_l1gb_nogate_epoch090</code>, the <a href="#best-result">best result</a>, re-scored with
@@ -7361,6 +7799,7 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
 <li><strong>Run the raw-vs-preprocessed pair</strong> to decide where z-attenuation lives for <em>your</em> optics.</li>
 <li><strong>Re-score <code>--seg-eval-out-max-percentile</code> on your own holdout.</strong> On cell the measured optimum is 97 (+7.9% AP@0.75 vs 99.5) and the curve falls monotonically above it; on nuclei it is 99.5 and the curve is flat from 99 up (<a href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever">table</a>). The two compartments disagree, so a new plate needs its own re-score — it is free.</li>
 <li><strong>Deploy</strong> the winner (next section), then validate on a fresh scene.</li>
+<li><strong>A time-lapse plate</strong> with a labelled position: build the training project from its tracks and fine-tune on it (<a href="#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">the 2026-11 models</a>).</li>
 </ol>
 <h2 id="deploy">Deploy<a class="headerlink" href="#deploy" title="Permanent link">&para;</a></h2>
 <p>Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/&lt;model_name&gt;_epoch&lt;NNN&gt;.ckpt</code>). The checkpoint embeds its own architecture (<code>hyper_parameters.backbone</code>), so it loads <strong>without</strong> the sibling <code>config.yaml</code> — you can copy the single <code>.ckpt</code> elsewhere and it still works. For an older checkpoint lacking it, the <strong>inference</strong> path derives the architecture from weight shapes (which cannot recover <code>strides</code>, so keep the <code>config.yaml</code> alongside), while <strong>fine-tuning</strong> from it (<code>--init &lt;ckpt&gt;</code>) refuses outright — <code>read_checkpoint_arch</code> raises, there is no derivation there. The fine-tuned model predicts nuclei from brightfield exactly like the bundled ANM, feeding straight into segmentation. See <a href="../zeiss-20x-labelfree-epithelium/"><code>zeiss-20x-labelfree-epithelium</code></a> for a downstream label-free segmentation recipe.</p>

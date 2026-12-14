@@ -1002,6 +1002,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#making-the-mitotic-cell-visible-the-2026-09-sweep">Making the mitotic cell visible — the 2026-09 sweep</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: cellprob_threshold</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters</a>
@@ -1411,7 +1413,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    <li class="toctree-l3"><a class="reference internal" href="#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select-bfs-make_labelfree_project">Label-free models (bfs train_labelfree, bfs train_labelfree_select, bfs make_labelfree_project)</a>
     </li>
         </ul>
     </li>
@@ -1692,6 +1694,28 @@
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#where-the-ceiling-is-50-condensed-chromatin-examples">Where the ceiling is: ~50 condensed-chromatin examples</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#the-exact-recipes">The exact recipes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-1-process-and-track-the-labelled-position">Step 1 — process and track the labelled position</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-2-build-the-training-projects-bfs-make_labelfree_project">Step 2 — build the training projects (bfs make_labelfree_project)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-3-train">Step 3 — train</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-4-deploy">Step 4 — deploy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-the-frames-buy">What the frames buy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — --noise-aug and --holdout-copy-dirs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#averaged-weights-ema-decay">Averaged weights — --ema-decay</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#test-time-augmentation-lf_tta">Test-time augmentation — lf_tta</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-was-re-run-with-the-released-code">What was re-run with the released code</a>
     </li>
         </ul>
     </li>
@@ -4004,7 +4028,7 @@
 </tr>
 <tr>
 <td>Training</td>
-<td><code>train</code>, <code>train_sweep</code> (Cellpose), <code>make_train_crops</code>, <code>review_train_crops</code>, <code>stage_train_crops</code> (curate fine-tuning crops), <code>train_labelfree</code>, <code>train_labelfree_select</code> (label-free), <code>examples prepare/dry_run</code></td>
+<td><code>train</code>, <code>train_sweep</code> (Cellpose), <code>make_train_crops</code>, <code>review_train_crops</code>, <code>stage_train_crops</code> (curate fine-tuning crops), <code>make_labelfree_project</code>, <code>train_labelfree</code>, <code>train_labelfree_select</code> (label-free), <code>examples prepare/dry_run</code></td>
 </tr>
 <tr>
 <td>Acquisition and intensity checks</td>
@@ -4367,7 +4391,7 @@ applied last. Two nuclei-channel spellings that name different channels are an e
 <a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="w">  </span>--gpu-devices<span class="w"> </span><span class="m">0</span>,1,2,3<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="w">  </span>--output-dir<span class="w"> </span>/analysis/finetune
 </code></pre></div>
-<h3 id="label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (<code>bfs train_labelfree</code>, <code>bfs train_labelfree_select</code>)<a class="headerlink" href="#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select" title="Permanent link">&para;</a></h3>
+<h3 id="label-free-models-bfs-train_labelfree-bfs-train_labelfree_select-bfs-make_labelfree_project">Label-free models (<code>bfs train_labelfree</code>, <code>bfs train_labelfree_select</code>, <code>bfs make_labelfree_project</code>)<a class="headerlink" href="#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select-bfs-make_labelfree_project" title="Permanent link">&para;</a></h3>
 <p><code>bfs train_labelfree</code> trains or fine-tunes a brightfield-to-fluorescence model. In project mode
 (<code>--project-dirs</code> and/or <code>--training-csv</code>) the brightfield input and the <code>--compartment</code> target
 (<code>nuclei</code> or <code>cell</code>) are read from each project's <code>processing_parameters.csv</code>; <code>--fl-source</code> picks the
@@ -4379,18 +4403,52 @@ of the same scene (the edge frame repeats at the first and last timepoint). Ever
 neighbouring timepoints in its brightfield folder, and a single-frame <code>--init</code> checkpoint is widened
 with zero weights on the new frames, so training starts from exactly the single-frame model. The
 checkpoint records k, and preprocessing refuses to run it unless <code>lf_temporal_context</code> is the same k.</p>
+<p><code>bfs make_labelfree_project &lt;source_project&gt; &lt;output_project&gt;</code> writes a training project from one position
+of a preprocessed time-lapse project. <code>--model-voxel-z-um</code> resamples the brightfield and the target along z
+to the spacing the model was trained at (predict with <code>lf_model_voxel_z_um</code> set to the same value).
+<code>--tracks-dir</code> (the position's tracked folder) turns the tracked masks into gold masks and every division into
+rows of <code>classifier_predictions/track_divisions/predictions.csv</code>, which <code>--oversample-fraction</code> and
+<code>--mitotic-centered-fraction</code> read. <code>--dim-to-mean</code> with <code>--camera offset,gain,read_noise</code> writes a copy
+whose brightfield is dimmed with a camera model.</p>
+<p>Three options follow from it. All are off by default.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--noise-aug True</code></td>
+<td>Dims each training tile with probability <code>--noise-aug-prob</code> by a factor drawn log-uniformly from <code>--noise-aug-f-range</code>, on the recorded camera counts. Needs <code>--noise-aug-camera offset,gain,read_noise</code> (measured on your camera; there is no default) and <code>--noise-aug-native-dirs</code> (the folders holding each training frame's recorded brightfield, checked against the training input). Tile sampling and temporal context 0 only.</td>
+</tr>
+<tr>
+<td><code>--holdout-copy-dirs a,b</code></td>
+<td>Selects the checkpoint on the mean of the held-out loss and the loss on each copy of the held-out frames (for example dimmed copies from <code>make_labelfree_project</code>). Writes <code>holdout_copies_loss.csv</code>.</td>
+</tr>
+<tr>
+<td><code>--ema-decay d</code></td>
+<td>Keeps an exponential moving average of the weights, updated after every optimizer step. The held-out loss, the checkpoint selection, the epoch snapshots and the saved checkpoint use the averaged weights; the raw weights' held-out loss is written beside it in <code>ema_heldout_loss.csv</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>At prediction, the <code>lf_tta</code> setting (<code>none</code> or <code>d4_xy</code>) averages the prediction over the 8 flips and
+90-degree rotations of the Y/X plane, at 8 times the prediction time.</p>
 <p><code>bfs train_labelfree_select</code> fine-tunes each checkpoint in <code>--ckpts</code> (plus a from-scratch model unless
 <code>--include-scratch=False</code>) on the same data and split, spreads the runs over <code>--gpu-devices</code>, and ranks
 them by held-out quality (<code>--criterion</code>, default <code>pearson</code>) in
 <code>&lt;output_dir&gt;/training/&lt;model_name&gt;_selection/model_selection.csv</code>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span>/data/plates/P1,/data/plates/P2<span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span>--init<span class="w"> </span>/zoo/nuclei/anm.ckpt<span class="w"> </span>--output-dir<span class="w"> </span>/analysis/lf<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>bfs<span class="w"> </span>train_labelfree_select<span class="w"> </span>--project-dirs<span class="w"> </span>/data/plates/P1<span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span>--ckpts<span class="w"> </span>/zoo/cell/acm_v2.ckpt,/zoo/cell/acm_v3.ckpt<span class="w"> </span>--gpu-devices<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span>--output-dir<span class="w"> </span>/analysis/lf
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>bfs<span class="w"> </span>make_labelfree_project<span class="w"> </span>/data/plates/P3<span class="w"> </span>/analysis/lf_p3_s1<span class="w"> </span>--scene<span class="w"> </span>P3_S1<span class="w"> </span>--model-voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span>--tracks-dir<span class="w"> </span>/data/plates/P3/tracked/BROffsetCorrected_AttenuationCorrected_Denoised_Crop_3d_flows_tracked/P3_S1
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>bfs<span class="w"> </span>train_labelfree_select<span class="w"> </span>--project-dirs<span class="w"> </span>/data/plates/P1<span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">  </span>--ckpts<span class="w"> </span>/zoo/cell/acm_v2.ckpt,/zoo/cell/acm_v3.ckpt<span class="w"> </span>--gpu-devices<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span>--output-dir<span class="w"> </span>/analysis/lf
 </code></pre></div>
 <p>Both commands take many more flags (loss, augmentation, sampling, evaluation); <code>bfs train_labelfree --help</code>
 lists them, and <a href="../workflows/training/labelfree-finetune-nuclei/">Label-free fine-tuning (nuclei)</a> walks
-through a full run.</p>
+through a full run, including a <a href="../workflows/training/labelfree-finetune-nuclei/#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">time-lapse plate</a>.</p>
 <hr />
 <h2 id="full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args<a class="headerlink" href="#full-single-file-pipeline-from-cli-args" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>

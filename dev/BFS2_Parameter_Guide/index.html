@@ -1002,6 +1002,8 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#making-the-mitotic-cell-visible-the-2026-09-sweep">Making the mitotic cell visible — the 2026-09 sweep</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: cellprob_threshold</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters</a>
@@ -1411,7 +1413,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select">Label-free models (bfs train_labelfree, bfs train_labelfree_select)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../cli/#label-free-models-bfs-train_labelfree-bfs-train_labelfree_select-bfs-make_labelfree_project">Label-free models (bfs train_labelfree, bfs train_labelfree_select, bfs make_labelfree_project)</a>
     </li>
         </ul>
     </li>
@@ -1692,6 +1694,28 @@
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#where-the-ceiling-is-50-condensed-chromatin-examples">Where the ceiling is: ~50 condensed-chromatin examples</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#the-exact-recipes">The exact recipes</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate — the 2026-11 models</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-1-process-and-track-the-labelled-position">Step 1 — process and track the labelled position</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-2-build-the-training-projects-bfs-make_labelfree_project">Step 2 — build the training projects (bfs make_labelfree_project)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-3-train">Step 3 — train</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#step-4-deploy">Step 4 — deploy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-the-frames-buy">What the frames buy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — --noise-aug and --holdout-copy-dirs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#averaged-weights-ema-decay">Averaged weights — --ema-decay</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#test-time-augmentation-lf_tta">Test-time augmentation — lf_tta</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../workflows/training/labelfree-finetune-nuclei/#what-was-re-run-with-the-released-code">What was re-run with the released code</a>
     </li>
         </ul>
     </li>
@@ -4073,7 +4097,7 @@ missing, the run logs what is missing and tracks without the filter (no second p
 profile does not turn the bead filter on; the AICS61 recipe does, because that sample has beads.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>899</strong> — io: 22, preprocessing: 95, denoise: 71, segment: 236, track: 114, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1</em></p>
+<p><em>Total parameters: <strong>900</strong> — io: 22, preprocessing: 96, denoise: 71, segment: 236, track: 114, features: 102, analytics: 3, visualization: 69, classification: 34, debug: 3, general: 1, load_data: 36, metadata: 7, pipeline: 15, plugins: 1, postprocess: 50, profiling: 18, qc: 21, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>22 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -4198,7 +4222,7 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 </tbody>
 </table>
 <h2 id="preprocessing">Preprocessing<a class="headerlink" href="#preprocessing" title="Permanent link">&para;</a></h2>
-<p><em>95 parameter(s) in stage <code>preprocessing</code>.</em></p>
+<p><em>96 parameter(s) in stage <code>preprocessing</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4552,6 +4576,11 @@ profile does not turn the bead filter on; the AICS61 recipe does, because that s
 <td><code>lf_temporal_context</code></td>
 <td><code>0</code></td>
 <td>Brightfield frames the label-free model takes on each side of a timepoint (k): the model sees t-k..t+k of the same scene as input channels, the edge frame repeated at the first and last timepoint. Must equal the checkpoint's (bfs train_labelfree --temporal-context); a mismatch is refused. 0 = the frame alone</td>
+</tr>
+<tr>
+<td><code>lf_tta</code></td>
+<td><code>none</code></td>
+<td>Label-free test-time augmentation: none, or d4_xy = predict under the 8 in-plane dihedral transforms (rot90 x flip in Y/X, no z flip), map each prediction back and average them (8x the prediction time; needs a patch that is square in Y and X). As with every label-free setting, a prediction that already exists is reused: remove it to predict again after changing the mode</td>
 </tr>
 <tr>
 <td><code>lf_roi_size</code></td>
