@@ -181,6 +181,9 @@ bfs<span class="w"> </span>examples<span class="w"> </span>dry-run<span class="w
 <p>The checkpoint determines the model architecture and default ROI when <code>--roi-size</code> is omitted. Do not pass the literal string <code>from-checkpoint</code> as a size. Confirm GPU memory use on the first training run before increasing batch size or concurrency.</p>
 <p><a id="best-result"></a></p>
 <h2 id="best-result-n_l1gb_nogate">Best result — <code>n_l1gb_nogate</code></h2>
+<blockquote>
+<p><strong>Which recipe for which data.</strong> "Best" here means the best arm of the 2026-08 loss sweep, on single-timepoint stacks. Later sections add recipes for other cases (mitotic nuclei, another plate, a time-lapse plate); <a href="#which-recipe-to-start-from">Which recipe to start from</a> lists them.</p>
+</blockquote>
 <p>The winning nuclei arm of the 2026-08 sweep. Every number below is from its own
 <code>training_report.json</code> / <code>accuracy_vs_iou.csv</code>, scored on a <strong>pinned 4-volume holdout</strong> at
 <code>--seg-eval-out-max-percentile 99.5</code>.</p>
@@ -526,6 +529,45 @@ objects.</p>
 <li>Multiple <code>--project-dirs</code> are pooled, then split by <code>--test-split</code> (<code>--seed</code> makes the held-out set deterministic).</li>
 </ul>
 <h2 id="quick-start-the-recommended-recipe">Quick start — the recommended recipe</h2>
+<p><a id="which-recipe-to-start-from"></a></p>
+<p><strong>Which recipe to start from.</strong> The command below is a starting configuration for single-timepoint stacks of a dataset you do not know yet, with the CNR gate and early stopping on. None of the models in this table was trained with it:</p>
+<table>
+<thead>
+<tr>
+<th>Your data</th>
+<th>Recipe</th>
+<th><code>--init</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Single-timepoint stacks, a first run on an unknown dataset</td>
+<td>the command below</td>
+<td>a base checkpoint</td>
+</tr>
+<tr>
+<td>Single-timepoint stacks, to repeat the published model <code>n_l1gb_nogate</code></td>
+<td><a href="#train-the-published-model">Train the published model</a></td>
+<td>the base checkpoint <code>epoch_590.ckpt</code></td>
+</tr>
+<tr>
+<td>Single-timepoint stacks where mitotic nuclei have to be drawn well</td>
+<td><code>mc_c50</code>, mitotic-centred crops: <a href="#mitotic-sweep-exact-recipes">the exact recipes</a></td>
+<td>the base checkpoint <code>epoch_590.ckpt</code></td>
+</tr>
+<tr>
+<td>Another plate of single timepoints</td>
+<td><code>pad_mit50</code>, the same with padded centred crops: <a href="#lever-1b-padding-and-shallow-centring-the-caax-plate">Lever 1b</a></td>
+<td><code>mc_c50</code></td>
+</tr>
+<tr>
+<td>A time-lapse plate with one H2B-labelled, tracked position</td>
+<td><a href="#fine-tuning-to-a-time-lapse-plate-the-2026-11-models">Fine-tuning to a time-lapse plate</a>: 20 or 100 frames of that position, the checkpoint chosen on a second position</td>
+<td><code>pad_mit50</code></td>
+</tr>
+</tbody>
+</table>
+<p>The time-lapse recipe turns the CNR gate, the segmentation evaluation and early stopping off and selects the checkpoint on held-out frames of another position, so do not carry the flags of the command below over to it.</p>
 <p>This is the configuration we converged on (stable, reproduces baseline quality). It writes train + an instance-level seg-eval in one run:</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span><span class="se">\</span>
@@ -2214,7 +2256,11 @@ gradient and that is exactly the lever that moved.</p>
 <p>The one that moved (Nikon set, <code>mc_c50</code>). <code>--holdout-stems</code> pins the 4-stack test set;
 <code>--cnr-gate False --early-stop-patience 0</code> are <strong>required</strong> — both default on, and the trainer's
 own <code>recipe.md</code> omitted them (and every mitotic flag) until this sweep, so a <code>recipe.md</code> written by
-an older build replays a <em>different</em> run:</p>
+an older build replays a <em>different</em> run. <code>--mitotic-center-pad False</code> is required for the same
+reason: <code>mc_c50</code> was trained on 2026-08-31, the day before padded centred crops existed, when a
+centred crop that would overhang the volume was clamped back inside it. Padding has been the
+default since (<a href="#lever-1b-padding-and-shallow-centring-the-caax-plate">Lever 1b</a>), so without the
+flag a current build pads those crops and trains a different run:</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--project-dirs<span class="w"> </span>/mnt/f/no_batch_norm_trainingset<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--init<span class="w"> </span>models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt<span class="w"> </span><span class="se">\</span>
@@ -2229,7 +2275,7 @@ an older build replays a <em>different</em> run:</p>
 <span class="w">  </span>--loss<span class="w"> </span>l1grad_boundary<span class="w"> </span>--grad-weight<span class="w"> </span><span class="m">1</span>.5<span class="w"> </span>--grad-z-weight<span class="w"> </span><span class="m">1</span>.5<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--boundary-weight-alpha<span class="w"> </span><span class="m">3</span>.0<span class="w"> </span>--boundary-weight-sigma<span class="w"> </span><span class="m">2</span>.0<span class="w"> </span>--grad-clip-norm<span class="w"> </span><span class="m">1</span>.0<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--oversample-fraction<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--predictions-csv<span class="w"> </span>/mnt/f/no_batch_norm_trainingset/classification/predictions.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--mitotic-centered-fraction<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--mitotic-center-jitter<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--mitotic-centered-fraction<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span>--mitotic-center-jitter<span class="w"> </span><span class="m">8</span><span class="w"> </span>--mitotic-center-pad<span class="w"> </span>False<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--holdout-stems<span class="w"> </span><span class="s2">"002_3500008807_20260616_B2-2_S0_T0001,002_3500008817_20260622_B2_2_S0_T0001,004_3500008811_20260623_B2_4_S0_T0001,3500008816_20260624_B2_1_S0_T0001"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--cnr-gate<span class="w"> </span>False<span class="w"> </span>--tile-cnr-gate<span class="w"> </span>False<span class="w"> </span>--early-stop-patience<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">20</span><span class="w"> </span>--eval-every-n-epochs<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
@@ -2505,6 +2551,54 @@ two cautions. That plate's transmitted light is about 25 times dimmer than the t
 against 13,103 counts at the first timepoint), and every model's absolute TRA is low there (pooled 0.3017 for
 <code>pad_mit50</code>, 0.3760, 0.3941). And the fraction of daughters merged just after a division was higher than
 <code>pad_mit50</code>'s on that plate, by 0.0420 and 0.0611.</p>
+<p><a id="temporal-context-result"></a></p>
+<h3 id="neighbouring-frames-as-input-temporal-context-1-did-not-help">Neighbouring frames as input — <code>--temporal-context 1</code> did not help</h3>
+<p><code>--temporal-context 1</code> gives the model the brightfield frames before and after a timepoint as two more input
+channels. The 20-frame recipe was trained both ways: <code>pad_mit50_tc1</code> is the <code>pad_mit50_tc0</code> run with
+<code>--temporal-context 1</code>, from the same base, frames, seed and epochs. On test position S2 neither model is ahead:</p>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th><code>--temporal-context</code></th>
+<th>Kept epoch</th>
+<th>Held-out loss</th>
+<th>TRA</th>
+<th>LNK</th>
+<th>IDF1</th>
+<th>Daughters merged</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pad_mit50_tc0</code></td>
+<td>0</td>
+<td>52 of 60</td>
+<td>0.36761</td>
+<td>0.9433</td>
+<td>0.8750</td>
+<td>0.7439</td>
+<td>0.387</td>
+</tr>
+<tr>
+<td><code>pad_mit50_tc1</code></td>
+<td>1</td>
+<td>52 of 60</td>
+<td>0.36762</td>
+<td>0.9432</td>
+<td>0.8729</td>
+<td>0.7332</td>
+<td>0.378</td>
+</tr>
+</tbody>
+</table>
+<p>"Daughters merged" is the fraction of daughters merged in their first three frames after a division. Its
+difference, context 1 minus context 0, is −0.010 [−0.033, +0.014], and the difference in the daughters' median IoU
+is +0.008 [−0.004, +0.024] (bootstrap over the 110 division events). The gain over <code>pad_mit50</code> (TRA 0.8694) comes
+from fine-tuning on the plate, not from the neighbouring frames, so every model in this section uses context 0.</p>
+<p>Context 1 also has a cost: each timepoint needs its neighbours at training and at prediction, and <code>--noise-aug</code>
+does not work with it. This is one plate, one recipe and k = 1; it says nothing about a larger k or another frame
+interval.</p>
 <h3 id="dim-transmitted-light-noise-aug-and-holdout-copy-dirs">Dim transmitted light — <code>--noise-aug</code> and <code>--holdout-copy-dirs</code></h3>
 <p>A model fine-tuned on a bright plate collapses when the transmitted light is dim, and plates differ: the held-out
 plate above is 25 times dimmer than this one. Simulated on ten frames of S2 by dimming the recorded brightfield with
@@ -2624,10 +2718,69 @@ every model here, is). As with any label-free setting, a prediction that already
 predict again after changing the mode.</p>
 <p>On the same 16 positions it lowered AP@0.5 for <code>mc_c50</code> (−0.025 [−0.043, −0.008]) and did not change it for <code>nae</code>
 (+0.006 [−0.019, +0.036]). The default is <code>none</code>.</p>
+<h3 id="longer-training-and-pooled-plates-did-not-help">Longer training and pooled plates did not help</h3>
+<p>Two more runs that did not beat the model they were meant to improve on:</p>
+<ul>
+<li><strong>Training longer.</strong> The published single-timepoint recipe (<code>n_l1gb_nogate</code>, 100 epochs) was run again for up to
+  300 epochs, with the cosine schedule stretched over them, an evaluation every epoch and early stopping after 20
+  evaluations without improvement (<code>conv_bfs</code>). It stopped at epoch 190 and kept epoch 170, after 11.7 hours against
+  3.7. On 14 test stacks (the 4 held-out stacks of the published example, which also chose each run's epoch, and
+  10 wells of plate 3500008847 that no model had seen) its AP@0.5 was 0.688 against 0.705 for the 100-epoch model:
+  −0.017 [−0.056, +0.022].</li>
+<li><strong>Pooling the plate's frames with the base model's own stacks.</strong> One run continued <code>pad_mit50</code> on its 18 training
+  stacks together with the same 20 frames of S1, for 50 epochs (<code>fix3_lfdiv</code>: 38 stacks, 8,761 crops per epoch, 16.9
+  hours). It kept epoch 40 with a held-out loss of 0.37127 on the same six frames of S0 (<code>pad_mit50_tc0</code>: 0.36761),
+  and on S2 it scored TRA 0.9374, LNK 0.8450 and IDF1 0.6937, against 0.9433, 0.8750 and 0.7439. No interval was
+  computed for these differences. The run does not isolate pooling: it also used an augmentation set that is not in
+  the release, and it saw 438,050 crops in 50 epochs against 307,260 in 60.</li>
+</ul>
 <h3 id="what-was-re-run-with-the-released-code">What was re-run with the released code</h3>
-<p>The four trainings above were not repeated with the BFS release that added <code>bfs make_labelfree_project</code>,
-<code>--noise-aug</code>, <code>--holdout-copy-dirs</code>, <code>--ema-decay</code> and <code>lf_tta</code>. They ran on the code those options were developed
-in. What was checked instead, against that code and the original data:</p>
+<p>The models above were trained on the code these options were developed in, before release 2.45.0 added
+<code>bfs make_labelfree_project</code>, <code>--noise-aug</code>, <code>--holdout-copy-dirs</code>, <code>--ema-decay</code> and <code>lf_tta</code>. One of the four
+trainings, <code>pad_mit50_tc0</code>, has since been repeated twice with the released code. <code>pad_mit50_r2_e1a</code>, <code>pad_mit50_na</code>
+and <code>nae</code> have not been repeated.</p>
+<table>
+<thead>
+<tr>
+<th>Run of the <code>pad_mit50_tc0</code> command</th>
+<th>Training inputs</th>
+<th>Kept epoch</th>
+<th>Lowest held-out loss</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The original (the model in the table at the top of this section)</td>
+<td>the original two projects</td>
+<td>52 of 60</td>
+<td>0.36761</td>
+</tr>
+<tr>
+<td>Repeat 1: the code released as 2.45.0</td>
+<td>the original two projects, unchanged</td>
+<td>52 of 60</td>
+<td>0.36733</td>
+</tr>
+<tr>
+<td>Repeat 2: release 2.45.0, from the raw file</td>
+<td>position S1 preprocessed again from its raw file, then both projects rebuilt with <code>bfs make_labelfree_project</code></td>
+<td>52 of 60</td>
+<td>0.36779</td>
+</tr>
+</tbody>
+</table>
+<p>Both repeats meet the criterion that was fixed before they ran (lowest held-out loss within 0.003 of the
+original's), and the five lowest evaluations are the same five epochs in all three runs. Neither checkpoint is
+bit-identical to the original. No prediction, segmentation or tracking was run with the repeats' checkpoints: every
+score in this section is the original model's.</p>
+<p>Repeat 2 also checks the path from the raw file to the training inputs. All 100 brightfield crops of S1 that it
+rebuilt are byte-identical to the copies kept from the earlier runs, as are the 40 training stacks (20 brightfield,
+20 target) and the 12 held-out stacks at 0.5 µm. The gold masks hold the same voxels in every frame under different
+numbers (the original masks came from an export of the tracks that renumbers them; the command writes the track
+ids), and the division table lists the same 340 objects. The six held-out frames of S0 were rebuilt from the
+original processed project, not from the raw file.</p>
+<p>Before the release, the new commands had been checked against the development code and the original data in short
+runs:</p>
 <table>
 <thead>
 <tr>
@@ -2668,6 +2821,47 @@ in. What was checked instead, against that code and the original data:</p>
 </table>
 <p>One deliberate difference: with <code>--ema-decay</code>, epoch snapshots now hold the averaged weights (in the original runs
 they held the trained weights; no result above used a snapshot).</p>
+<p>Two fixes after 2.45.0 touch the trainer. Neither changes a replay of the commands in this section:</p>
+<ul>
+<li><strong>2.45.1, the <code>l1_msssim</code> warm-up.</strong> With <code>--msssim-warmup-epochs</code>, held-out batches no longer count as warm-up
+  steps (they ended the ramp early, and a held-out loss inside the warm-up was scored with a part-ramped weight), a
+  deep-supervision model no longer moves the ramp on once per output head, and the warm-up is applied when
+  <code>--dice-weight</code> wraps the loss. Only runs that set <code>--msssim-warmup-epochs</code> change; the models here train with
+  <code>l1grad_boundary</code>.</li>
+<li><strong>The release after 2.45.1, <code>--seed</code>.</strong> The weights a run creates itself now follow the seed
+  (<a href="#repeating-a-run-what-to-expect">below</a>). A fine-tune that loads all of its weights from <code>--init</code>, as every
+  model here does, starts from the same weights as before.</li>
+</ul>
+<p><a id="repeating-a-run-what-to-expect"></a></p>
+<h3 id="repeating-a-run-what-to-expect">Repeating a run: what to expect</h3>
+<ul>
+<li><strong>How close a repeat lands.</strong> The two repeats above ended 0.00028 below and 0.00017 above the original's lowest
+  held-out loss, 0.00046 apart from each other, all three at epoch 52. From epoch 16 on, each repeat's held-out loss
+  was within 0.0012 of the original's at every evaluation (23 of them); in the first epochs the runs differ more, by
+  up to 0.0055 at epoch 4. Read a difference of this size between two trainings as the spread between runs, not as
+  the effect of what was changed between them.</li>
+<li><strong>A repeat is not bit-identical.</strong> Neither repeat reproduces the original checkpoint's bytes. The two repeats ran
+  the same trainer code and still differ from each other late in training by about as much as each differs from the
+  original.</li>
+<li><strong>What <code>--seed</code> fixes.</strong> The held-out split when <code>--test-split</code> draws it, the order of the crops, the augmentation
+  and, from the release after 2.45.1, the starting values of the weights the run creates itself: the heads of a
+  <code>--deep-supervision</code> fine-tune, every weight of a model started from scratch, and the critic of an <code>--adv-weight</code>
+  run. Up to 2.45.1 those weights were different on every launch, so two such runs could not be compared with each
+  other or with a control. None of the models in this section uses those options.</li>
+<li><strong>The crop draw depends on how the gold masks number their nuclei.</strong> The mitotic-centred crops (half of each
+  epoch's with <code>--mitotic-centered-fraction 0.5</code>) are drawn by position in a list of the frame's division objects,
+  and that list is in mask-label order. Two sets of masks that hold the same nuclei under different numbers
+  therefore offer the same crops in a different order, and the same seed draws a different sequence from them.
+  Repeat 2 shows the size of it. Its masks carry the track ids where the original's carried the labels of an export,
+  the list was in a different order in 11 of the 20 frames, and its training loss differed from the original's by up
+  to 0.0034 at an epoch, against 0.0008 for repeat 1, which read the original masks. The held-out loss ended inside
+  the same spread.</li>
+<li><strong>Replay from the command, not from an older <code>run.sh</code>.</strong> A <code>run.sh</code> written by release 2.45.1 or earlier leaves
+  out <code>--eval-every-n-epochs</code> when it is 1 and <code>--snapshot-every-n-epochs</code> when it is 0. Replayed, both fall back to
+  their default of 5, and a run evaluated every 5 epochs can keep a different epoch. The 100-frame run
+  (<code>--eval-every-n-epochs 1</code>) is such a case; its command in step 3 is complete. Before replaying a <code>run.sh</code>, check
+  that it carries both flags.</li>
+</ul>
 <h2 id="mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: <code>cellprob_threshold</code></h2>
 <p>Cellpose's <code>cellprob_threshold</code> is a clean, monotonic size dial on the predicted masks — higher
 shrinks, lower grows. Swept on the best nuclei model, re-segmenting the SAME saved uint16
@@ -3888,6 +4082,12 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
         <tbody>
 
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e3b266da99c07ca07c0a7a33fa05d224a31f72e7">e3b266d</a></td>
+            <td class="when">2026-12-10</td>
+            <td>docs(training): bring the label-free time-lapse guide up to date with the retrains and the runs that did not help</td>
+          </tr>
+
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/40fa7cbe04b0a64e2de5f0da0a533aa43ff5bb31">40fa7cb</a></td>
             <td class="when">2026-12-08</td>
             <td>fix(training): make the l1_msssim warm-up as long as it is set, and keep evaluation out of it (#979)</td>
@@ -3981,11 +4181,11 @@ and re-scoring on the float32 output (<code>caax_texture_objects_f32.csv</code>,
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
 
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=40fa7cbe04b0a64e2de5f0da0a533aa43ff5bb31" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=e3b266da99c07ca07c0a7a33fa05d224a31f72e7" target="_blank" rel="noopener">Suggest changes</a>
 
       </div>
 
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/40fa7cbe04b0a64e2de5f0da0a533aa43ff5bb31"><code>40fa7cb</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/e3b266da99c07ca07c0a7a33fa05d224a31f72e7"><code>e3b266d</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
 
     </section>
 
