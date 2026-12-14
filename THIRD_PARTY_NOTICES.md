@@ -5,7 +5,7 @@ Generated: 2026-12-09
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=fe62aedd8c715926ed33120fef5c2a597b35b3f6954f8075b8e7db820072641f options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=7136bdbb9b00df3b19409abdc2ac4f06d445ca594d952ff7d1762a7f1e8b1157 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -73,7 +73,7 @@ release, it will be provided on request.
 - msgpack 1.2.4 — <https://msgpack.org/>
 - multidict 7.2.1 — <https://github.com/aio-libs/multidict>
 - opencv-python-headless 5.1.0.95 — declared as "Apache 2.0" — <https://github.com/opencv/opencv-python>
-- opentelemetry-api 1.45.3 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
+- opentelemetry-api 1.46.1 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
 - propcache 0.5.4 — <https://matrix.to/#/#aio-libs:matrix.org>
 - pyarrow 26.0.1 — <https://arrow.apache.org/>
 - pydeck 0.9.3 — declared as "Apache License 2.0" — <https://github.com/visgl/deck.gl/tree/master/bindings/pydeck>
@@ -18617,7 +18617,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### opentelemetry-api 1.45.3 — licenses/LICENSE
+### opentelemetry-api 1.46.1 — licenses/LICENSE
 
 ```text
                                  Apache License
