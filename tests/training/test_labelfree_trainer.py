@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -1193,3 +1194,216 @@ def test_split_pairs_holdout_partly_unmatched_warns(caplog):
     assert [p.stem for p in test] == ["fov01_t0"]
     assert len(train) == 2
     assert "fov99" in caplog.text
+
+
+# --- weights the trainer creates follow --seed -----------------------------------------------------------------
+
+_TINY_DYNUNET = {
+    "_target_": "monai.networks.nets.DynUNet",
+    "spatial_dims": 3,
+    "in_channels": 1,
+    "out_channels": 1,
+    "strides": [1, 2, 2, 2],
+    "kernel_size": [3, 3, 3, 3],
+    "upsample_kernel_size": [2, 2, 2],
+    "filters": [4, 8, 8, 8],
+    "dropout": 0.0,
+    "res_block": True,
+}
+
+
+def _write_tiny_lf_dataset(root, shape):
+    """Four small (input, target) stacks and a base checkpoint for a CPU fine-tune of a few seconds."""
+    import torch
+
+    from bfs2.training.labelfree_arch import reconstruct_backbone
+
+    data = root / "data"
+    data.mkdir()
+    rng = np.random.default_rng(7)
+    for i in range(4):
+        target = rng.random(shape, dtype=np.float32)
+        tifffile.imwrite(str(data / f"v{i}_input.tif"), 0.5 * target + 0.5 * rng.random(shape, dtype=np.float32))
+        tifffile.imwrite(str(data / f"v{i}_target.tif"), target)
+    gen = torch.Generator().manual_seed(11)
+    weights = {
+        f"backbone.{k}": 0.05 * torch.randn(v.shape, generator=gen) if v.is_floating_point() else v
+        for k, v in reconstruct_backbone(dict(_TINY_DYNUNET)).state_dict().items()
+    }
+    hyper_parameters = {
+        "backbone": dict(_TINY_DYNUNET),
+        "inference_args": {"roi_size": [8, 32, 32], "overlap": 0.25, "sw_batch_size": 2, "mode": "gaussian"},
+        "task_heads": {},
+    }
+    torch.save({"state_dict": weights, "hyper_parameters": hyper_parameters}, str(root / "base.ckpt"))
+    return data, root / "base.ckpt"
+
+
+def _tiny_finetune(root, name, data, base_ckpt, monkeypatch, *, seed, **options):
+    """Fine-tune on the CPU for one epoch; return the weights the backbone was created with and the weights saved."""
+    import torch
+
+    from bfs2.training import labelfree_trainer
+    from bfs2.training.labelfree_arch import reconstruct_backbone
+
+    created = {}
+
+    def spy(cfg):
+        backbone = reconstruct_backbone(cfg)
+        created.update({k: v.detach().clone() for k, v in backbone.state_dict().items()})
+        return backbone
+
+    monkeypatch.setattr(labelfree_trainer, "reconstruct_backbone", spy)
+    request = LabelFreeTrainingRequest(
+        dataset_dirs=[data],
+        base_ckpt=base_ckpt,
+        output_dir=root / name,
+        n_epochs=1,
+        batch_size=2,
+        seed=seed,
+        test_split=0.25,
+        use_gpu=False,
+        use_amp=False,
+        torch_compile=False,
+        channels_last=False,
+        gpu_resident_stacks=False,
+        prefetch=False,
+        cnr_gate=False,
+        seg_eval=False,
+        eval_every_n_epochs=1,
+        snapshot_every_n_epochs=0,
+        early_stop_patience=0,
+        **options,
+    )
+    staging = prepare_lf_staging(request, Path(request.output_dir))
+    outcome = labelfree_trainer.finetune_labelfree(request, staging, Path(request.output_dir))
+    (checkpoint,) = Path(outcome.model_path).glob("*.ckpt")
+    saved = torch.load(str(checkpoint), map_location="cpu", weights_only=True)["state_dict"]
+    return created, saved
+
+
+def _same_weights(a, b):
+    import torch
+
+    return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+
+
+@pytest.mark.unit
+def test_seeded_new_weights_repeats_for_a_seed_and_puts_the_global_stream_back():
+    """A module created inside the block gets its weights from the seed; draws after the block are as without it."""
+    torch = pytest.importorskip("torch")
+    from bfs2.training.labelfree_trainer import _seeded_new_weights
+
+    def conv(seed):
+        with _seeded_new_weights(seed):
+            return torch.nn.Conv3d(1, 2, 3).weight.detach().clone()
+
+    assert torch.equal(conv(5), conv(5))
+    assert not torch.equal(conv(5), conv(6))
+
+    state = torch.get_rng_state()
+    try:
+        torch.manual_seed(1)
+        expected = torch.rand(4)
+        torch.manual_seed(1)
+        conv(5)
+        assert torch.equal(torch.rand(4), expected)
+        torch.manual_seed(1)
+        with pytest.raises(RuntimeError, match="stop"), _seeded_new_weights(5):
+            raise RuntimeError("stop")
+        assert torch.equal(torch.rand(4), expected)
+    finally:
+        torch.set_rng_state(state)
+
+
+@pytest.mark.unit
+def test_seeded_new_weights_keeps_a_second_thread_out_until_the_first_is_done():
+    """Candidates of `bfs train_labelfree_select` train on threads of one process and share the generator."""
+    torch = pytest.importorskip("torch")
+    import threading
+
+    from bfs2.training.labelfree_trainer import _seeded_new_weights
+
+    with _seeded_new_weights(5):
+        expected = torch.nn.Conv3d(1, 2, 3).weight.detach().clone()
+    first_inside, second_inside, first_built = threading.Event(), threading.Event(), threading.Event()
+
+    def second():
+        first_inside.wait(5)
+        with _seeded_new_weights(6):
+            second_inside.set()
+            first_built.wait(5)
+            torch.nn.Conv3d(1, 2, 3)
+
+    thread = threading.Thread(target=second)
+    thread.start()
+    with _seeded_new_weights(5):
+        first_inside.set()
+        second_inside.wait(0.3)  # set at once if the second thread can get in and reseed the generator
+        built = torch.nn.Conv3d(1, 2, 3).weight.detach().clone()
+        first_built.set()
+    thread.join(10)
+
+    assert torch.equal(built, expected)
+    assert second_inside.is_set()
+
+
+@pytest.mark.unit
+def test_finetune_labelfree_creates_its_modules_with_the_generator_held():
+    """Creating a module draws from the generator the seeded blocks use, so each one is created with it held."""
+    import ast
+    import inspect
+    import textwrap
+
+    from bfs2.training import labelfree_trainer
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(labelfree_trainer.finetune_labelfree)))
+    held = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.With):
+            continue
+        managers = " ".join(ast.unparse(item.context_expr) for item in node.items)
+        if "_seeded_new_weights(" in managers or "_NEW_WEIGHTS_LOCK" in managers:
+            held |= {ast.unparse(call.func) for call in ast.walk(node) if isinstance(call, ast.Call)}
+
+    assert {"reconstruct_backbone", "PatchDiscriminator3D", "build_perceptual_loss"} <= held
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["deep_supervision", "from_scratch"])
+def test_finetune_labelfree_creates_the_same_weights_for_the_same_seed(tmp_path, monkeypatch, case):
+    """The weights a run creates and does not load (deep-supervision heads, a from-scratch model) follow --seed.
+
+    They came from PyTorch's process-wide generator, which starts differently in every process: two runs of one
+    command began from different weights and ended with different models.
+    """
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    pytest.importorskip("hydra")
+    data, base_ckpt = _write_tiny_lf_dataset(tmp_path, (16, 48, 48))
+    options = {"deep_supervision": True, "deep_supr_num": 2} if case == "deep_supervision" else {"from_scratch": True}
+
+    first, first_saved = _tiny_finetune(tmp_path, "first", data, base_ckpt, monkeypatch, seed=3, **options)
+    again, again_saved = _tiny_finetune(tmp_path, "again", data, base_ckpt, monkeypatch, seed=3, **options)
+    other, _ = _tiny_finetune(tmp_path, "other", data, base_ckpt, monkeypatch, seed=4, **options)
+
+    not_loaded = [k for k in first if case == "from_scratch" or "deep_supervision_heads" in k]
+    assert not_loaded
+    assert _same_weights(first, again)
+    assert any(not (first[k] == other[k]).all() for k in not_loaded)
+    assert _same_weights(first_saved, again_saved)
+
+
+@pytest.mark.integration
+def test_finetune_labelfree_with_a_critic_repeats_from_its_seed(tmp_path, monkeypatch):
+    """The texture critic is created on the first batch; its weights follow --seed too."""
+    pytest.importorskip("torch")
+    pytest.importorskip("monai")
+    pytest.importorskip("hydra")
+    data, base_ckpt = _write_tiny_lf_dataset(tmp_path, (32, 64, 64))  # the critic needs a 32 x 64 x 64 tile
+    options = {"adv_weight": 0.05, "roi_size": (32, 64, 64)}
+
+    _, first_saved = _tiny_finetune(tmp_path, "first", data, base_ckpt, monkeypatch, seed=3, **options)
+    _, again_saved = _tiny_finetune(tmp_path, "again", data, base_ckpt, monkeypatch, seed=3, **options)
+
+    assert _same_weights(first_saved, again_saved)

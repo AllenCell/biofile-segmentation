@@ -2077,7 +2077,8 @@ class BFS2CLI:
             recursive: (suffix mode) search dataset_dirs recursively.
             gpu: Use GPU acceleration.
             gpu_device: GPU device index.
-            seed: RNG seed for splitting/cropping reproducibility.
+            seed: RNG seed: the train/test split, the crop order and augmentation, and the starting values of the
+                weights the run creates (deep-supervision heads, a from-scratch model, the texture critic).
             seg_eval: After training, segment the predicted channel with the project's
                 Cellpose model and benchmark vs ground-truth masks (accuracy vs IoU/depth/CNR).
             gold_fl_source: Resolve ALL gold masks from this fl_source (e.g. "preprocessed")
