@@ -74,6 +74,7 @@ nav:
       - Fine-Tuning Cellpose Models: cellpose-finetuning.md
       - Curating Fine-Tuning Crops: finetune-crop-review.md
       - Membrane Boundary Annotation: membrane-boundary-review.md
+      - Tracking Case Review: track-review.md
       - Fine-Tuning Label-free Models (Nuclei): workflows/training/labelfree-finetune-nuclei.md
       - Fine-Tuning Label-free Models (Cell): workflows/training/labelfree-finetune-cell.md
       - Data Viewer: data-viewer.md

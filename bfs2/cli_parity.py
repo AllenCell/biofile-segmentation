@@ -650,6 +650,11 @@ class CSVParityBFS2CLI:
         """Expose the membrane reviewer to Fire on the composed console."""
         return self._base.review_membranes(*args, **kwargs)
 
+    @functools.wraps(_BaseBFS2CLI.review_tracks)
+    def review_tracks(self, *args: Any, **kwargs: Any) -> int:
+        """Expose the tracking-case reviewer to Fire on the composed console."""
+        return self._base.review_tracks(*args, **kwargs)
+
     def review_sheets(self, *args: Any, **kwargs: Any) -> int | None:
         """Delegate the ``review-sheets`` contact-sheet review CLI to ``BFS2CLI``.
 

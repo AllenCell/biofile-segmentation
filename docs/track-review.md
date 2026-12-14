@@ -1,0 +1,146 @@
+# Tracking case review in napari
+
+`bfs review-tracks` steps through a CSV of tracking cases, such as proposed divisions,
+tracks that start without a parent, or identity breaks. Each case is shown in napari at
+its own frame and position, with the tracker's mask for that case selected. You record a
+verdict, a class and notes, and they are written back to the CSV. Images, masks and
+`tracking_data.json` are read lazily and are never modified.
+
+This command generalizes the viewer used to curate the Figure 5 lattice tracking
+reference. In that curation the BFS and HOCT proposals were reviewed case by case, and
+mixed sheets held cases from both trackers. Here the dataset, voxel size, trackers and
+case sheet all come from a manifest, so the same review works for any BFS (or CTC-format)
+tracking run.
+
+```bash
+bfs review-tracks review.json --validate                        # check everything, no Qt
+bfs review-tracks review.json                                   # edit the case sheet in place
+bfs review-tracks review.json --annotations-file mine.csv       # keep your verdicts in a copy
+bfs review-tracks review.json --row 12                          # start at case 13
+```
+
+`--validate` loads every layer's file list, reads the header of every frame's file,
+checks that each case lies inside the run's frames and volume, reads each tracker's
+lineage and creates the working CSV. Napari is only needed to open the viewer.
+
+## Manifest
+
+A JSON file. Relative paths are relative to the manifest.
+
+```json
+{
+  "cases": "ANNOTATE_DIVISIONS.csv",
+  "voxel_z_um": 0.145,
+  "voxel_xy_um": 0.145,
+  "image": {"path": "preprocessed/stitched_with_metadata_S0", "pattern": "*_C1_T*.tif", "name": "H2B denoised"},
+  "trackers": {
+    "BFS": {"masks": "tracked/stitched_with_metadata_S0"},
+    "HOCT": {"masks": "hoct/stitched_with_metadata_S0", "tracking_json": "hoct/stitched_with_metadata_S0/tracking_data.json"}
+  },
+  "segmentation": {"path": "segmented/ruleE_bridgefix_merged", "pattern": "*_cp_masks.tif*"},
+  "compare": {"masks": "testing/OTHER_RUN"},
+  "ctc_origin": 100,
+  "classes": ["real_division", "missing_parent_link", "segmentation_fragment", "unsure"]
+}
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `cases` | yes | The case CSV (see below). |
+| `voxel_z_um`, `voxel_xy_um` | yes | Voxel size in microns. Anisotropic voxels are fine. |
+| `image.path` | yes | A folder of per-timepoint `Z,Y,X` TIFFs (`..._T0123...`), or an OME-Zarr store. |
+| `image.pattern` | | Glob for the TIFFs (default `*_T*.tif*`). Use it to pick one channel, e.g. `*_C1_T*.tif`. |
+| `image.channel`, `image.first_timepoint` | | OME-Zarr only: the channel index (default 0), and the timepoint of the store's first frame (default: the masks' first frame). |
+| `trackers` | yes | One or more trackers. `masks` is a folder of BFS `*_tracked.tif` masks, or CTC `mask###.tif` (in `RES/` when present). `tracking_json` defaults to `<masks>/tracking_data.json`. |
+| `segmentation` | | The input segmentation. The viewer selects the label that overlaps the case's mask most, and records it in `seg_label` the next time the sheet is saved. |
+| `compare` | | Another run's masks, as a hidden layer. |
+| `ctc_origin` | | Timepoint of CTC `mask000.tif` (default 0). Not used for `_T` file names. |
+| `classes` | | Choices for `annotation_class` (default: the Figure 5 classes). A blank choice is always first. |
+
+Every layer must cover every mask frame, and every layer must have the same volume shape
+as the masks. If any layer doesn't, validation names it. A typical case is an image
+that was cropped differently from the masks. Point at the image the masks were made from.
+The shape is checked on every frame, so a single frame of another shape is named with
+its file. The frames of a layer may differ in pixel type: BFS tracked masks are 16-bit
+until a track ID passes 65535, and the layer is then shown in the wider type.
+The first tracker's masks must not skip a frame.
+
+## Case CSV
+
+One row per case. Only these columns are read:
+
+| Column | Meaning |
+| --- | --- |
+| `timepoint` | Acquisition timepoint (the `_T` number, or `ctc_origin` + CTC index). |
+| `z`, `y`, `x` | Position in voxels, or `z_um`, `y_um`, `x_um` in microns. |
+| `tracker` | Which tracker the row belongs to. Required when the manifest lists more than one. Track IDs and mask labels are only compared within that tracker. |
+| `track_ids` | Space- or comma-separated track IDs. The first one found at the shown frame picks the mask label. |
+| `mask_label` | The mask label at the case's own frame, if it differs from the track ID. |
+| `compare_with` | A mask file name whose timepoint is the context frame for Alt+O. Without it, Alt+O shows the previous frame. |
+| `open_mask` | The mask file the case was found in. If any of these paths names a different run folder than the manifest's masks, validation warns and lists those folders. Track IDs differ between runs, so those rows would select unrelated labels. |
+| `question`, `evidence`, `status`, `case_type`, `prior_notes` | Shown read-only in the dock. |
+
+These columns are editable. Any that are missing are added: `verdict`, `notes`,
+`annotation_class`, `confirmed_parent_track_id`, `confirmed_daughter_track_ids`,
+`previous_identity_track_id` and `actual_division_timepoint`. Other columns are kept
+as they are.
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| N / Alt+Right | Next case |
+| Alt+Left | Previous case |
+| G / X / C / Alt+U | Verdict good / bad / clear / unsure (saves) |
+| Alt+O | Context frame and back |
+| Shift+S | Show only the selected label |
+| Ctrl+S | Save |
+
+Letters typed into a text field stay text, capitals included. A held key runs its action once.
+
+## Saving
+
+The sheet is saved when you move to another case, set a verdict, press Ctrl+S, or close
+the window. Looking at cases without changing a field does not write the sheet. Each save
+writes a temporary file and then replaces the sheet. Before the first save, the original
+is copied once to `<sheet>.before-review.bak`.
+
+If the sheet is locked, as Excel locks an open CSV on Windows, the save goes to
+`<sheet stem>_autosave.csv`. That file is reopened from then on, so no verdicts are lost.
+If that file is locked as well, the save fails and no other file is written: close it in
+the other program and save again.
+
+When a save fails, the reason is shown in the status bar and on the canvas. The reviewer
+stays on that case and the window stays open. The changes are kept and are written by the
+next save that succeeds.
+
+With `--annotations-file`, that file is seeded from `cases` the first time and edited
+from then on. The case sheet itself is never touched.
+
+## Example: the Figure 5 lattice review
+
+The Figure 5 sheets are in the BFS repository under `reproducibility/fig5_lattice/`.
+The per-tracker review sheets, which have a `tracker` column, are in `review/bfs/`,
+`review/hoct/` and `review/remaining/`. The curator sheets are in
+`truth/annotations/ANNOTATE_*.csv`. Each sheet belongs to the run named in its
+`open_mask` column. `review/bfs/annotations.csv` was made from the archived BFS run
+`CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0`
+(200 frames, T100–T299). `truth/annotations/ANNOTATE_REVIEW_CORRECT.csv` was made from a
+different run (`CORRECT_FULL`). The run's image is the denoised crop
+`Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0`
+(`*_C1_T*.tif`), with a voxel size of 0.14499 µm on every axis.
+
+```json
+{
+  "cases": "BFS/reproducibility/fig5_lattice/review/bfs/annotations.csv",
+  "voxel_z_um": 0.14499219272808386,
+  "voxel_xy_um": 0.14499219272808386,
+  "image": {"path": "<archive>/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0", "pattern": "*_C1_T*.tif", "name": "H2B denoised"},
+  "trackers": {"BFS": {"masks": "<archive>/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"}},
+  "ctc_origin": 100
+}
+```
+
+The Figure 5 OME-Zarr deposit (`Lattice_20260626_AICS61_H2B_stitched_TP100-299.ome.zarr`)
+is the full stitched volume, not the crop the masks were made from. Validation therefore
+refuses it as the image for these masks.
