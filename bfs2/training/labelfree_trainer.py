@@ -470,6 +470,29 @@ def load_lf_input(pair: LFSourcePair) -> np.ndarray:
     return stack_frames([zscore(_load_volume(p)) for p in pair.context_paths], [p.name for p in pair.context_paths])
 
 
+# The two names MONAI's DynUNet registers each deep-supervision head under: the ``deep_supervision_heads`` list, and
+# the ``super_head`` of the skip layer the head hangs off. One tensor, two state-dict keys.
+_DEEP_SUPERVISION_HEAD_MODULES = ("deep_supervision_heads", "super_head")
+
+
+def is_deep_supervision_head_key(key: str) -> bool:
+    """True for the state-dict key of a deep-supervision head, under either of its two names."""
+    return any(part in _DEEP_SUPERVISION_HEAD_MODULES for part in key.split("."))
+
+
+def checkpoint_backbone_state(backbone) -> dict:
+    """``backbone``'s weights as a saved file holds them: on the CPU, under ``backbone.``, without the heads.
+
+    The deep-supervision heads are training-only. The emitted inference config builds a model without them, so a
+    file that kept them (under either name) would hold weights no inference model has.
+    """
+    return {
+        f"{BACKBONE_PREFIX}{k}": v.cpu()
+        for k, v in backbone.state_dict().items()
+        if not is_deep_supervision_head_key(k)
+    }
+
+
 def build_checkpoint_payload(
     backbone_state: dict,
     backbone_cfg: dict,
@@ -2617,14 +2640,7 @@ def finetune_labelfree(
             snap_core = (ema.module if ema is not None else _unwrapped_model).backbone
             ts = datetime.now().strftime("%Y%m%d-%H%M%S")
             snap_path = snapshots_dir / _snapshot_name(epoch + 1, ts)
-            torch.save(
-                {
-                    f"{BACKBONE_PREFIX}{k}": v.cpu()
-                    for k, v in snap_core.state_dict().items()
-                    if "deep_supervision_heads" not in k  # training-only heads; keep snapshots drop-in
-                },
-                str(snap_path),
-            )
+            torch.save(checkpoint_backbone_state(snap_core), str(snap_path))
             logger.info("Saved epoch snapshot %s", snap_path.name)
 
         # Optional early stopping on a test-loss plateau.
@@ -2669,14 +2685,9 @@ def finetune_labelfree(
     # Identity head so LabelFreePredictor reloads the exact model.
     # Drop the deep-supervision heads (training-only) so the saved weights match the emitted
     # inference config (deep_supervision=False) and LabelFreePredictor reloads them cleanly.
-    backbone_state = {
-        f"{BACKBONE_PREFIX}{k}": v.cpu()
-        for k, v in core.backbone.state_dict().items()
-        if "deep_supervision_heads" not in k
-    }
     torch.save(
         build_checkpoint_payload(
-            backbone_state,
+            checkpoint_backbone_state(core.backbone),
             backbone_cfg,
             roi=roi,
             overlap=request.overlap,
