@@ -224,14 +224,15 @@ show_models_dialog() {
     echo -e "${CYAN}╠══════════════════════════════════════════════════════════════╣${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}  You can point this installer at a bundled 'models' folder   ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  (or a .zip of one) and it will be copied into:              ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  (or a .zip of one, or its https:// or s3:// URL) and it     ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  will be copied into:                                        ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}    <repo>/models/segmentation_models/{nuclei,cell}/...       ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}    <repo>/models/labelfree/...                               ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}  Leave blank to skip (falls back to built-in Cellpose).      ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
     echo -e "${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
     echo ""
-    read -rp "Path to models folder or .zip (blank to skip): " MODELS_PATH
+    read -rp "Path or URL to models folder or .zip (blank to skip): " MODELS_PATH
     if [ -n "$MODELS_PATH" ]; then
         echo -e "${GREEN}Selected: ${MODELS_PATH}${NC}"
     else
@@ -343,7 +344,7 @@ else
 fi
 
 # Resolve MODELS_PATH to an absolute path now, before cd-ing away from cwd.
-if [ -n "$MODELS_PATH" ] && [[ "$MODELS_PATH" != /* ]]; then
+if [ -n "$MODELS_PATH" ] && [[ "$MODELS_PATH" != /* ]] && [[ "${MODELS_PATH,,}" != @(http://*|https://*|s3://*) ]]; then
     MODELS_PATH="$(pwd)/$MODELS_PATH"
 fi
 
@@ -968,14 +969,95 @@ if [ -n "$MODELS_PATH" ]; then
     echo ""
     echo -e "${BLUE}  Copying models bundle from ${MODELS_PATH}...${NC}"
 
+    MODELS_STAGE="$(mktemp -d -t bfs2-models-XXXXXX)"
+    cleanup_models_stage() { rm -rf "$MODELS_STAGE"; }
+    trap cleanup_models_stage EXIT
+
+    # An https:// or s3:// value is the URL of a models .zip: download it, then use it like a local zip.
+    if [[ "${MODELS_PATH,,}" == @(http://*|https://*|s3://*) ]]; then
+        MODELS_URL="$MODELS_PATH"
+        if [[ "${MODELS_URL,,}" == s3://* ]]; then
+            s3_rest="${MODELS_URL:5}"
+            s3_bucket="${s3_rest%%/*}"
+            s3_key="${s3_rest#*/}"
+            if [ -z "$s3_bucket" ] || [ "$s3_bucket" = "$s3_rest" ]; then
+                echo -e "${RED}  ERROR: Invalid S3 URL for models: ${MODELS_PATH} (expected s3://bucket/path/models.zip or s3://bucket/path/models/)${NC}"
+                exit 1
+            fi
+            MODELS_URL="https://${s3_bucket}.s3.amazonaws.com/${s3_key// /%20}"
+            [ -n "$s3_key" ] || MODELS_URL="https://${s3_bucket}.s3.amazonaws.com/"
+        fi
+        url_path="${MODELS_URL%%[?#]*}"
+        MODELS_ZIP_EXTRACT="$MODELS_STAGE/extract"
+        mkdir -p "$MODELS_ZIP_EXTRACT"
+        if [[ "$url_path" == */ ]]; then
+            # A folder URL: fetch SHA256SUMS, then every file it lists, checking each hash.
+            echo -e "${BLUE}  Downloading models manifest from ${MODELS_URL}SHA256SUMS...${NC}"
+            if ! curl -fsSL --retry 3 -o "$MODELS_STAGE/SHA256SUMS" "${MODELS_URL}SHA256SUMS"; then
+                echo -e "${RED}  ERROR: Could not read ${MODELS_URL}SHA256SUMS. The models folder URL must end in / and hold a SHA256SUMS file (an s3:// bucket must be public).${NC}"
+                exit 1
+            fi
+            if command -v sha256sum &> /dev/null; then
+                hash_cmd=(sha256sum)
+            elif command -v shasum &> /dev/null; then
+                hash_cmd=(shasum -a 256)
+            else
+                echo -e "${RED}  ERROR: sha256sum or shasum is required to verify a downloaded models folder.${NC}"
+                exit 1
+            fi
+            models_total=$(grep -c '[^[:space:]]' "$MODELS_STAGE/SHA256SUMS" || true)
+            if [ "${models_total:-0}" -eq 0 ]; then
+                echo -e "${RED}  ERROR: SHA256SUMS lists no files: ${MODELS_URL}SHA256SUMS${NC}"
+                exit 1
+            fi
+            models_i=0
+            while IFS= read -r line || [ -n "$line" ]; do
+                line="${line%$'\r'}"
+                [ -z "${line//[[:space:]]/}" ] && continue
+                if [[ ! "$line" =~ ^([0-9a-fA-F]{64})\ [\ \*](.+)$ ]]; then
+                    echo -e "${RED}  ERROR: Unreadable line in SHA256SUMS: ${line:0:80}${NC}"
+                    exit 1
+                fi
+                want="${BASH_REMATCH[1],,}"
+                rel="${BASH_REMATCH[2]}"
+                case "/$rel/" in
+                    //*|*/../*|*\\*|*//*|[A-Za-z]:*)
+                        echo -e "${RED}  ERROR: Unsafe path in SHA256SUMS: ${rel}${NC}"
+                        exit 1
+                        ;;
+                esac
+                models_i=$((models_i + 1))
+                echo -e "${BLUE}  [${models_i}/${models_total}] ${rel}${NC}"
+                mkdir -p "$MODELS_ZIP_EXTRACT/models/$(dirname "$rel")"
+                rel_enc="${rel//%/%25}"; rel_enc="${rel_enc// /%20}"; rel_enc="${rel_enc//#/%23}"; rel_enc="${rel_enc//\?/%3F}"
+                if ! curl -fsSL --retry 3 -o "$MODELS_ZIP_EXTRACT/models/$rel" "${MODELS_URL}${rel_enc}"; then
+                    echo -e "${RED}  ERROR: Could not download ${MODELS_URL}${rel_enc}${NC}"
+                    exit 1
+                fi
+                got="$("${hash_cmd[@]}" "$MODELS_ZIP_EXTRACT/models/$rel" | cut -d' ' -f1)"
+                if [ "$got" != "$want" ]; then
+                    echo -e "${RED}  ERROR: Checksum mismatch for ${rel}. The upload may be incomplete or SHA256SUMS out of date.${NC}"
+                    exit 1
+                fi
+            done < "$MODELS_STAGE/SHA256SUMS"
+            MODELS_PATH="$MODELS_ZIP_EXTRACT"
+        elif [[ "${url_path,,}" != *.zip ]]; then
+            echo -e "${RED}  ERROR: Models URL must point to a .zip archive, or end in / for a folder: ${MODELS_PATH}${NC}"
+            exit 1
+        else
+            echo -e "${BLUE}  Downloading models from ${MODELS_URL}...${NC}"
+            if ! curl -fSL --retry 3 -o "$MODELS_STAGE/models-download.zip" "$MODELS_URL"; then
+                echo -e "${RED}  ERROR: Could not download the models archive. Check the URL (an s3:// bucket must be public), or download it yourself and pass the .zip.${NC}"
+                exit 1
+            fi
+            MODELS_PATH="$MODELS_STAGE/models-download.zip"
+        fi
+    fi
+
     if [ ! -e "$MODELS_PATH" ]; then
         echo -e "${RED}  ERROR: Models path does not exist: ${MODELS_PATH}${NC}"
         exit 1
     fi
-
-    MODELS_STAGE="$(mktemp -d -t bfs2-models-XXXXXX)"
-    cleanup_models_stage() { rm -rf "$MODELS_STAGE"; }
-    trap cleanup_models_stage EXIT
 
     if [ -f "$MODELS_PATH" ]; then
         case "${MODELS_PATH,,}" in
@@ -993,8 +1075,10 @@ if [ -n "$MODELS_PATH" ]; then
                             ;;
                     esac
                 done < <(unzip -Z1 "$MODELS_PATH" 2>/dev/null)
-                unzip -q "$MODELS_PATH" -d "$MODELS_STAGE"
-                SCAN_ROOT="$MODELS_STAGE"
+                # A downloaded zip sits in MODELS_STAGE, so extract beside it, not over it.
+                MODELS_ZIP_EXTRACT="${MODELS_ZIP_EXTRACT:-$MODELS_STAGE}"
+                unzip -q "$MODELS_PATH" -d "$MODELS_ZIP_EXTRACT"
+                SCAN_ROOT="$MODELS_ZIP_EXTRACT"
                 ;;
             *)
                 echo -e "${RED}  ERROR: Unsupported archive format (only .zip is supported). Unpack manually and pass the folder.${NC}"

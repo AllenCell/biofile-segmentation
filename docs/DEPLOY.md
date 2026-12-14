@@ -167,7 +167,7 @@ install/install.bat --dev --python 3.13
 | Dev tools | `-Dev` | `--dev` | `--dev` | Include pytest, ruff, mypy |
 | Non-interactive | `-NoPrompt` | `--no-prompt` | `--no-prompt` | Skip all prompts |
 | No CP3 env | `-NoCp3` | `--no-cp3` | `--no-cp3` | Skip the Cellpose 3 denoising environment |
-| Models bundle | `-ModelsPath <dir\|zip>` | `--models <dir>` | `--models-path <dir\|zip>` | Copy a bundled models folder in |
+| Models bundle | `-ModelsPath <dir\|zip\|url>` | `--models <dir\|zip\|url>` | `--models-path <dir\|zip\|url>` | Copy a bundled models folder in; an `https://` or `s3://` URL is downloaded first (an `s3://` bucket must be public). Give the URL of a `.zip` (with `models/` at its top level), or of a folder ending in `/` that holds a `SHA256SUMS` file: each listed file is downloaded and checked against it |
 | System Python | `-SystemPython` | `--system-python` | — | Use the system Python instead of downloading one |
 | Python path | `-PythonPath <exe>` | `--python-path <exe>` | — | Use a specific Python executable |
 

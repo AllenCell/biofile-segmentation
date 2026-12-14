@@ -875,6 +875,26 @@ def test_console_review_tracks_delegates_to_base(monkeypatch):
 
 
 @pytest.mark.unit
+def test_console_make_review_cases_delegates_to_base(monkeypatch):
+    """BFS2Console.make_review_cases forwards its arguments to BFS2CLI.make_review_cases."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+
+    def fake_make_review_cases(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return 0
+
+    monkeypatch.setattr(cli._base, "make_review_cases", fake_make_review_cases)
+
+    assert cli.make_review_cases("tracked/S0", "preprocessed/S0", "review", voxel_z_um=0.5, voxel_xy_um=0.25) == 0
+    assert captured["args"] == ("tracked/S0", "preprocessed/S0", "review")
+    assert captured["kwargs"] == {"voxel_z_um": 0.5, "voxel_xy_um": 0.25}
+
+
+@pytest.mark.unit
 def test_console_formats_delegates_to_base(monkeypatch):
     """BFS2Console.formats forwards to BFS2CLI.formats."""
     from bfs2.cli_entry import BFS2Console

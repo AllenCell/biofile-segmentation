@@ -23,6 +23,68 @@ bfs review-tracks review.json --row 12                          # start at case 
 checks that each case lies inside the run's frames and volume, reads each tracker's
 lineage and creates the working CSV. Napari is only needed to open the viewer.
 
+## From a BFS project to a review
+
+`bfs make-review-cases` writes the case sheet and the manifest for one tracked scene, so
+you can start a review without writing either file by hand.
+
+**1. Find the three inputs in the project folder.**
+
+| Input | Where it is |
+| --- | --- |
+| Tracked masks | The scene's folder under `<project>/tracked/`. It holds the `*_tracked.tif` masks and `tracking_data.json`. |
+| Image | The scene's folder under `<project>/preprocessed/`, with the per-timepoint TIFFs that were segmented. An OME-Zarr store also works. |
+| Voxel size | The `voxel_z_um` and `voxel_xy_um` rows of `<project>/configs/processing_parameters.csv`. |
+
+The image must have the same `Z,Y,X` shape as the masks. If the project cropped the
+volume, use the cropped image, not the original.
+
+**2. Write the case sheet and the manifest.** Give the masks folder, the image folder and
+an output folder, in that order:
+
+```bash
+bfs make-review-cases \
+  "<project>/tracked/<preprocessing>/<scene>" \
+  "<project>/preprocessed/<preprocessing>/<scene>" \
+  "<project>/track_review/<scene>" \
+  --voxel-z-um 0.29 --voxel-xy-um 0.108 \
+  --image-pattern "*_C1_T*.tif"
+```
+
+On Windows, type the command on one line, without the backslashes. `--image-pattern`
+picks one channel when the image folder holds several. Without it every `*_T*.tif*` file
+is taken, and a folder with two channels is refused with `Two files for T...`.
+
+The command writes `cases.csv` and `review.json` to the output folder and prints the
+number of cases. It then checks them the way `bfs review-tracks --validate` does. If that
+check fails, for example because the image has another shape than the masks, it reports
+why and leaves no files behind. It never overwrites a `cases.csv` or `review.json` that is
+already there, because that sheet may hold verdicts. Use a new output folder instead.
+
+The sheet has one row for each of these:
+
+| `case_type` | What it is | Where the case is shown |
+| --- | --- | --- |
+| `division_candidate` | A division the run recorded: a track with daughters. | On the mother, in her last frame before the daughters appear. Alt+O jumps to the daughters' first frame. |
+| `new_id_without_parent` | A track that starts after the first frame and has no parent. It can be a division the tracker did not link, a nucleus whose track broke and got a new ID, a nucleus that entered the field, or a fragment. | On the track's first frame. Alt+O shows the frame before. |
+
+The sheet lists only what the run recorded. An error that leaves no such record, such as
+two nuclei that swap IDs, is not in it. Add a row for it by hand (see
+[Case CSV](#case-csv)); only `timepoint` and the position are required.
+
+**3. Review.**
+
+```bash
+bfs review-tracks "<project>/track_review/<scene>/review.json"
+```
+
+To keep the generated sheet unchanged, for example when several people review the same
+cases, give each reviewer their own file with `--annotations-file`.
+
+**4. If the data moves.** `review.json` holds the full paths of the masks and the image.
+After moving them, or to review on another computer, edit those two paths (see the note on
+Windows paths in the [example](#example-the-figure-5-lattice-review)). `cases.csv` can stay as it is.
+
 ## Manifest
 
 A JSON file. Relative paths are relative to the manifest.
@@ -156,6 +218,10 @@ because a single backslash starts a JSON escape. Forward slashes also work
   "ctc_origin": 100
 }
 ```
+
+`bfs make-review-cases` on this run writes 130 cases: 112 recorded divisions and 18 tracks
+that start without a parent. They include all 76 cases of `review/bfs/annotations.csv`, at
+the same frames and positions.
 
 The Figure 5 OME-Zarr deposit (`Lattice_20260626_AICS61_H2B_stitched_TP100-299.ome.zarr`)
 is the full stitched volume, not the crop the masks were made from. Validation therefore

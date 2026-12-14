@@ -27,7 +27,9 @@
 .PARAMETER PythonPath
     Explicit path to Python executable (overrides PythonVersion)
 .PARAMETER ModelsPath
-    Path to a models folder (or .zip archive) to copy into <repo>/models/.
+    Path to a models folder (or .zip archive) to copy into <repo>/models/, or an https:// or
+    s3:// URL of a .zip archive, or of a folder ending in / that holds a SHA256SUMS file (downloaded
+    first and verified against it; an s3:// bucket must be public).
     Optional; skipped if not provided.
 .EXAMPLE
     .\install.ps1
@@ -178,14 +180,15 @@ function Show-ModelsDialog {
     Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
     Write-Host "  |                                                              |" -ForegroundColor Cyan
     Write-Host "  |  You can point this installer at a bundled 'models' folder   |" -ForegroundColor Cyan
-    Write-Host "  |  (or a .zip of one) and it will be copied into:              |" -ForegroundColor Cyan
+    Write-Host "  |  (or a .zip of one, or its https:// or s3:// URL) and it     |" -ForegroundColor Cyan
+    Write-Host "  |  will be copied into:                                        |" -ForegroundColor Cyan
     Write-Host "  |    <repo>\models\segmentation_models\{nuclei,cell}\...       |" -ForegroundColor Cyan
     Write-Host "  |    <repo>\models\labelfree\...                               |" -ForegroundColor Cyan
     Write-Host "  |  Leave blank to skip (falls back to built-in Cellpose).      |" -ForegroundColor Cyan
     Write-Host "  |                                                              |" -ForegroundColor Cyan
     Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
     Write-Host ""
-    $selection = Read-Host "  Path to models folder or .zip (blank to skip)"
+    $selection = Read-Host "  Path or URL to models folder or .zip (blank to skip)"
     if ([string]::IsNullOrWhiteSpace($selection)) {
         Write-Host "  No models folder provided; skipping models copy" -ForegroundColor Cyan
         return ""
@@ -1492,6 +1495,99 @@ if (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
     Write-Host ""
     Write-Host "  Copying models bundle from $ModelsPath..." -ForegroundColor Cyan
 
+    # An https:// or s3:// value is the URL of a models .zip: download it, then use it like a local zip.
+    $modelsDownloadDir = $null
+    if ($ModelsPath -match '^(?i)(https?|s3)://') {
+        $modelsUrl = $ModelsPath.Trim()
+        if ($modelsUrl -match '^(?i)s3://') {
+            $s3Rest = $modelsUrl.Substring(5)
+            $slash = $s3Rest.IndexOf('/')
+            if ($slash -lt 1) {
+                Write-Host "  ERROR: Invalid S3 URL for models: $modelsUrl (expected s3://bucket/path/models.zip or s3://bucket/path/models/)" -ForegroundColor Red
+                exit 1
+            }
+            $s3Key = ($s3Rest.Substring($slash + 1) -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+            $modelsUrl = "https://$($s3Rest.Substring(0, $slash)).s3.amazonaws.com/$s3Key"
+        }
+        $modelsUrlPath = ([uri]$modelsUrl).AbsolutePath
+        $modelsIsFolder = $modelsUrlPath.EndsWith("/")
+        if (-not $modelsIsFolder -and $modelsUrlPath -notmatch '(?i)\.zip$') {
+            Write-Host "  ERROR: Models URL must point to a .zip archive, or end in / for a folder: $ModelsPath" -ForegroundColor Red
+            exit 1
+        }
+        $modelsDownloadDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bfs2-models-dl-" + [System.IO.Path]::GetRandomFileName())
+        New-Item -ItemType Directory -Force -Path $modelsDownloadDir | Out-Null
+        $ProgressPreference = 'SilentlyContinue'
+        if ($modelsIsFolder) {
+            # A folder URL: fetch SHA256SUMS, then every file it lists, checking each hash.
+            $modelsFolderDir = Join-Path $modelsDownloadDir "extract"
+            $modelsRoot = Join-Path $modelsFolderDir "models"
+            New-Item -ItemType Directory -Force -Path $modelsRoot | Out-Null
+            Write-Host "  Downloading models manifest from ${modelsUrl}SHA256SUMS..." -ForegroundColor Cyan
+            $sumsFile = Join-Path $modelsDownloadDir "SHA256SUMS"
+            try {
+                Invoke-WebRequest -Uri "${modelsUrl}SHA256SUMS" -OutFile $sumsFile -UseBasicParsing
+            } catch {
+                Write-Host "  ERROR: Could not read ${modelsUrl}SHA256SUMS: $($_.Exception.Message)" -ForegroundColor Red
+                Write-Host "         The models folder URL must end in / and hold a SHA256SUMS file (an s3:// bucket must be public)." -ForegroundColor Red
+                Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
+                exit 1
+            }
+            $sumLines = @(Get-Content -LiteralPath $sumsFile | Where-Object { $_.Trim() -ne "" })
+            if ($sumLines.Count -eq 0) {
+                Write-Host "  ERROR: SHA256SUMS lists no files: ${modelsUrl}SHA256SUMS" -ForegroundColor Red
+                Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
+                exit 1
+            }
+            $sumIndex = 0
+            foreach ($sumLine in $sumLines) {
+                $sumIndex++
+                if ($sumLine.Trim() -notmatch '^([0-9a-fA-F]{64}) [ *](.+)$') {
+                    Write-Host "  ERROR: Unreadable line in SHA256SUMS: $($sumLine.Substring(0, [Math]::Min(80, $sumLine.Length)))" -ForegroundColor Red
+                    Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
+                    exit 1
+                }
+                $want = $Matches[1].ToLower()
+                $rel = $Matches[2].Trim()
+                if ($rel -match '^/' -or $rel.Contains('\') -or $rel -match '(^|/)\.\.(/|$)' -or $rel -match '//' -or $rel -match '^[A-Za-z]:') {
+                    Write-Host "  ERROR: Unsafe path in SHA256SUMS: $rel" -ForegroundColor Red
+                    Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
+                    exit 1
+                }
+                Write-Host "  [$sumIndex/$($sumLines.Count)] $rel" -ForegroundColor Cyan
+                $target = Join-Path $modelsRoot ($rel -replace '/', '\')
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+                $relEnc = (($rel -split '/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+                try {
+                    Invoke-WebRequest -Uri "$modelsUrl$relEnc" -OutFile $target -UseBasicParsing
+                } catch {
+                    Write-Host "  ERROR: Could not download $modelsUrl${relEnc}: $($_.Exception.Message)" -ForegroundColor Red
+                    Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
+                    exit 1
+                }
+                $got = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower()
+                if ($got -ne $want) {
+                    Write-Host "  ERROR: Checksum mismatch for $rel. The upload may be incomplete or SHA256SUMS out of date." -ForegroundColor Red
+                    Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
+                    exit 1
+                }
+            }
+            $ModelsPath = $modelsFolderDir
+        } else {
+            $modelsZip = Join-Path $modelsDownloadDir "models.zip"
+            Write-Host "  Downloading models from $modelsUrl..." -ForegroundColor Cyan
+            try {
+                Invoke-WebRequest -Uri $modelsUrl -OutFile $modelsZip -UseBasicParsing
+            } catch {
+                Write-Host "  ERROR: Could not download the models archive: $($_.Exception.Message)" -ForegroundColor Red
+                Write-Host "         Check the URL (an s3:// bucket must be public), or download it yourself and pass the .zip." -ForegroundColor Red
+                Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
+                exit 1
+            }
+            $ModelsPath = $modelsZip
+        }
+    }
+
     if (-not (Test-Path $ModelsPath)) {
         Write-Host "  ERROR: Models path does not exist: $ModelsPath" -ForegroundColor Red
         exit 1
@@ -1548,6 +1644,9 @@ if (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
     finally {
         if (Test-Path $modelsStage) {
             Remove-Item -Recurse -Force $modelsStage -ErrorAction SilentlyContinue
+        }
+        if ($modelsDownloadDir -and (Test-Path $modelsDownloadDir)) {
+            Remove-Item -Recurse -Force $modelsDownloadDir -ErrorAction SilentlyContinue
         }
     }
 }
