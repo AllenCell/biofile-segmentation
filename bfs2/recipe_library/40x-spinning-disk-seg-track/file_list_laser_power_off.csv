@@ -1,5 +1,5 @@
 path,selected,tp_start,tp_end,scene
-s3://production.files.allencell.org/690/772/fb8/c08/bf6/a4a/84a/81c/35c/7da/5c/3500008558_20260424_40X_0_0.nd2,True,1,240,0
-s3://production.files.allencell.org/690/772/fb8/c08/bf6/a4a/84a/81c/35c/7da/5c/3500008558_20260424_40X_0_0.nd2,True,1,240,1
-s3://production.files.allencell.org/690/772/fb8/c08/bf6/a4a/84a/81c/35c/7da/5c/3500008558_20260424_40X_0_0.nd2,True,1,240,2
-s3://production.files.allencell.org/690/772/fb8/c08/bf6/a4a/84a/81c/35c/7da/5c/3500008558_20260424_40X_0_0.nd2,True,1,240,3
+s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008558/3500008558_20260424_40X_0_0.nd2,True,1,240,0
+s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008558/3500008558_20260424_40X_0_0.nd2,True,1,240,1
+s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008558/3500008558_20260424_40X_0_0.nd2,True,1,240,2
+s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/3500008558/3500008558_20260424_40X_0_0.nd2,True,1,240,3

@@ -4,7 +4,7 @@ analytics_default_union_mode,by_name,analytics,DuckDB union mode for cross-run a
 anisotropy_ratio,3.0885465993241605,metadata,Z/XY anisotropy ratio
 bead_path,,io,Path to bead calibration stack for the channel-alignment affine (blank = no alignment)
 bf_channel_index,3,io,Brightfield channel index for label-free prediction (set in Load Data)
-br_path,s3://production.files.allencell.org/28e/25e/983/159/08c/488/045/965/dde/313/4d/br_20260622.nd2,io,Path to black reference file
+br_path,s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/black_reference/br_20260622.nd2,io,Path to black reference file
 ch0_name,488,io,Channel 0 name
 ch1_name,640,io,Channel 1 name
 ch2_name,EM B525/50,io,Channel 2 name

@@ -7,7 +7,7 @@ const_ch1_out_min,0.2,denoise,Ch1 float threshold: values below become 0
 const_ch1_raw_max,80,denoise,"Ch1 input raw max for [0,1] scaling"
 denoise_method,selfcal,denoise,"Rescaling method: selfcal, dynamic, constant (selfcal: per-position recast computed in one pass and held across timepoints)"
 bf_channel_index,3,io,Brightfield channel index for label-free prediction (set in Load Data)
-br_path,s3://production.files.allencell.org/906/09b/9b5/7c6/abe/688/b4d/9d7/93d/ffb/28/br_20251118_Nikon1.nd2,io,Path to black reference file
+br_path,s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/black_reference/br_20251118_Nikon1.nd2,io,Path to black reference file
 ch0_name,488,io,Channel 0 name
 ch1_name,640,io,Channel 1 name
 ch2_name,Dummy,io,Channel 2 name

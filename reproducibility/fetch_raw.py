@@ -21,12 +21,15 @@ Each selector may repeat, and a source must match every kind of selector given.
 - --source matches source_id; --role a role token (raw_acquisition, black_reference, external_public_dataset,
   ground_truth_annotation, training_data, evaluation_data, recipe_example); --file a file name exactly.
 
-`check` sends an HTTP HEAD per public URL and compares Content-Length with `size_bytes`. `download` also fetches
-the black reference of every selected file that raw_data_manifest.csv names one for, prints the total first,
+`check` sends an HTTP HEAD per public URL and compares Content-Length with `size_bytes`. An S3 public_url ending in
+`/` is a folder (an OME-Zarr store, a folder of TIFFs): `check` lists it (anonymous S3 ListObjectsV2) and compares the
+objects' total size with `size_bytes`, and `download` fetches every object into DIR/<folder name>/ (a folder that
+lists no object stops it before anything is fetched). `download` also
+fetches the black reference of every selected file that raw_data_manifest.csv names one for, prints the total first,
 resumes partial files (curl -C -) and never overwrites a complete one. A source with no public copy
 (public_status not_public_yet) is listed and skipped, and so is a source whose URL is a web page rather than a
-file (the published CTC scores). The Figure 5 lattice series is public as its 1,600 tile CZIs and the concatenated CZI (about 3 TB);
-the stitched OME-TIFFs that BFS reads are not public yet.
+file (the published CTC scores). The Figure 5 lattice series is public as its 1,600 tile CZIs and the concatenated
+CZI (about 3 TB), the 200 stitched OME-TIFFs that BFS read for the figure, and the OME-Zarr store written from them.
 
 `filelist` writes a copy of a BFS file list that keeps only the rows whose ND2 is one of --file and whose
 scene_index is one of --scenes (either filter may be omitted), and rewrites `path`, `br_path` and `bead_path`
@@ -36,11 +39,13 @@ from \\\\allen paths to the public S3 URL BFS can read directly, or with --local
 import argparse
 import csv
 import os
+import re
 import shutil
 import subprocess
 import sys
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
@@ -71,6 +76,31 @@ def url_name(url):
     return urllib.parse.unquote(Path(urllib.parse.urlparse(url).path).name)
 
 
+_S3_FOLDER = re.compile(r"^(https://s3[.-][a-z0-9-]+\.amazonaws\.com/[^/]+/)(.+/)$")
+_NS = "{http://s3.amazonaws.com/doc/2006-03-01/}"
+
+
+def folder_objects(url):
+    """[(object URL, path below the folder, size)] of an S3 folder URL (anonymous ListObjectsV2, path-style)."""
+    m = _S3_FOLDER.match(url)
+    if not m:
+        raise ValueError(f"{url}: a folder URL must be https://s3.<region>.amazonaws.com/<bucket>/<prefix>/")
+    base, prefix = m.group(1), urllib.parse.unquote(m.group(2))
+    out, token = [], None
+    while True:
+        query = {"list-type": "2", "prefix": prefix, **({"continuation-token": token} if token else {})}
+        with urllib.request.urlopen(base + "?" + urllib.parse.urlencode(query), timeout=120) as r:
+            root = ET.fromstring(r.read())
+        for c in root.iter(_NS + "Contents"):
+            key, size = c.findtext(_NS + "Key") or "", int(c.findtext(_NS + "Size") or 0)
+            if key == prefix or (key.endswith("/") and not size):
+                continue  # a zero-byte folder marker, of the folder itself or of a folder inside it
+            out.append((base + urllib.parse.quote(key), key[len(prefix) :], size))
+        token = root.findtext(_NS + "NextContinuationToken")
+        if root.findtext(_NS + "IsTruncated") != "true" or not token:
+            return out
+
+
 def select(sources, raw, args):
     pages = {}  # raw_data_manifest.csv `figure` (display item or companion page) -> source_ids
     for r in raw:
@@ -79,7 +109,7 @@ def select(sources, raw, args):
     for s in sources:
         sid, used = s["source_id"], uses(s)
         if s["role"].startswith("figure_asset"):
-            continue  # a processed asset on the VAST archive (no public URL yet), not a raw source
+            continue  # a processed asset the display items are composed from, not a raw source
         if args.source and sid not in args.source:
             continue
         if args.role and not roles(s) & set(args.role):
@@ -125,6 +155,13 @@ def cmd_check(sources, raw, args):
         if not url.startswith("http"):
             continue
         try:
+            if _S3_FOLDER.match(url):
+                objects = folder_objects(url)
+                got = str(sum(o[2] for o in objects))
+                ok = bool(objects) and (not size or got == size)
+                print(f"{'ok  ' if ok else 'SIZE'} {got} ({len(objects)} objects) {url}")
+                bad += not ok
+                continue
             with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30) as resp:
                 got = resp.headers["Content-Length"]
             ok = not size or got == size
@@ -141,20 +178,32 @@ def cmd_download(sources, raw, args):
         sys.exit("curl is needed for download (resumable); install it or fetch the URLs from `list` yourself")
     chosen = select(sources, raw, args)
     chosen += black_references(chosen, sources, raw)
-    files = {}
+    files = {}  # URL -> (path below DIR, size or None)
     for s in chosen:
-        if not s["public_url"]:
+        url = s["public_url"]
+        if not url:
             print(f"skipped, not public: {s['source_id']} ({s['public_status']})")
-        elif "." in url_name(s["public_url"]):
-            files[s["public_url"]] = s
+        elif _S3_FOLDER.match(url):
+            objects = folder_objects(url)
+            if not objects:  # a missing prefix lists nothing; `check` reports the same source as SIZE
+                sys.exit(f"{s['source_id']}: no object under {url}; nothing was downloaded")
+            files.update({u: (Path(url_name(url), *rel.split("/")), n) for u, rel, n in objects})
+        elif "." in url_name(url):
+            files[url] = (Path(url_name(url)), int(s["size_bytes"]) if s["size_bytes"].isdigit() else None)
         else:
             print(f"skipped, a web page, not a file: {s['source_id']}: {s['public_url']}")
-    print(f"{len(files)} files, {sum(int(s['size_bytes'] or 0) for s in files.values()):,} B")
+    print(f"{len(files)} files, {sum(n or 0 for _, n in files.values()):,} B")
     dest = Path(args.dir)
-    dest.mkdir(parents=True, exist_ok=True)
     for url in sorted(files):
-        target = dest / url_name(url)
+        rel, size = files[url]
+        target = dest / rel
+        if size is not None and target.is_file() and target.stat().st_size == size:
+            continue  # complete; curl -C - would only ask the server again
+        target.parent.mkdir(parents=True, exist_ok=True)
         print(f"-> {target}")
+        if size == 0:
+            target.write_bytes(b"")  # creates it, or empties a target that holds something else
+            continue
         subprocess.run(["curl", "-fL", "-C", "-", "-o", str(target), url], check=True)
 
 

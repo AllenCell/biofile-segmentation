@@ -8,11 +8,15 @@ Standard library only; nothing is fetched. It checks that
 2. after move_public_urls.py moves one source (on a copy of the manifest), its old URL and its new URL both resolve
    to the new one, ${RAW:<source_id>} gives the new one, the move is idempotent, every other row is unchanged, and
    raw_data_manifest.csv's rows of that source follow (check_manifests.py requires the two public_urls to agree);
+   further moves.tsv columns set those cells of the moved row (and raw_data_manifest.csv's copy of public_url_check
+   follows), and a column the manifest does not have, or one the move itself owns, is refused, also when a second
+   header row follows it (a moves.tsv has one header);
 3. beaker_run.rewrite maps a file-list cell that names the old URL to the new URL, and to its upload when the plan
    streams that URL;
 4. regen.py's route files expand: each ${RAW:...} they use names a source with a public URL;
-5. with every source in an S3 bucket (FMS today, the public bucket after the real move) moved to another bucket,
-   --recipes (on a copy of bfs2/recipe_library) leaves no old-bucket URL in a file list, example settings file or
+5. with every source in an S3 bucket (the public release bucket since 2026-12-09) moved to another bucket,
+   --recipes (on a copy of bfs2/recipe_library) leaves no moved source's old URL (in any spelling raw_urls knows; the
+   bucket also holds other objects a recipe may name, such as model weights) in a file list, example settings file or
    recipe.json, keeps each recipe's dataset.uris among its full file list's cells, leaves every other file as it
    was, and changes nothing when run again; --dry-run previews the same changes and writes nothing; a recipe.json
    that names a moved URL outside dataset.uris (in any JSON spelling or as an object key, even with dataset.uris unchanged) stops the
@@ -66,7 +70,11 @@ def main() -> int:
         raw_copy = d / "raw_data_manifest.csv"
         raw_copy.write_bytes(raw_manifest.read_bytes())
         moves = d / "moves.tsv"
-        moves.write_text(f"source_id\tnew_url\n{src['source_id']}\t{new}\n", encoding="utf-8")
+        check_text = "HEAD 200 on 2099-01-01 (selftest)"
+        moves.write_text(
+            f"source_id\tnew_url\ts3_etag\tpublic_url_check\n{src['source_id']}\t{new}\tselftest-etag\t{check_text}\n",
+            encoding="utf-8",
+        )
         script = (HERE / "move_public_urls.py").read_text(encoding="utf-8")
         mover = d / "move_public_urls.py"
         (d / "raw_urls.py").write_bytes((HERE / "raw_urls.py").read_bytes())  # move_public_urls imports it
@@ -85,6 +93,31 @@ def main() -> int:
         # after a real move the manifest already has previous_urls; the new old URL is appended to what was there
         kept = ";".join(u for u in (src.get("previous_urls", ""), src["public_url"]) if u)
         check(moved["previous_urls"] == kept, "2: the old URL is kept once in previous_urls")
+        check(
+            moved["s3_etag"] == "selftest-etag" and moved["public_url_check"] == check_text,
+            "2: further moves.tsv columns set those cells of the moved row",
+        )
+        for column in ("no_such_column", "previous_urls"):
+            refused = d / f"refused_{column}.tsv"
+            refused.write_text(f"source_id\tnew_url\t{column}\n{src['source_id']}\t{new}\tx\n", encoding="utf-8")
+            before_bytes = copy.read_bytes()
+            run = subprocess.run([sys.executable, "-I", str(mover), str(refused)], capture_output=True, text=True)
+            check(
+                run.returncode != 0 and column in run.stderr and copy.read_bytes() == before_bytes,
+                f"2: a moves.tsv column {column!r} is refused and nothing is written",
+            )
+        # the first header names a column the move owns; a later header must not hide it from the check
+        two_headers = d / "refused_second_header.tsv"
+        two_headers.write_text(
+            f"source_id\tnew_url\tprevious_urls\n{src['source_id']}\t{new}\tx\nsource_id\tnew_url\ts3_etag\n",
+            encoding="utf-8",
+        )
+        before_bytes = copy.read_bytes()
+        run = subprocess.run([sys.executable, "-I", str(mover), str(two_headers)], capture_output=True, text=True)
+        check(
+            run.returncode != 0 and "header" in run.stderr and copy.read_bytes() == before_bytes,
+            "2: a second header row in moves.tsv is refused and nothing is written",
+        )
         same = all(
             a == {**b, "previous_urls": b.get("previous_urls", "")}
             for a, b in zip(after, rows, strict=True)
@@ -93,7 +126,10 @@ def main() -> int:
         check(same and len(after) == len(rows), "2: every other row is unchanged")
         raw_after = list(csv.DictReader(raw_copy.open(encoding="utf-8", newline="")))
         mine = [r for r in raw_after if r["source_id"] == src["source_id"]]
-        check(mine and all(r["public_url"] == new for r in mine), "2: raw_data_manifest.csv's rows follow the move")
+        check(
+            mine and all(r["public_url"] == new and r["public_url_check"] == check_text for r in mine),
+            "2: raw_data_manifest.csv's rows follow the move (public_url and public_url_check)",
+        )
         others = [(a, b) for a, b in zip(raw_after, raw_before, strict=True) if a["source_id"] != src["source_id"]]
         check(all(a == b for a, b in others), "2: every other raw_data_manifest.csv row is unchanged")
 
@@ -133,7 +169,6 @@ def check_recipes(rows: list[dict[str, str]]) -> None:
     import move_public_urls as mpu  # noqa: E402
 
     # every source in an S3 bucket (FMS now; the public bucket after the real move) moves to another bucket
-    buckets = {m.group(1) for r in rows if (m := raw_urls._S3_HTTPS.match(r["public_url"]))}
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         lib = shutil.copytree(mpu.LIBRARY, d / "recipe_library")
@@ -141,11 +176,16 @@ def check_recipes(rows: list[dict[str, str]]) -> None:
         moved = [dict(r) for r in rows]
         for r in moved:
             m = raw_urls._S3_HTTPS.match(r["public_url"])
-            if m:  # as move_public_urls.py does: the current URL joins any earlier ones
+            # figure assets are not raw sources: recipes name them only as models (seg_model_*), which no move rewrites
+            if m and not r["role"].startswith("figure_asset"):
+                # as move_public_urls.py does: the current URL joins any earlier ones
                 earlier = [u for u in (r.get("previous_urls") or "").split(";") if u]
                 r["previous_urls"] = ";".join([*earlier, r["public_url"]])
+                key = m.group(2).rstrip("/")  # a folder URL keeps its trailing slash
                 r["public_url"] = (
-                    "https://s3.us-west-2.amazonaws.com/new.bucket.example/raw/" + m.group(2).split("/")[-1]
+                    "https://s3.us-west-2.amazonaws.com/new.bucket.example/raw/"
+                    + key.split("/")[-1]
+                    + m.group(2)[len(key) :]
                 )
         manifest = d / "public_data_manifest.csv"
         with manifest.open("w", encoding="utf-8", newline="") as f:
@@ -188,9 +228,15 @@ def check_recipes(rows: list[dict[str, str]]) -> None:
             dry_untouched and would and did and would.group(1) == did.group(1) != "0",
             f"5: --dry-run --recipes previews the {did and did.group(1)} cells the move changes, and writes nothing",
         )
-        named = {p for p, b in before.items() if any(k.encode() in b for k in buckets)}
+        old = {
+            u.encode()
+            for a, b in zip(rows, moved, strict=True)
+            if a["public_url"] != b["public_url"]
+            for u in raw_urls._spellings(a["public_url"])
+        }
+        named = {p for p, b in before.items() if any(u in b for u in old)}
         kinds = {p.name.split("_")[0] if p.suffix == ".csv" else p.name for p in named}
-        left = [str(p.relative_to(lib)) for p, b in after.items() if any(k.encode() in b for k in buckets)]
+        left = [str(p.relative_to(lib)) for p, b in after.items() if any(u in b for u in old)]
         check(
             named and not left,
             f"5: no old-bucket URL left in the {len(named)} recipe files that named one ({kinds}) {left}",

@@ -2,12 +2,15 @@
 
 usage: python3 -I reproducibility/common/move_public_urls.py <moves.tsv> [--recipes] [--dry-run]
 
-<moves.tsv> has two tab-separated columns, `source_id` and `new_url` (a header row is allowed); write it with
+<moves.tsv> has two tab-separated columns, `source_id` and `new_url` (one header row is allowed); write it with
 moves_from_listing.py, which takes each new URL from the bucket listing rather than from metadata. For each source the
 current `public_url` is appended to `previous_urls` (a column added at the end if the manifest has none) and
-`new_url` becomes `public_url`. raw_data_manifest.csv's copy of `public_url` (check_manifests.py requires the two to
-agree) follows for every row of a moved source. Nothing else changes: rows keep their order and every other cell is
-left as it is. A file list or route that still names a source's earlier URL then resolves to the new one through
+`new_url` becomes `public_url`. A header row may name further public_data_manifest.csv columns after those two
+(`public_status`, `s3_etag`, `s3_last_modified`, `s3_version_id`, `public_url_check`, ...): a non-empty cell in one
+sets that cell of the source's row, so the object's metadata describes its new copy. raw_data_manifest.csv's copy
+of `public_url` and of any such column it also has (check_manifests.py requires them to agree) follows for every row
+of a moved source. Nothing else changes: rows keep their order and every other cell is left as it is. A new_url
+ending in `/` names a folder (an OME-Zarr store, a folder of TIFFs): every object under that prefix. A file list or route that still names a source's earlier URL then resolves to the new one through
 raw_urls.py.
 
 After a move, publish the manifest as a dated copy in the archive's 00_index (with its SHA256SUMS line) and update
@@ -44,29 +47,46 @@ def main() -> int:
     args = [a for a in sys.argv[1:] if a not in ("--dry-run", "--recipes")]
     if len(args) != 1:
         raise SystemExit(__doc__)
-    moves = {}
+    moves: dict[str, str] = {}
+    cells: dict[str, dict[str, str]] = {}  # source_id -> {further column: value}
+    header: list[str] = []
     with open(args[0], encoding="utf-8", newline="") as f:
         for row in csv.reader(f, delimiter="\t"):
-            if not row or row[0] == "source_id":
+            if not row:
+                continue
+            if row[0] == "source_id":
+                if header:  # only the last header's columns are checked below; an earlier one would escape the check
+                    raise SystemExit(f"{args[0]}: a second header row; a moves file has one header row")
+                header = [c.strip() for c in row]
                 continue
             sid, new = row[0].strip(), row[1].strip()
             if not new.startswith(("https://", "s3://")):
                 raise SystemExit(f"{sid}: {new!r} is not an https:// or s3:// URL")
             moves[sid] = new
+            cells[sid] = {c: v.strip() for c, v in zip(header[2:], row[2:], strict=False) if v.strip()}
     with MANIFEST.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         fields = list(reader.fieldnames or [])
         rows = list(reader)
     if "previous_urls" not in fields:
         fields.append("previous_urls")
+    bad = [c for c in header[2:] if c not in fields or c in ("source_id", "public_url", "previous_urls")]
+    if bad:
+        raise SystemExit(f"{args[0]}: {bad} are not columns this file may set in {MANIFEST.name}")
     known = {r["source_id"] for r in rows}
     unknown = sorted(set(moves) - known)
     if unknown:
         raise SystemExit(f"not in {MANIFEST.name}: {unknown}")
-    changed = 0
+    changed = updated = 0
     for r in rows:
         new = moves.get(r["source_id"])
-        if not new or new == r["public_url"]:
+        if not new:
+            continue
+        for column, value in cells[r["source_id"]].items():
+            if r[column] != value:
+                r[column] = value
+                updated += 1
+        if new == r["public_url"]:
             continue
         old = [u for u in (r.get("previous_urls") or "").split(";") if u]
         if r["public_url"].startswith(("https://", "http://", "s3://")) and r["public_url"] not in old:
@@ -74,16 +94,20 @@ def main() -> int:
         r["previous_urls"] = ";".join(old)
         r["public_url"] = new
         changed += 1
-    print(f"{changed} of {len(moves)} sources moved")
-    current = {r["source_id"]: r["public_url"] for r in rows}
+    print(f"{changed} of {len(moves)} sources moved; {updated} further cells set")
+    current = {r["source_id"]: r for r in rows}
     with RAW.open(encoding="utf-8", newline="") as f:
         raw_reader = csv.DictReader(f)
         raw_fields = list(raw_reader.fieldnames or [])
         raw_rows = list(raw_reader)
+    shared = ["public_url", *(c for c in header[2:] if c in raw_fields)]
     followed = 0
     for r in raw_rows:
-        if r["source_id"] in moves and r["public_url"] != current[r["source_id"]]:
-            r["public_url"] = current[r["source_id"]]
+        if r["source_id"] not in moves:
+            continue
+        source = current[r["source_id"]]
+        if any(r[c] != source[c] for c in shared):
+            r.update({c: source[c] for c in shared})
             followed += 1
     print(f"{RAW.name}: {followed} rows follow")
     dry = "--dry-run" in sys.argv

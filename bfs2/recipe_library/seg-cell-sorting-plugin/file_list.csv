@@ -1,2 +1,2 @@
 path,br_path,bead_path,scene_index,valid,selected,scenes,tp_start,tp_end,channels,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
-s3://production.files.allencell.org/145/55b/27a/90a/d13/42a/248/75a/bb5/a8c/81/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2,,,0,True,True,"Scene_0 (X=13849, Y=-24884) [B5]",1,8,"0,1,3",0,52,0,256,0,256
+s3://allencell/aics/bfs2_segmentation_tracking_datasets/raw_nd2/20260126_96well_glass_001/20260126_96well_glass_001_40x_WI_timelapse_B5_2026-01-29.nd2,,,0,True,True,"Scene_0 (X=13849, Y=-24884) [B5]",1,8,"0,1,3",0,52,0,256,0,256
