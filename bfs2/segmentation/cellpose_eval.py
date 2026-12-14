@@ -137,6 +137,23 @@ def scaled_foreground_flows(dP: np.ndarray, foreground: np.ndarray, *, in_place:
     return out
 
 
+def single_plane_for_2d_path(
+    x: np.ndarray, *, z_axis: int | None, channel_axis: int | None, do_3D: bool, stitch_threshold: float
+) -> tuple[np.ndarray, int | None, int | None]:
+    """``(x, z_axis, channel_axis)`` as Cellpose's ``convert_image`` accepts them on the 2-D path.
+
+    A 2-D dataset reaches segmentation as a one-slice stack. On the 2-D path (no ``do_3D``, no stitching)
+    ``convert_image`` rejects ANY ``z_axis`` ("2D image processing selected, but z_axis is not None"), so a
+    one-slice stack is handed over as the plane itself, with the channel axis shifted to match. Everything else
+    is returned unchanged.
+    """
+    if do_3D or stitch_threshold or z_axis is None or x.ndim < 3 or x.shape[z_axis] != 1:
+        return x, z_axis, channel_axis
+    if channel_axis is not None and channel_axis > z_axis:
+        channel_axis -= 1
+    return np.take(x, 0, axis=z_axis), None, channel_axis
+
+
 def run_cellpose_eval(
     model: Any,
     x: np.ndarray,
@@ -175,6 +192,9 @@ def run_cellpose_eval(
     models_logger = models.models_logger
     resample, max_size_fraction = True, 0.4
 
+    x, z_axis, channel_axis = single_plane_for_2d_path(
+        x, z_axis=z_axis, channel_axis=channel_axis, do_3D=do_3D, stitch_threshold=stitch_threshold
+    )
     x = transforms.convert_image(x, channel_axis=channel_axis, z_axis=z_axis, do_3D=(do_3D or stitch_threshold > 0))
     if x.ndim < 4:
         x = x[np.newaxis, ...]

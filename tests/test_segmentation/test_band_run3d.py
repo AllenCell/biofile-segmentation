@@ -1045,3 +1045,27 @@ def test_eval_3d_flows_anchored_takes_bfss_evaluation_whatever_seg_memfix_says(b
             anchor=band_run3d.Anchor((0, 0, 0), (0, 6, 0, 60, 0, 30), volume.shape, False),
             **kw,
         )
+
+
+@pytest.mark.parametrize("channels", [None, 2], ids=["one-channel", "nuclei+cell"])
+@pytest.mark.parametrize("grid", ["anchored", "cellpose"])
+def test_run_cellpose_eval_segments_a_single_plane_2d_dataset(grid, channels):
+    """A 2-D dataset is a one-slice stack on the 2-D path (do_3D False, no stitching). Cellpose's convert_image
+    rejects any z_axis there, so the default anchored grid (and a direct call) raised "2D image processing
+    selected, but z_axis is not None" on every 2-D image. Both grids now segment it; Cellpose's own grid gives
+    model.eval's masks of the bare plane bit for bit, and a nuclei+cell (Z, C, Y, X) plane keeps its channels."""
+    vol = np.ascontiguousarray(_eval_volume(shape=(5, 300, 40), channels=channels, seed=5)[2:3])
+    kw = {**_BASE, "flow3D_smooth": 0, "anisotropy": 1.0, "normalize": True, "min_size": 5}
+    kw["channel_axis"] = 1 if channels else None
+    if grid == "anchored":
+        box, zyx = (0, 1, 0, 300, 0, 40), vol[:, 0] if channels else vol  # an anchor's shape is (Z, Y, X)
+        masks = run_cellpose_eval(_model(), vol.copy(), do_3D=False, anchor=_anchor(zyx, box, False), **kw)
+        assert masks.shape == (1, 300, 40)
+    else:
+        masks = run_cellpose_eval(_model(), vol.copy(), do_3D=False, **kw)
+        ref = _model().eval(
+            vol[0].copy(), channel_axis=0 if channels else None, normalize=True, do_3D=False, batch_size=8,
+            flow_threshold=0.0, cellprob_threshold=0.0, min_size=5, niter=0,
+        )[0]  # fmt: skip
+        assert _same(np.asarray(masks).reshape(ref.shape), ref)
+    assert len(np.unique(masks)) >= 4, "the plane's blobs are segmented"
