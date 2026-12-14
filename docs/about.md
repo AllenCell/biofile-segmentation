@@ -154,7 +154,7 @@ If you use BFS2 in your research, please cite:
   author = {Thirstrup, Derek},
   title = {BFS2: Bioimage Feature Suite 2},
   year = {2026},
-  version = {2.44.5},
+  version = {2.45.0},
   url = {https://github.com/AllenCell/biofile-segmentation}
 }
 ```
