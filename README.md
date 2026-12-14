@@ -985,7 +985,7 @@ If you use BFS2 in your research, please cite:
   author = {Thirstrup, Derek},
   title = {BFS2: Bioimage Feature Suite 2},
   year = {2026},
-  version = {2.46.0},
+  version = {2.46.1},
   url = {https://github.com/AllenCell/biofile-segmentation}
 }
 ```
@@ -1058,7 +1058,7 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 
 ## Roadmap
 
-### Current Version (v2.46.0) <!-- x-release-please-version -->
+### Current Version (v2.46.1) <!-- x-release-please-version -->
 
 Highlights across the v2.x line. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the history of each release.
 

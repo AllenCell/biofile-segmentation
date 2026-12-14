@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.46.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.46.0...v2.46.1) (2026-12-13)
+
+
+### Fixed
+
+* **segmentation:** segment single-plane 2-D images on the default anchored grid ([#989](https://github.com/AllenCell/biofile-segmentation/issues/989)) ([d71257e](https://github.com/AllenCell/biofile-segmentation/commit/d71257e0f27a127e2a6094d8dce673e220671698))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([1dfd8b3](https://github.com/AllenCell/biofile-segmentation/commit/1dfd8b35ed454476b7c433b295a664a36cf129bd))
+
 ## [2.46.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.45.1...v2.46.0) (2026-12-12)
 
 
