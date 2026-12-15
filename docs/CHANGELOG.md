@@ -5,6 +5,24 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.48.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.47.0...v2.48.0) (2026-12-15)
+
+
+### Added
+
+* **claude:** add the triage-track-cases skill for tracking review ([#997](https://github.com/AllenCell/biofile-segmentation/issues/997)) ([b9d237a](https://github.com/AllenCell/biofile-segmentation/commit/b9d237a5415e4ccca0470b7e2f5faa121e9975a6))
+* **cli:** build the review-tracks case sheet from a run's lineage ([#996](https://github.com/AllenCell/biofile-segmentation/issues/996)) ([a13c804](https://github.com/AllenCell/biofile-segmentation/commit/a13c804085dd7ac66671fea29971b947cd8d1778))
+
+
+### Fixed
+
+* **ui:** render napari on the GPU under WSL ([#994](https://github.com/AllenCell/biofile-segmentation/issues/994)) ([a6e13bb](https://github.com/AllenCell/biofile-segmentation/commit/a6e13bb43bea8019613e63b4d7c5c7b6fcbc0049))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([e2f69a3](https://github.com/AllenCell/biofile-segmentation/commit/e2f69a3243f417f356aa7bb3622e43225426e93f))
+
 ## [2.47.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.46.1...v2.47.0) (2026-12-14)
 
 
