@@ -1623,6 +1623,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../track-review/#manifest">Manifest</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../track-review/#building-the-case-sheet">Building the case sheet</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../track-review/#case-csv">Case CSV</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../track-review/#shortcuts">Shortcuts</a>
@@ -5581,11 +5583,13 @@ tracking cases (divisions, parentless tracks, identity breaks) in napari. Each c
 shown in its own tracker's masks and lineage, and its verdict, class and notes are saved
 to the CSV. The manifest names the case sheet, each tracker's masks and
 <code>tracking_data.json</code>, the image and the voxel size. Use <code>--validate</code> to check every case
-and layer without Qt. See <a href="../track-review/">the tracking review guide</a>.</p>
+and layer without Qt, and <code>--build-cases</code> to write the case sheet from the run's lineage
+(every division, single-child link, parentless start and track end, flagged ones first).
+See <a href="../track-review/">the tracking review guide</a>.</p>
 <p><code>bfs make-review-cases &lt;tracked masks folder&gt; &lt;image folder&gt; &lt;output folder&gt; --voxel-z-um Z --voxel-xy-um XY</code>
-writes that case sheet and manifest from one BFS tracking run: one case for each division
-the run recorded and one for each track that starts after the first frame without a
-parent. The result is checked as a review before the command returns, and an existing
+writes a manifest and a shorter case sheet from one BFS tracking run: one case for each
+division the run recorded and one for each track that starts after the first frame
+without a parent. The result is checked as a review before the command returns, and an existing
 sheet is never overwritten. The guide's
 <a href="../track-review/#from-a-bfs-project-to-a-review">From a BFS project to a review</a> section
 walks through it.</p>

@@ -1623,6 +1623,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#manifest">Manifest</a>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#building-the-case-sheet">Building the case sheet</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#case-csv">Case CSV</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#shortcuts">Shortcuts</a>
@@ -4052,10 +4054,11 @@ reference. In that curation the BFS and HOCT proposals were reviewed case by cas
 mixed sheets held cases from both trackers. Here the dataset, voxel size, trackers and
 case sheet all come from a manifest, so the same review works for any BFS (or CTC-format)
 tracking run.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--validate<span class="w">                        </span><span class="c1"># check everything, no Qt</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w">                                   </span><span class="c1"># edit the case sheet in place</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--annotations-file<span class="w"> </span>mine.csv<span class="w">       </span><span class="c1"># keep your verdicts in a copy</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--row<span class="w"> </span><span class="m">12</span><span class="w">                          </span><span class="c1"># start at case 13</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--build-cases<span class="w">                     </span><span class="c1"># write the case sheet from the run</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--validate<span class="w">                        </span><span class="c1"># check everything, no Qt</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w">                                   </span><span class="c1"># edit the case sheet in place</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--annotations-file<span class="w"> </span>mine.csv<span class="w">       </span><span class="c1"># keep your verdicts in a copy</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--row<span class="w"> </span><span class="m">12</span><span class="w">                          </span><span class="c1"># start at case 13</span>
 </code></pre></div>
 <p><code>--validate</code> loads every layer's file list, reads the header of every frame's file,
 checks that each case lies inside the run's frames and volume, reads each tracker's
@@ -4131,6 +4134,9 @@ already there, because that sheet may hold verdicts. Use a new output folder ins
 </tr>
 </tbody>
 </table>
+<p>This sheet leaves out single-child links and track ends, and it does not rank the cases.
+<code>bfs review-tracks review.json --build-cases</code> writes the full, ranked sheet for the same
+manifest; see <a href="#building-the-case-sheet">Building the case sheet</a>.</p>
 <p>The sheet lists only what the run recorded. An error that leaves no such record, such as
 two nuclei that swap IDs, is not in it. Add a row for it by hand (see
 <a href="#case-csv">Case CSV</a>); only <code>timepoint</code> and the position are required.</p>
@@ -4227,6 +4233,69 @@ The shape is checked on every frame, so a single frame of another shape is named
 its file. The frames of a layer may differ in pixel type: BFS tracked masks are 16-bit
 until a track ID passes 65535, and the layer is then shown in the wider type.
 The first tracker's masks must not skip a frame.</p>
+<h2 id="building-the-case-sheet">Building the case sheet<a class="headerlink" href="#building-the-case-sheet" title="Permanent link">&para;</a></h2>
+<p><code>--build-cases</code> writes the CSV named by <code>cases</code> from each tracker's <code>tracking_data.json</code>.
+It validates the rows against every layer first, so a manifest error leaves no sheet
+behind. It refuses when the sheet, its <code>_autosave.csv</code>, or the <code>--annotations-file</code> (or
+its autosave) already exists, because those may hold verdicts and the review would open
+them instead of the new sheet. The run's first and last frames come from the tracker's
+masks.</p>
+<p>A manifest written by <code>bfs make-review-cases</code> already has its <code>cases.csv</code>. To build the
+full sheet for it, first set <code>cases</code> in <code>review.json</code> to a new file name, for example
+<code>cases_full.csv</code>.</p>
+<p>Every lineage event becomes one row, so a reviewed sheet covers the whole run:</p>
+<table>
+<thead>
+<tr>
+<th><code>case_type</code></th>
+<th>Event</th>
+<th>Row's frame</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>division_candidate</code></td>
+<td>A track with two or more children.</td>
+<td>The mother's last frame.</td>
+</tr>
+<tr>
+<td><code>continuation_relabel</code></td>
+<td>A track with exactly one child, usually one nucleus split across ids.</td>
+<td>The parent's last frame.</td>
+</tr>
+<tr>
+<td><code>new_id_without_parent</code></td>
+<td>A track that starts after the first frame with no parent.</td>
+<td>Its first frame.</td>
+</tr>
+<tr>
+<td><code>track_end</code></td>
+<td>A track that ends before the last frame with no children.</td>
+<td>Its last frame.</td>
+</tr>
+</tbody>
+</table>
+<p>Flags raise a case to <code>priority</code> 1 and are listed in <code>flags</code>; they never remove a case.</p>
+<ul>
+<li><strong>Divisions</strong> are flagged when the daughters' volume is outside 0.85–1.15× the
+  mother's, when there are more than two daughters, when the daughters do not appear in
+  the frame right after the mother's last one, or when a daughter lasts under 3 frames.</li>
+<li><strong>Single-child links</strong> are flagged when the child does not appear in the frame right
+  after the parent's last one, or when it holds under 0.7× the parent's volume, which
+  suggests a division that lost a daughter.</li>
+<li><strong>Merges</strong>, where a track has more than one parent, are flagged on each parent's row.</li>
+<li><strong>Parentless starts</strong> are flagged when a track ended within 1.5 nucleus diameters in
+  the 3 frames before, which suggests a dropout or relabel, and when the new track lasts
+  under 3 frames.</li>
+<li><strong>Track ends</strong> are flagged when a new track starts nearby within the next 3 frames,
+  and when a track that started after the first frame lasts under 3 frames.</li>
+</ul>
+<p>Unflagged divisions, links and starts are <code>priority</code> 2; unflagged ends are <code>priority</code> 3.
+Rows are sorted by priority, then frame. <code>compare_with</code> names the frame Alt+O shows:
+the daughters' or the child's first frame, or the frame after a track ends.</p>
+<p>On the Figure 5 lattice run, the sheet holds 151 cases. That covers all 76 cases of the
+published BFS review and every BFS event in its <code>coverage_audit.csv</code>, with the same case
+IDs and frames.</p>
 <h2 id="case-csv">Case CSV<a class="headerlink" href="#case-csv" title="Permanent link">&para;</a></h2>
 <p>One row per case. Only these columns are read:</p>
 <table>
