@@ -1619,7 +1619,25 @@
                   </li>
                   <li class="toctree-l1 current"><a class="reference internal current" href="#">Tracking Case Review</a>
     <ul class="current">
-    <li class="toctree-l2"><a class="reference internal" href="#from-a-bfs-project-to-a-review">From a BFS project to a review</a>
+    <li class="toctree-l2"><a class="reference internal" href="#step-by-step-from-the-first-tracking-run-to-a-reviewed-sheet">Step by step: from the first tracking run to a reviewed sheet</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#step-1-run-tracking">Step 1. Run tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-2-open-the-bfs-command-line">Step 2. Open the BFS command line</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-3-find-the-three-inputs">Step 3. Find the three inputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-4-make-the-case-list">Step 4. Make the case list</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-5-review">Step 5. Review</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#step-6-use-the-result">Step 6. Use the result</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#if-the-data-moves">If the data moves</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#if-something-goes-wrong">If something goes wrong</a>
+    </li>
+        </ul>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#manifest">Manifest</a>
     </li>
@@ -4053,34 +4071,93 @@
           <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
             <div class="section" itemprop="articleBody">
               
-                <h1 id="tracking-case-review-in-napari">Tracking case review in napari<a class="headerlink" href="#tracking-case-review-in-napari" title="Permanent link">&para;</a></h1>
-<p><code>bfs review-tracks</code> steps through a CSV of tracking cases, such as proposed divisions,
-tracks that start without a parent, or identity breaks. Each case is shown in napari at
-its own frame and position, with the tracker's mask for that case selected. You record a
-verdict, a class and notes, and they are written back to the CSV. Images, masks and
-<code>tracking_data.json</code> are read lazily and are never modified.</p>
-<p>This command generalizes the viewer used to curate the Figure 5 lattice tracking
-reference. In that curation the BFS and HOCT proposals were reviewed case by case, and
-mixed sheets held cases from both trackers. Here the dataset, voxel size, trackers and
-case sheet all come from a manifest, so the same review works for any BFS (or CTC-format)
-tracking run.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--build-cases<span class="w">                     </span><span class="c1"># write the case sheet from the run</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--validate<span class="w">                        </span><span class="c1"># check everything, no Qt</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w">                                   </span><span class="c1"># edit the case sheet in place</span>
+                <h1 id="tracking-case-review">Tracking case review<a class="headerlink" href="#tracking-case-review" title="Permanent link">&para;</a></h1>
+<p>After a tracking run, a person should check the events the tracker recorded: the
+divisions, the tracks that start without a parent, the single-child links and the tracks
+that end early. BFS lists those events as a <strong>case sheet</strong> (a CSV, one row per case), and
+gives two ways to go through it:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>napari reviewer</th>
+<th>Browser review page</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Command</td>
+<td><code>bfs review-tracks review.json</code></td>
+<td>open <code>cases.html</code> (written by <code>bfs make-review-cases</code>)</td>
+</tr>
+<tr>
+<td>What you see</td>
+<td>The full 3D volume and masks at the case's frame. You can scroll z and time, turn layers on and off, and look at the lineage.</td>
+<td>One picture per case: six frames around the case, four views of each. Nothing to load.</td>
+</tr>
+<tr>
+<td>Speed</td>
+<td>Each case loads its frame from disk.</td>
+<td>Quick for many cases: one key per verdict, and nothing to load.</td>
+</tr>
+<tr>
+<td>Needs</td>
+<td>BFS with napari on the computer that has the data.</td>
+<td>Any browser. The folder can be copied to a computer without BFS.</td>
+</tr>
+<tr>
+<td>Verdicts go to</td>
+<td>The case sheet, saved as you go.</td>
+<td>The browser, as you go; <strong>Export CSV</strong> downloads the sheet.</td>
+</tr>
+</tbody>
+</table>
+<p>Both edit the same columns, so you can do a first pass in the browser and open the
+unclear cases in napari, or the other way round. Images, masks and <code>tracking_data.json</code>
+are never modified.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>make-review-cases<span class="w"> </span>&lt;tracked<span class="w"> </span>masks&gt;<span class="w"> </span>&lt;image&gt;<span class="w"> </span>&lt;output<span class="w"> </span>folder&gt;<span class="w"> </span>--voxel-z-um<span class="w"> </span>Z<span class="w"> </span>--voxel-xy-um<span class="w"> </span>XY
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">                                                                </span><span class="c1"># case sheet, manifest and page for one run</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w">                                   </span><span class="c1"># review in napari, editing the sheet in place</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--annotations-file<span class="w"> </span>mine.csv<span class="w">       </span><span class="c1"># keep your verdicts in a copy</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--row<span class="w"> </span><span class="m">12</span><span class="w">                          </span><span class="c1"># start at case 13</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--html<span class="w">                            </span><span class="c1"># (re)write the browser page for the sheet</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--validate<span class="w">                        </span><span class="c1"># check everything, no Qt</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--build-cases<span class="w">                     </span><span class="c1"># write the case sheet of a hand-written manifest</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--row<span class="w"> </span><span class="m">12</span><span class="w">                          </span><span class="c1"># start napari at case 13</span>
 </code></pre></div>
-<p><code>--validate</code> loads every layer's file list, reads the header of every frame's file,
-checks that each case lies inside the run's frames and volume, reads each tracker's
-lineage and creates the working CSV. Napari is only needed to open the viewer.</p>
-<p>The viewer runs from a native Windows install, so WSL is not needed. Under WSL, BFS tells
-Mesa to render with the GPU (<code>GALLIUM_DRIVER=d3d12</code>); without it napari falls back to
-software OpenGL and a full-size volume is very slow. Set <code>GALLIUM_DRIVER</code> yourself to
-override.</p>
-<h2 id="from-a-bfs-project-to-a-review">From a BFS project to a review<a class="headerlink" href="#from-a-bfs-project-to-a-review" title="Permanent link">&para;</a></h2>
-<p><code>bfs make-review-cases</code> writes the case sheet and the manifest for one tracked scene, so
-you can start a review without writing either file by hand.</p>
-<p><strong>1. Find the three inputs in the project folder.</strong></p>
+<p><code>bfs review-tracks</code> generalizes the viewer used to curate the Figure 5 lattice tracking
+reference, where the BFS and HOCT proposals were reviewed case by case and mixed sheets
+held cases from both trackers. The dataset, voxel size, trackers and case sheet all come
+from a manifest, so the same review works for any BFS (or CTC-format) tracking run.</p>
+<h2 id="step-by-step-from-the-first-tracking-run-to-a-reviewed-sheet">Step by step: from the first tracking run to a reviewed sheet<a class="headerlink" href="#step-by-step-from-the-first-tracking-run-to-a-reviewed-sheet" title="Permanent link">&para;</a></h2>
+<p>This walks through one scene of a BFS project, from the tracking run to a sheet with a
+verdict on every case. <code>&lt;project&gt;</code> is the project's output folder.</p>
+<h3 id="step-1-run-tracking">Step 1. Run tracking<a class="headerlink" href="#step-1-run-tracking" title="Permanent link">&para;</a></h3>
+<p>Run tracking once, the way you normally do. Either works:</p>
+<ul>
+<li><strong>GUI</strong>: open the project, go to the <strong>Track</strong> page, set the parameters and press
+  <strong>Save &amp; Run Tracking</strong>.</li>
+<li><strong>Command line</strong>: <code>bfs track --params-csv "&lt;project&gt;/configs/processing_parameters.csv"</code>,
+  or <code>bfs batch</code> with the tracking stage.</li>
+</ul>
+<p>When it finishes, each tracked scene has a folder under <code>&lt;project&gt;/tracked/</code>, for example
+<code>&lt;project&gt;/tracked/Denoised_Crop_3d_flows_tracked/P1_S0</code>. Check that it holds:</p>
+<ul>
+<li>one <code>*_tracked.tif</code> mask per timepoint, in which a nucleus keeps its track ID as its
+  label, and</li>
+<li><code>tracking_data.json</code>, the lineage: every track, its parent and its daughters.</li>
+</ul>
+<p>The review reads these two things. It does not re-run or change the tracking.</p>
+<h3 id="step-2-open-the-bfs-command-line">Step 2. Open the BFS command line<a class="headerlink" href="#step-2-open-the-bfs-command-line" title="Permanent link">&para;</a></h3>
+<p>The rest is typed commands. No GPU is used.</p>
+<ul>
+<li><strong>Windows installer</strong>: open <strong>BFS2 Command Line</strong> from the Start Menu. It opens a
+  window in which <code>bfs</code> is ready to use.</li>
+<li><strong>Linux installer</strong>: use <code>./bfs2-cli.sh</code> in place of <code>bfs</code> in the commands below.</li>
+<li><strong>From a checkout</strong>: activate the environment BFS is installed in.</li>
+</ul>
+<p>Type <code>bfs make-review-cases -- --help</code> to confirm the command is there (BFS 2.47.0 or
+later).</p>
+<h3 id="step-3-find-the-three-inputs">Step 3. Find the three inputs<a class="headerlink" href="#step-3-find-the-three-inputs" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
 <tr>
@@ -4091,7 +4168,7 @@ you can start a review without writing either file by hand.</p>
 <tbody>
 <tr>
 <td>Tracked masks</td>
-<td>The scene's folder under <code>&lt;project&gt;/tracked/</code>. It holds the <code>*_tracked.tif</code> masks and <code>tracking_data.json</code>.</td>
+<td>The scene's folder under <code>&lt;project&gt;/tracked/</code> from step 1: the one that holds <code>tracking_data.json</code>.</td>
 </tr>
 <tr>
 <td>Image</td>
@@ -4105,24 +4182,65 @@ you can start a review without writing either file by hand.</p>
 </table>
 <p>The image must have the same <code>Z,Y,X</code> shape as the masks. If the project cropped the
 volume, use the cropped image, not the original.</p>
-<p><strong>2. Write the case sheet and the manifest.</strong> Give the masks folder, the image folder and
-an output folder, in that order:</p>
+<h3 id="step-4-make-the-case-list">Step 4. Make the case list<a class="headerlink" href="#step-4-make-the-case-list" title="Permanent link">&para;</a></h3>
+<p>Give the masks folder, the image folder and a new output folder, in that order:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>make-review-cases<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="s2">"&lt;project&gt;/tracked/&lt;preprocessing&gt;/&lt;scene&gt;"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="s2">"&lt;project&gt;/tracked/&lt;run folder&gt;/&lt;scene&gt;"</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="s2">"&lt;project&gt;/preprocessed/&lt;preprocessing&gt;/&lt;scene&gt;"</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="s2">"&lt;project&gt;/track_review/&lt;scene&gt;"</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.29<span class="w"> </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.108<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>--image-pattern<span class="w"> </span><span class="s2">"*_C1_T*.tif"</span>
 </code></pre></div>
-<p>On Windows, type the command on one line, without the backslashes. <code>--image-pattern</code>
-picks one channel when the image folder holds several. Without it every <code>*_T*.tif*</code> file
-is taken, and a folder with two channels is refused with <code>Two files for T...</code>.</p>
-<p>The command writes <code>cases.csv</code> and <code>review.json</code> to the output folder and prints the
-number of cases. It then checks them the way <code>bfs review-tracks --validate</code> does. If that
-check fails, for example because the image has another shape than the masks, it reports
-why and leaves no files behind. It never overwrites a <code>cases.csv</code> or <code>review.json</code> that is
-already there, because that sheet may hold verdicts. Use a new output folder instead.</p>
-<p>The sheet has one row for each of these:</p>
+<p>On Windows, type the command on one line, without the backslashes, and keep the quotes
+around paths. <code>--image-pattern</code> picks one channel when the image folder holds several.
+Without it every <code>*_T*.tif*</code> file is taken, and a folder with two channels is refused
+with <code>Two files for T...</code>.</p>
+<p>Optional:</p>
+<ul>
+<li><code>--segmentation "&lt;project&gt;/segmented/&lt;run folder&gt;/&lt;scene&gt;"</code> adds the input segmentation
+  masks (<code>*_cp_masks.tif</code>) as a layer in napari. The sheet's <code>seg_label</code> column is filled
+  from the tracking run when the sheet is built; with this layer, the napari viewer
+  replaces it with the segmentation label that overlaps the case's mask most, the next
+  time the sheet is saved.</li>
+<li><code>--html false</code> skips the browser page. Write it later with
+  <code>bfs review-tracks review.json --html</code>.</li>
+<li><code>--tracker NAME</code> sets the name written in the sheet's <code>tracker</code> column (default <code>BFS</code>).</li>
+</ul>
+<p>The command prints the number of cases of each type and the two ways to review them. The
+output folder then holds:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cases.csv</code></td>
+<td>The case sheet: one row per case, flagged cases first. Your verdicts go into this file (napari) or into a copy of it (browser).</td>
+</tr>
+<tr>
+<td><code>review.json</code></td>
+<td>The manifest: where the masks and the image are, and the voxel size. <code>bfs review-tracks</code> takes this file.</td>
+</tr>
+<tr>
+<td><code>cases.html</code>, <code>cases_img/</code></td>
+<td>The browser review page and its pictures, one JPEG per case. Keep them together.</td>
+</tr>
+</tbody>
+</table>
+<p>Drawing the pictures is the slow part, because every case reads six frames. On the
+Figure 5 lattice run (151 cases, 702×970×1014 voxels per frame) the whole command takes about 3 minutes
+with the data on local disks; the sheet and the manifest are written in the first seconds. The
+pictures take about 0.2 MB per case (29 MB for that run).</p>
+<p>Before writing anything the command checks the result the way
+<code>bfs review-tracks --validate</code> does. If that check fails, for example because the image
+has another shape than the masks, it reports why and leaves no files behind. It never
+overwrites a <code>cases.csv</code> or <code>review.json</code> that is already there, because that sheet may
+hold verdicts. Use a new output folder instead.</p>
+<p>The sheet lists every lineage event of the run, as described in
+<a href="#building-the-case-sheet">Building the case sheet</a>:</p>
 <table>
 <thead>
 <tr>
@@ -4134,46 +4252,186 @@ already there, because that sheet may hold verdicts. Use a new output folder ins
 <tbody>
 <tr>
 <td><code>division_candidate</code></td>
-<td>A division the run recorded: a track with daughters.</td>
-<td>On the mother, in her last frame before the daughters appear. Alt+O jumps to the daughters' first frame.</td>
+<td>A division the run recorded: a track with two or more daughters.</td>
+<td>On the mother, in her last frame. The context frame is the daughters' first frame.</td>
+</tr>
+<tr>
+<td><code>continuation_relabel</code></td>
+<td>A track with exactly one daughter. Usually one nucleus whose track broke and continued under a new ID.</td>
+<td>On the parent's last frame. The context frame is the child's first frame.</td>
 </tr>
 <tr>
 <td><code>new_id_without_parent</code></td>
 <td>A track that starts after the first frame and has no parent. It can be a division the tracker did not link, a nucleus whose track broke and got a new ID, a nucleus that entered the field, or a fragment.</td>
-<td>On the track's first frame. Alt+O shows the frame before.</td>
+<td>On the track's first frame.</td>
+</tr>
+<tr>
+<td><code>track_end</code></td>
+<td>A track that ends before the last frame and has no daughters.</td>
+<td>On the track's last frame. The context frame is the one after.</td>
 </tr>
 </tbody>
 </table>
-<p>This sheet leaves out single-child links and track ends, and it does not rank the cases.
-<code>bfs review-tracks review.json --build-cases</code> writes the full, ranked sheet for the same
-manifest; see <a href="#building-the-case-sheet">Building the case sheet</a>.</p>
+<p>Cases with a <code>flags</code> entry are <code>priority</code> 1 and come first: those are the ones most
+likely to be wrong. If you do not have time for the whole sheet, review priority 1, then
+2, and say so when you report the result.</p>
 <p>The sheet lists only what the run recorded. An error that leaves no such record, such as
 two nuclei that swap IDs, is not in it. Add a row for it by hand (see
-<a href="#case-csv">Case CSV</a>); only <code>timepoint</code> and the position are required.</p>
-<p><strong>3. Review.</strong></p>
+<a href="#case-csv">Case CSV</a>); only <code>timepoint</code> and the position are required. After adding rows,
+run <code>bfs review-tracks review.json --html</code> to redraw the page.</p>
+<h3 id="step-5-review">Step 5. Review<a class="headerlink" href="#step-5-review" title="Permanent link">&para;</a></h3>
+<p>Pick one of the two, or use both.</p>
+<h4 id="option-a-in-the-browser">Option A: in the browser<a class="headerlink" href="#option-a-in-the-browser" title="Permanent link">&para;</a></h4>
+<ol>
+<li>Open <code>cases.html</code> from the output folder: double-click it, or drag it into a browser
+   window. No server and no internet connection are needed.</li>
+<li>Each case is one card. The picture shows six frames, t-2 to t+3; at the start or the
+   end of the run they shift so that all six are inside it. The case frame has a yellow
+   heading and the context frame is marked. A context frame outside those six, such as
+   the first frame of a child that appears five frames later, takes the place of the
+   outermost one. Each frame is drawn as four views
+   centred on the case position (red cross): XY at the case's z, XZ, YZ, and an XY
+   maximum projection over ±3 µm. Every nucleus is outlined in one colour that it keeps
+   across frames. The case's own tracks have a thicker outline, and their track IDs are
+   written on the projection.</li>
+<li>Under the picture are the question, the flags and the evidence, then the answer row.
+   Give a verdict with a key: <strong>G</strong> good (the tracker is right), <strong>X</strong> bad, <strong>U</strong> unsure.
+   The page then moves to the next case. <strong>C</strong> clears the verdict. <strong>N</strong> / <strong>P</strong> (or
+   <strong>J</strong> / <strong>K</strong>, or the arrow keys) move without answering.</li>
+<li>For a case that is wrong, record what is right: pick a <strong>class</strong>, and fill in the
+   parent ID, daughter IDs, previous ID or division frame where they apply, and a note.
+   Tab reaches these boxes; Esc leaves a box so that the keys work again.</li>
+<li>The header shows how many cases have a verdict. Use the case-type list and
+   <strong>only cases without a verdict</strong> to see what is left; with that box ticked, a case
+   leaves the list when it gets a verdict.</li>
+<li>Press <strong>Export CSV</strong>. The browser downloads <code>cases_reviewed.csv</code>: the whole sheet,
+   every column, with your answers filled in. Move it into the output folder.</li>
+</ol>
+<p>Answers are kept in the browser on that computer as you enter them, so you can close the
+page and continue later in the same browser. They are not in any file until you export.
+Clearing the browser's site data, a private window, or another browser or computer
+starts without them, so export when you stop for the day.</p>
+<h4 id="option-b-in-napari">Option B: in napari<a class="headerlink" href="#option-b-in-napari" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span><span class="s2">"&lt;project&gt;/track_review/&lt;scene&gt;/review.json"</span>
 </code></pre></div>
+<ol>
+<li>A napari window opens on the first case, at its frame and position, with the case's
+   mask selected. The dock on the right shows the question and the evidence, and holds
+   the same fields as the browser page.</li>
+<li>Look at the case: scroll z with the slider or the mouse wheel, press <strong>Alt+O</strong> to
+   jump to the context frame and back, and <strong>Shift+S</strong> to show only the case's mask.</li>
+<li>Give a verdict: <strong>G</strong> good, <strong>X</strong> bad, <strong>Alt+U</strong> unsure, <strong>C</strong> clear. Fill in the
+   class, IDs and notes in the dock when the tracker is wrong.</li>
+<li><strong>N</strong> (or Alt+Right) goes to the next case, Alt+Left to the previous one.</li>
+<li>The sheet is saved when you move to another case, set a verdict, press Ctrl+S or
+   close the window. To stop, close the window. To continue, run the same command; add
+   <code>--row 40</code> to start at case 41.</li>
+</ol>
 <p>To keep the generated sheet unchanged, for example when several people review the same
-cases, give each reviewer their own file with <code>--annotations-file</code>.</p>
-<p><strong>4. If the data moves.</strong> <code>review.json</code> holds the full paths of the masks and the image.
-After moving them, or to review on another computer, edit those two paths (see the note on
-Windows paths in the <a href="#example-the-figure-5-lattice-review">example</a>). <code>cases.csv</code> can stay as it is.</p>
+cases, give each reviewer their own file with <code>--annotations-file</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--annotations-file<span class="w"> </span>reviewer_a.csv
+</code></pre></div>
+<p>All shortcuts are listed under <a href="#shortcuts">Shortcuts</a>, and how saving works under
+<a href="#saving">Saving</a>.</p>
+<h4 id="using-both">Using both<a class="headerlink" href="#using-both" title="Permanent link">&para;</a></h4>
+<p>A sheet exported from the browser opens in napari, with its answers, as an annotations
+file:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--annotations-file<span class="w"> </span>cases_reviewed.csv
+</code></pre></div>
+<p>Napari then saves into <code>cases_reviewed.csv</code>. For example, filter the sheet to
+<code>verdict = unsure</code> in a spreadsheet to find the row numbers, and open them with <code>--row</code>.</p>
+<p>A sheet reviewed in napari can be shown in the browser with its answers by redrawing the
+page:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--html<span class="w">                                 </span><span class="c1"># page for cases.csv</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>bfs<span class="w"> </span>review-tracks<span class="w"> </span>review.json<span class="w"> </span>--annotations-file<span class="w"> </span>reviewer_a.csv<span class="w"> </span>--html<span class="w">   </span><span class="c1"># reviewer_a.html</span>
+</code></pre></div>
+<p>The page starts from the answers in the sheet, and an answer you enter in the page
+replaces the sheet's answer for that case. If the sheet's answers changed after you
+entered answers in the browser (it was reviewed in napari in between), the redrawn page
+shows the sheet's answers and a notice with two buttons: <strong>Use this browser's answers</strong>
+puts the browser's earlier answers over the sheet's, and <strong>Keep the sheet's answers</strong>
+discards them. Adding rows to the sheet does not trigger the notice, and neither does
+replacing the sheet with the CSV exported from this browser, because the two then agree.</p>
+<p>Redrawing removes the old page first, then draws the pictures, then writes the new page.
+If it stops part-way, run it again.</p>
+<h3 id="step-6-use-the-result">Step 6. Use the result<a class="headerlink" href="#step-6-use-the-result" title="Permanent link">&para;</a></h3>
+<p>The reviewed sheet is a CSV with one row per case. <code>verdict</code> is <code>good</code>, <code>bad</code>, <code>unsure</code>
+or empty; <code>annotation_class</code> says what a wrong case really is; the ID columns record the
+correct parent, daughters or previous identity. Count verdicts per <code>case_type</code> for an
+error rate of the run, or read the <code>bad</code> rows to see which tracking parameter to change.
+After changing parameters and tracking again, make a new case list in a new output folder:
+the track IDs of a new run differ, so a sheet belongs to the run it was made from.</p>
+<h3 id="if-the-data-moves">If the data moves<a class="headerlink" href="#if-the-data-moves" title="Permanent link">&para;</a></h3>
+<p><code>review.json</code> holds the full paths of the masks and the image. After moving them, or to
+review in napari on another computer, edit those two paths (see the note on Windows paths
+in the <a href="#example-the-figure-5-lattice-review">example</a>). <code>cases.csv</code> can stay as it is.
+The browser page needs neither: copy <code>cases.html</code> and <code>cases_img/</code> together.</p>
+<h3 id="if-something-goes-wrong">If something goes wrong<a class="headerlink" href="#if-something-goes-wrong" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Message or symptom</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>No tracking_data.json in ...</code></td>
+<td>The first argument is not a tracked scene folder. Use the folder under <code>&lt;project&gt;/tracked/</code> that holds <code>tracking_data.json</code>.</td>
+</tr>
+<tr>
+<td><code>Two files for T...</code></td>
+<td>The image folder holds more than one channel. Add <code>--image-pattern</code>, e.g. <code>"*_C1_T*.tif"</code>.</td>
+</tr>
+<tr>
+<td><code>... image is (Z, Y, X) ...</code> with another shape than the masks</td>
+<td>The image is not the one the masks were made from, usually an uncropped one. Point at the cropped image.</td>
+</tr>
+<tr>
+<td><code>... already exists and may hold review verdicts</code></td>
+<td>The output folder already has a sheet. Use a new output folder.</td>
+</tr>
+<tr>
+<td><code>No lineage events in ...</code></td>
+<td>The run recorded no division, link, late start or early end, so there is nothing to review.</td>
+</tr>
+<tr>
+<td>The page shows broken pictures</td>
+<td><code>cases_img/</code> is not beside <code>cases.html</code>. Copy both, or redraw with <code>--html</code>.</td>
+</tr>
+<tr>
+<td>Answers are missing in the browser page</td>
+<td>They are stored per browser and computer. Open the page in the browser you reviewed in, or load the exported sheet with <code>--annotations-file ... --html</code>.</td>
+</tr>
+<tr>
+<td>napari is very slow under WSL</td>
+<td>See the note below.</td>
+</tr>
+</tbody>
+</table>
+<p><code>--validate</code> loads every layer's file list, reads the header of every frame's file,
+checks that each case lies inside the run's frames and volume, reads each tracker's
+lineage and creates the working CSV. Napari is only needed to open the viewer.</p>
+<p>The viewer runs from a native Windows install, so WSL is not needed. Under WSL, BFS tells
+Mesa to render with the GPU (<code>GALLIUM_DRIVER=d3d12</code>); without it napari falls back to
+software OpenGL and a full-size volume is very slow. Set <code>GALLIUM_DRIVER</code> yourself to
+override.</p>
 <h2 id="manifest">Manifest<a class="headerlink" href="#manifest" title="Permanent link">&para;</a></h2>
 <p>A JSON file. Relative paths are relative to the manifest.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ANNOTATE_DIVISIONS.csv"</span><span class="p">,</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"preprocessed/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">    </span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tracked/stitched_with_metadata_S0"</span><span class="p">},</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span><span class="nt">"HOCT"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tracking_json"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0/tracking_data.json"</span><span class="p">}</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span><span class="p">},</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">  </span><span class="nt">"segmentation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"segmented/ruleE_bridgefix_merged"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_cp_masks.tif*"</span><span class="p">},</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">  </span><span class="nt">"compare"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"testing/OTHER_RUN"</span><span class="p">},</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="w">  </span><span class="nt">"classes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"real_division"</span><span class="p">,</span><span class="w"> </span><span class="s2">"missing_parent_link"</span><span class="p">,</span><span class="w"> </span><span class="s2">"segmentation_fragment"</span><span class="p">,</span><span class="w"> </span><span class="s2">"unsure"</span><span class="p">]</span>
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ANNOTATE_DIVISIONS.csv"</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.145</span><span class="p">,</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"preprocessed/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"tracked/stitched_with_metadata_S0"</span><span class="p">},</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="nt">"HOCT"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"tracking_json"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hoct/stitched_with_metadata_S0/tracking_data.json"</span><span class="p">}</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span><span class="p">},</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">  </span><span class="nt">"segmentation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"segmented/ruleE_bridgefix_merged"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_cp_masks.tif*"</span><span class="p">},</span>
+<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">  </span><span class="nt">"compare"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"testing/OTHER_RUN"</span><span class="p">},</span>
+<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span>
+<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="w">  </span><span class="nt">"classes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"real_division"</span><span class="p">,</span><span class="w"> </span><span class="s2">"missing_parent_link"</span><span class="p">,</span><span class="w"> </span><span class="s2">"segmentation_fragment"</span><span class="p">,</span><span class="w"> </span><span class="s2">"unsure"</span><span class="p">]</span>
+<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="p">}</span>
 </code></pre></div>
 <table>
 <thead>
@@ -4250,9 +4508,9 @@ behind. It refuses when the sheet, its <code>_autosave.csv</code>, or the <code>
 its autosave) already exists, because those may hold verdicts and the review would open
 them instead of the new sheet. The run's first and last frames come from the tracker's
 masks.</p>
-<p>A manifest written by <code>bfs make-review-cases</code> already has its <code>cases.csv</code>. To build the
-full sheet for it, first set <code>cases</code> in <code>review.json</code> to a new file name, for example
-<code>cases_full.csv</code>.</p>
+<p><code>bfs make-review-cases</code> writes its <code>cases.csv</code> this way, so a manifest it wrote needs no
+<code>--build-cases</code>. Use the flag for a manifest you wrote by hand, for example one with two
+trackers.</p>
 <p>Every lineage event becomes one row, so a reviewed sheet covers the whole run:</p>
 <table>
 <thead>
@@ -4355,6 +4613,7 @@ IDs and frames.</p>
 <code>previous_identity_track_id</code> and <code>actual_division_timepoint</code>. Other columns are kept
 as they are.</p>
 <h2 id="shortcuts">Shortcuts<a class="headerlink" href="#shortcuts" title="Permanent link">&para;</a></h2>
+<p>These are the napari reviewer's keys. The browser page lists its own in its header.</p>
 <table>
 <thead>
 <tr>
@@ -4441,18 +4700,18 @@ masks and no <code>tracking_data.json</code>, so it is not a run that can be rev
 <p>In the manifest, a Windows path needs each backslash doubled (<code>"\\\\allen\\aics\\bfs\\..."</code>),
 because a single backslash starts a JSON escape. Forward slashes also work
 (<code>"//allen/aics/bfs/..."</code>).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"BFS/reproducibility/fig5_lattice/review/bfs/annotations.csv"</span><span class="p">,</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"</span><span class="p">}},</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"cases"</span><span class="p">:</span><span class="w"> </span><span class="s2">"BFS/reproducibility/fig5_lattice/review/bfs/annotations.csv"</span><span class="p">,</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">"voxel_z_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">"voxel_xy_um"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.14499219272808386</span><span class="p">,</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">  </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026/Fig1_Fig5_S7_TableS3_lattice_and_CTC_tracking/inputs/Lattice_20260626_AICS61_H2B_2.34_3.13/preprocessed/FixedOffsetCorrected_AttenuationCorrected_Denoised_Crop/stitched_with_metadata_S0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"*_C1_T*.tif"</span><span class="p">,</span><span class="w"> </span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"H2B denoised"</span><span class="p">},</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">  </span><span class="nt">"trackers"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"BFS"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"masks"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;mount&gt;/BFS_paper_2026_not_released/CTC_Tracking_Data/BFS_tracking_figure/exp/pr777_lattice/stitched_with_metadata_S0"</span><span class="p">}},</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">  </span><span class="nt">"ctc_origin"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="p">}</span>
 </code></pre></div>
-<p><code>bfs make-review-cases</code> on this run writes 130 cases: 112 recorded divisions and 18 tracks
-that start without a parent. They include all 76 cases of <code>review/bfs/annotations.csv</code>, at
-the same frames and positions.</p>
+<p><code>bfs make-review-cases</code> on this run writes 151 cases: 106 divisions, 6 single-child
+links, 18 tracks that start without a parent and 21 tracks that end early. They include
+all 76 cases of <code>review/bfs/annotations.csv</code>, at the same frames and positions.</p>
 <p>The Figure 5 OME-Zarr deposit (<code>Lattice_20260626_AICS61_H2B_stitched_TP100-299.ome.zarr</code>)
 is the full stitched volume, not the crop the masks were made from. Validation therefore
 refuses it as the image for these masks.</p>
