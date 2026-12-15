@@ -25,7 +25,7 @@ from bfs2.visualization.track_review_data import (
     tracked_series,
     working_csv,
 )
-from bfs2.visualization.track_review_launch import TrackReviewRequest, validate_review
+from bfs2.visualization.track_review_launch import TrackReviewRequest, build_case_sheet, validate_review
 
 xp = get_array_module("numpy")
 SHAPE = (3, 5, 5)
@@ -475,6 +475,161 @@ def test_validate_review_creates_the_working_csv(package):
     out = package / "verdicts/mine.csv"
     result = validate_review(TrackReviewRequest(package / "review.json", out))
     assert (result.annotations_file, result.cases, result.frames) == (out, 2, 3) and out.exists()
+
+
+@pytest.mark.unit
+def test_build_case_sheet_writes_every_trackers_events_and_validates_them(package):
+    _track_json(package / "hoct/S0/tracking_data.json", {9: [(100, []), (101, [])], 11: [(t, []) for t in TIMES]})
+    manifest = _edit_manifest(package, cases="built/cases.csv")
+    result = build_case_sheet(TrackReviewRequest(manifest))
+    sheet = pd.read_csv(package / "built/cases.csv", dtype=str, keep_default_na=False)
+    assert (result.annotations_file, result.cases, result.frames) == (package / "built/cases.csv", 2, 3)
+    assert sorted(zip(sheet.tracker, sheet.case_type, sheet.case_id, strict=True)) == [
+        ("BFS", "continuation_relabel", "T102:parent9:children10"),
+        ("HOCT", "track_end", "T101:terminal9"),
+    ]
+    assert set(sheet.compare_with) == {"img_C1_T0102_tracked.tif"}
+
+
+@pytest.mark.unit
+def test_build_case_sheet_never_overwrites_a_sheet_and_needs_the_tracking_json(package):
+    with pytest.raises(FileExistsError, match="may hold verdicts"):
+        build_case_sheet(TrackReviewRequest(package / "review.json"))
+    manifest = _edit_manifest(package, cases="new.csv")
+    (package / "hoct/S0/tracking_data.json").unlink()
+    with pytest.raises(FileNotFoundError, match="No tracking JSON for HOCT"):
+        build_case_sheet(TrackReviewRequest(manifest))
+    assert not (package / "new.csv").exists()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("existing", ["new_autosave.csv", "mine.csv", "mine_autosave.csv"])
+def test_build_case_sheet_refuses_a_sheet_the_review_would_open_instead(package, existing):
+    (package / existing).write_text("verdicts", encoding="utf-8")
+    manifest = _edit_manifest(package, cases="new.csv")
+    with pytest.raises(FileExistsError, match=existing):
+        build_case_sheet(TrackReviewRequest(manifest, package / "mine.csv"))
+    assert not (package / "new.csv").exists()
+
+
+@pytest.mark.unit
+def test_build_case_sheet_does_not_replace_a_sheet_published_during_the_build(package, monkeypatch):
+    import bfs2.visualization.track_review_launch as launch
+
+    manifest = _edit_manifest(package, cases="new.csv")
+    real = launch.load_review
+
+    def publish_meanwhile(*args, **kwargs):
+        data = real(*args, **kwargs)
+        (package / "new.csv").write_text("verdicts", encoding="utf-8")  # another build won the race
+        return data
+
+    monkeypatch.setattr(launch, "load_review", publish_meanwhile)
+    with pytest.raises(FileExistsError):
+        build_case_sheet(TrackReviewRequest(manifest))
+    assert (package / "new.csv").read_text(encoding="utf-8") == "verdicts"
+    assert sorted(p.name for p in package.glob("new*")) == ["new.csv"]
+
+
+@pytest.mark.unit
+def test_build_case_sheet_refuses_an_autosave_that_appears_during_the_build(package, monkeypatch):
+    import bfs2.visualization.track_review_launch as launch
+
+    manifest = _edit_manifest(package, cases="new.csv")
+    real = launch.load_review
+
+    def autosave_meanwhile(*args, **kwargs):
+        data = real(*args, **kwargs)
+        (package / "mine_autosave.csv").write_text("verdicts", encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(launch, "load_review", autosave_meanwhile)
+    with pytest.raises(FileExistsError, match="mine_autosave.csv appeared during the build"):
+        build_case_sheet(TrackReviewRequest(manifest, package / "mine.csv"))
+    assert (package / "mine_autosave.csv").read_text(encoding="utf-8") == "verdicts"
+    assert not (package / "new.csv").exists() and not (package / "mine.csv").exists()  # rolled back
+
+
+@pytest.mark.unit
+def test_build_case_sheet_rollback_keeps_a_published_sheet_saved_since(package, monkeypatch):
+    import bfs2.visualization.track_review_launch as launch
+
+    manifest = _edit_manifest(package, cases="new.csv")
+    real = launch._publish
+
+    def reviewer_saves_the_first_sheet(built, target):
+        real(built, target)
+        if target.name == "new.csv":  # a reviewer opens the published sheet and saves a verdict
+            target.write_text("verdicts", encoding="utf-8")
+        else:
+            raise OSError("disk full")
+
+    monkeypatch.setattr(launch, "_publish", reviewer_saves_the_first_sheet)
+    with pytest.raises(OSError, match="disk full"):
+        build_case_sheet(TrackReviewRequest(manifest, package / "mine.csv"))
+    assert (package / "new.csv").read_text(encoding="utf-8") == "verdicts"
+
+
+@pytest.mark.unit
+def test_build_case_sheet_removes_a_sheet_whose_copy_failed(package, monkeypatch):
+    import bfs2.visualization.track_review_launch as launch
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(launch.shutil, "copyfileobj", disk_full)
+    with pytest.raises(OSError, match="disk full"):
+        build_case_sheet(TrackReviewRequest(_edit_manifest(package, cases="new.csv")))
+    assert sorted(p.name for p in package.glob("new*")) == []
+
+
+@pytest.mark.unit
+def test_build_case_sheet_annotations_file_may_be_the_case_sheet(package):
+    manifest = _edit_manifest(package, cases="new.csv")
+    result = build_case_sheet(TrackReviewRequest(manifest, package / "new.csv"))
+    assert result.annotations_file == package / "new.csv" and result.cases == 2
+
+
+@pytest.mark.unit
+def test_build_case_sheet_rolls_back_when_the_annotations_copy_fails(package):
+    (package / "out").write_text("a file where a folder should be", encoding="utf-8")
+    manifest = _edit_manifest(package, cases="new.csv")
+    with pytest.raises(OSError):
+        build_case_sheet(TrackReviewRequest(manifest, package / "out/mine.csv"))
+    assert not (package / "new.csv").exists()
+
+
+@pytest.mark.unit
+def test_build_case_sheet_validates_before_writing(package):
+    manifest = _edit_manifest(package, cases="new.csv", image={"path": "nowhere", "pattern": "*_C1_T*.tif"})
+    with pytest.raises(FileNotFoundError):
+        build_case_sheet(TrackReviewRequest(manifest))
+    assert sorted(p.name for p in package.glob("new*")) == []
+
+
+@pytest.mark.unit
+def test_build_case_sheet_seeds_the_annotations_file(package):
+    manifest = _edit_manifest(package, cases="new.csv")
+    result = build_case_sheet(TrackReviewRequest(manifest, package / "out/mine.csv"))
+    assert result.annotations_file == package / "out/mine.csv" and result.annotations_file.exists()
+
+
+@pytest.mark.unit
+def test_build_case_sheet_rejects_a_run_without_lineage_events(package):
+    _track_json(package / "bfs/S0/tracking_data.json", {9: [(t, []) for t in TIMES]})
+    _track_json(package / "hoct/S0/tracking_data.json", {9: [(t, []) for t in TIMES]})
+    with pytest.raises(ValueError, match="No lineage events"):
+        build_case_sheet(TrackReviewRequest(_edit_manifest(package, cases="new.csv")))
+
+
+@pytest.mark.unit
+def test_fire_routes_review_tracks_build_cases(package):
+    fire = pytest.importorskip("fire")
+    from bfs2.cli_entry import BFS2Console
+
+    manifest = _edit_manifest(package, cases="built.csv")
+    assert fire.Fire(BFS2Console(), command=["review-tracks", str(manifest), "--build-cases"]) == 0
+    assert (package / "built.csv").exists()
 
 
 @pytest.mark.unit

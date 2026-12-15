@@ -3456,7 +3456,9 @@ class BFS2CLI:
         print(f"{result.cases} review cases: {result.annotations_file}")
         return 0
 
-    def review_tracks(self, manifest: str, annotations_file: str = "", validate: bool = False, row: int = 0) -> int:
+    def review_tracks(
+        self, manifest: str, annotations_file: str = "", validate: bool = False, row: int = 0, build_cases: bool = False
+    ) -> int:
         """Step through tracking review cases (divisions, new tracks, identity breaks) in napari.
 
         The manifest names the case CSV, each tracker's masks and tracking_data.json,
@@ -3468,15 +3470,26 @@ class BFS2CLI:
 
         Example: bfs review-tracks review.json --annotations-file my_verdicts.csv
         Use --validate to check every case and layer and create the CSV without Qt.
+        Use --build-cases to write the manifest's case CSV from each tracker's
+        tracking_data.json (every division, single-child link, parentless start and
+        track end, flagged ones first); it refuses to overwrite an existing sheet.
         """
         from pathlib import Path
 
-        from bfs2.visualization.track_review_launch import TrackReviewRequest, launch_review, validate_review
+        from bfs2.visualization.track_review_launch import (
+            TrackReviewRequest,
+            build_case_sheet,
+            launch_review,
+            validate_review,
+        )
 
         request = TrackReviewRequest(
             Path(manifest).expanduser(), Path(annotations_file).expanduser() if annotations_file else None, int(row)
         )
-        result = validate_review(request) if validate else launch_review(request)
+        if build_cases:
+            result = build_case_sheet(request)
+        else:
+            result = validate_review(request) if validate else launch_review(request)
         print(f"{result.cases} review cases over {result.frames} frames: {result.annotations_file}")
         return 0
 
