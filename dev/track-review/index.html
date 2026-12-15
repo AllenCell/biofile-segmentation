@@ -4060,6 +4060,10 @@ tracking run.</p>
 <p><code>--validate</code> loads every layer's file list, reads the header of every frame's file,
 checks that each case lies inside the run's frames and volume, reads each tracker's
 lineage and creates the working CSV. Napari is only needed to open the viewer.</p>
+<p>The viewer runs from a native Windows install, so WSL is not needed. Under WSL, BFS tells
+Mesa to render with the GPU (<code>GALLIUM_DRIVER=d3d12</code>); without it napari falls back to
+software OpenGL and a full-size volume is very slow. Set <code>GALLIUM_DRIVER</code> yourself to
+override.</p>
 <h2 id="from-a-bfs-project-to-a-review">From a BFS project to a review<a class="headerlink" href="#from-a-bfs-project-to-a-review" title="Permanent link">&para;</a></h2>
 <p><code>bfs make-review-cases</code> writes the case sheet and the manifest for one tracked scene, so
 you can start a review without writing either file by hand.</p>
