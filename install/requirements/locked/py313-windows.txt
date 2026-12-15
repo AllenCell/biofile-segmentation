@@ -131,7 +131,7 @@ cp-measure==0.2.0
     # via bfs2 (pyproject.toml)
 cryptography==51.0.1
     # via pyjwt
-cuda-pathfinder==1.9.1
+cuda-pathfinder==1.10.0
     # via
     #   bfs2 (pyproject.toml)
     #   cupy-cuda13x
@@ -184,7 +184,7 @@ elementpath==5.1.4
     # via xmlschema
 executing==2.3.0
     # via stack-data
-fastapi==0.168.0
+fastapi==0.168.1
     # via bfs2 (pyproject.toml)
 fastremap==1.21.0
     # via

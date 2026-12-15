@@ -82,6 +82,11 @@ Programmatic data loading::
 
 from typing import TYPE_CHECKING
 
+from bfs2.utils.wsl import prefer_wsl_gpu_opengl
+
+# Every napari launcher imports this package before it opens a viewer.
+prefer_wsl_gpu_opengl()
+
 # Lazy import mapping: attribute name -> (module, attribute)
 _LAZY_IMPORTS = {
     # Dask loaders

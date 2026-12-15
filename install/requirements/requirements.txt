@@ -136,7 +136,7 @@ cuda-bindings==13.5.1
     # via
     #   cupti-python
     #   torch
-cuda-pathfinder==1.9.1
+cuda-pathfinder==1.10.0
     # via
     #   bfs2 (pyproject.toml)
     #   cuda-bindings
@@ -197,7 +197,7 @@ elementpath==5.1.4
     # via xmlschema
 executing==2.3.0
     # via stack-data
-fastapi==0.168.0
+fastapi==0.168.1
     # via bfs2 (pyproject.toml)
 fastremap==1.21.0
     # via
