@@ -231,7 +231,8 @@ concatenated zstd frames are not portable; Windows unbuffered writes; one proces
 raw CZIs; `TiffTag.overwrite` appends; curate `formats.py` (`.ome.tif` suffix trap, transitive GPL).
 
 **`bfs2/visualization/CLAUDE.md`** — napari layers load lazily (Dask, `cache=True`); annotator build marker;
-never `setModel()` on a magicgui `Table`; napari's reader ignores OME `PhysicalSize`.
+never `setModel()` on a magicgui `Table`; napari's reader ignores OME `PhysicalSize`; napari under WSL
+needs `GALLIUM_DRIVER=d3d12` or it renders on the CPU.
 
 **`bfs2/ui/CLAUDE.md`** — cross-page actions read SAVED params (`widgets_offscreen`, `get_widget_param`);
 long stages run as background jobs (no `st.*` in workers); GUI requests come from the shared mapper;

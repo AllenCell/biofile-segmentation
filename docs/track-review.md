@@ -23,6 +23,11 @@ bfs review-tracks review.json --row 12                          # start at case 
 checks that each case lies inside the run's frames and volume, reads each tracker's
 lineage and creates the working CSV. Napari is only needed to open the viewer.
 
+The viewer runs from a native Windows install, so WSL is not needed. Under WSL, BFS tells
+Mesa to render with the GPU (`GALLIUM_DRIVER=d3d12`); without it napari falls back to
+software OpenGL and a full-size volume is very slow. Set `GALLIUM_DRIVER` yourself to
+override.
+
 ## From a BFS project to a review
 
 `bfs make-review-cases` writes the case sheet and the manifest for one tracked scene, so

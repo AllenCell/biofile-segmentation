@@ -66,3 +66,18 @@ hand.
 - The viewer has its own hardcoded `voxel_size=(0.50, 0.16, 0.16)` in `ViewerState.__init__` and
   `napari_viewer.py`; it is only reached when a caller omits the argument, but it is the same silent-
   default class.
+
+## napari under WSL renders on the CPU unless Mesa is told to use the GPU
+Under WSLg, Mesa does not pick its `d3d12` driver on its own: it tries zink (`MESA: error: ZINK:
+failed to choose pdev`, `egl: failed to create dri2 screen`) and falls back to **llvmpipe**, software
+OpenGL. napari still opens, but a full-size volume crawls or looks frozen, and the log shows only those
+warnings. `GALLIUM_DRIVER=d3d12` gives the GPU (`D3D12 (NVIDIA …)` renderer).
+`prefer_wsl_gpu_opengl()` (`bfs2/utils/wsl.py`) sets it when the process is on WSL, `/dev/dxg`
+exists (GPU passthrough), Mesa can load `d3d12_dri.so` (from `LIBGL_DRIVERS_PATH` when that is set,
+which is then the only place Mesa looks, else from the standard DRI directories), and the user has
+not set a driver. Never set it
+without the driver check: Mesa does not fall back from a `GALLIUM_DRIVER` it cannot load, so the viewer
+would not start at all. It runs when `bfs2/visualization/__init__.py`
+is imported, which every napari launcher does before it creates a viewer. A new launcher that opens
+napari without importing `bfs2.visualization` first must call it itself. Check the renderer with
+`GL.glGetString(GL.GL_RENDERER)` after creating a `QOpenGLContext`, not by watching the window open.
