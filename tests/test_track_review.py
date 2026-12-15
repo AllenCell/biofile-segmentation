@@ -9,8 +9,10 @@ import pytest
 import tifffile
 
 from bfs2.utils.xp import get_array_module
-from bfs2.visualization.track_review_cases import ReviewCasesRequest, make_review_cases, review_cases
+from bfs2.visualization import track_review_page
+from bfs2.visualization.track_review_cases import ReviewCasesRequest, make_review_cases
 from bfs2.visualization.track_review_data import (
+    EDITABLE,
     AnnotationTable,
     TiffSeries,
     case_tracker,
@@ -26,6 +28,7 @@ from bfs2.visualization.track_review_data import (
     working_csv,
 )
 from bfs2.visualization.track_review_launch import TrackReviewRequest, build_case_sheet, validate_review
+from bfs2.visualization.track_review_page import write_review_page
 
 xp = get_array_module("numpy")
 SHAPE = (3, 5, 5)
@@ -693,51 +696,18 @@ def _cases_request(root: Path, **changes) -> ReviewCasesRequest:
 
 
 @pytest.mark.unit
-def test_review_cases_lists_divisions_and_late_parentless_tracks(tmp_path):
-    path = tmp_path / "tracking_data.json"
-    _run_json(
-        path,
-        {
-            1: [(100, None, [], 800.0), (101, None, [2, 3], 820.0)],  # divides; starts in the first frame
-            2: [(102, 1, [], 400.0)],
-            3: [(102, 1, [], 410.0)],
-            4: [(101, None, [], 55.5), (102, None, [], 60.0)],  # starts late without a parent
-            5: [(100, None, [6, 50], None), (101, None, [], None), (102, None, [], None)],  # runs on past its split
-            6: [(101, 5, [], None)],
-            7: [(102, 99, [], 70.0)],  # its parent is not in the run
-            8: [],
-        },
-    )
-    mask_at = {t: tmp_path / f"run/S0/img_T{t:04d}_tracked.tif" for t in TIMES}
+def test_make_review_cases_writes_a_sheet_manifest_and_page_that_validate(tracking_run):
+    _write_series(tracking_run / "segmented/S0", "img_C1_T{t:04d}_cp_masks.tif", _masks({100: 7, 101: 7, 102: 8}))
 
-    rows = review_cases(path, mask_at, "BFS")
-
-    assert [row["case_id"] for row in rows] == [
-        "T101:parent5:children6",
-        "T102:parent1:children2,3",
-        "T101:unlinked4",
-        "T102:unlinked7",
-    ]
-    one_daughter, division, late, orphan = rows
-    assert (division["case_type"], division["timepoint"], division["track_ids"]) == ("division_candidate", 101, "1 2 3")
-    assert (division["z"], division["y"], division["x"], division["tracker"]) == (1.0, 2.0, 2.0, "BFS")
-    assert division["open_mask"] == str(mask_at[101]) and division["compare_with"] == mask_at[102].name
-    assert division["evidence"] == "mother 820.0 um3 at T101; daughters 400.0 um3, 410.0 um3 at T102"
-    # Track 5 is shown where it divides (T100), not in its last frame, and the missing child 50 is dropped.
-    assert (one_daughter["timepoint"], one_daughter["track_ids"]) == (100, "5 6")
-    assert "the only daughter recorded, unknown volume at T101" in one_daughter["evidence"]
-    assert (late["case_type"], late["track_ids"], late["compare_with"]) == ("new_id_without_parent", "4", "")
-    assert late["evidence"] == "55.5 um3 in its first frame; the track is 2 frames long"
-    assert (orphan["timepoint"], orphan["track_ids"]) == (102, "7")
-
-
-@pytest.mark.unit
-def test_make_review_cases_writes_a_sheet_and_manifest_that_validate(tracking_run):
-    result = make_review_cases(_cases_request(tracking_run))
+    result = make_review_cases(_cases_request(tracking_run, segmentation=tracking_run / "segmented/S0"))
 
     review = (tracking_run / "review").resolve()
-    assert (result.manifest, result.cases_file) == (review / "review.json", review / "cases.csv")
-    assert (result.cases, result.divisions, result.parentless) == (2, 1, 1)
+    assert (result.manifest, result.cases_file, result.page) == (
+        review / "review.json",
+        review / "cases.csv",
+        review / "cases.html",
+    )
+    assert (result.cases, result.case_types) == (2, {"division_candidate": 1, "new_id_without_parent": 1})
     manifest = json.loads(result.manifest.read_text(encoding="utf-8"))
     assert manifest == {
         "cases": "cases.csv",
@@ -745,42 +715,30 @@ def test_make_review_cases_writes_a_sheet_and_manifest_that_validate(tracking_ru
         "voxel_xy_um": 0.25,
         "image": {"path": (tracking_run / "preprocessed/S0").resolve().as_posix(), "pattern": "*_C1_T*.tif"},
         "trackers": {"BFS": {"masks": (tracking_run / "tracked/S0").resolve().as_posix()}},
+        "segmentation": {"path": (tracking_run / "segmented/S0").resolve().as_posix()},
     }
     sheet = pd.read_csv(result.cases_file, dtype=str, keep_default_na=False)
-    assert list(sheet["case_id"]) == ["T102:parent1:children2,3", "T101:unlinked4"]
-    assert list(sheet["compare_with"]) == ["img_C1_T0102_tracked.tif", ""]
+    assert sorted(sheet["case_id"]) == ["T101:unlinked4", "T102:parent1:children2,3"]
+    assert sorted(path.name for path in (review / "cases_img").iterdir()) == ["0001.jpg", "0002.jpg"]
     checked = validate_review(TrackReviewRequest(result.manifest))
     assert (checked.cases, checked.frames) == (2, 3)
-    assert load_review(load_manifest(result.manifest)).warnings == []
 
 
 @pytest.mark.unit
-def test_make_review_cases_never_overwrites_a_sheet_or_manifest(tracking_run):
+def test_make_review_cases_html_false_writes_no_page(tracking_run):
+    result = make_review_cases(_cases_request(tracking_run, html=False))
+
+    assert result.page is None
+    assert sorted(path.name for path in (tracking_run / "review").iterdir()) == ["cases.csv", "review.json"]
+    assert "segmentation" not in json.loads(result.manifest.read_text(encoding="utf-8"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["cases.csv", "cases_autosave.csv", "review.json"])
+def test_make_review_cases_never_overwrites_a_sheet_or_manifest(tracking_run, name):
     review = tracking_run / "review"
     review.mkdir()
-    for name in ("cases.csv", "review.json"):
-        (review / name).write_text("verdicts", encoding="utf-8")
-        with pytest.raises(FileExistsError, match="may hold review verdicts"):
-            make_review_cases(_cases_request(tracking_run))
-        assert (review / name).read_text(encoding="utf-8") == "verdicts"
-        (review / name).unlink()
-    assert not list(review.iterdir())
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("name", ["cases.csv", "review.json"])
-def test_make_review_cases_keeps_a_file_that_appears_while_it_runs(tracking_run, monkeypatch, name):
-    """A second run that passed every earlier check must still not replace or remove the first run's file."""
-    from bfs2.visualization import track_review_cases
-
-    review = tracking_run / "review"
-
-    def rows_after_the_other_run_wrote(*args, **kwargs):
-        review.mkdir()
-        (review / name).write_text("verdicts", encoding="utf-8")
-        return review_cases(*args, **kwargs)
-
-    monkeypatch.setattr(track_review_cases, "review_cases", rows_after_the_other_run_wrote)
+    (review / name).write_text("verdicts", encoding="utf-8")
 
     with pytest.raises(FileExistsError, match="may hold review verdicts"):
         make_review_cases(_cases_request(tracking_run))
@@ -789,13 +747,53 @@ def test_make_review_cases_keeps_a_file_that_appears_while_it_runs(tracking_run,
 
 
 @pytest.mark.unit
+def test_make_review_cases_keeps_a_manifest_that_appears_while_it_runs(tracking_run, monkeypatch):
+    """A second run that passed the first check must still not replace or remove the first run's manifest."""
+    review = tracking_run / "review"
+    created = Path.mkdir
+
+    def mkdir_after_the_other_run_wrote(self, *args, **kwargs):
+        created(self, *args, **kwargs)
+        if self.name == "review":
+            (self / "review.json").write_text("verdicts", encoding="utf-8")
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_after_the_other_run_wrote)
+
+    with pytest.raises(FileExistsError, match="may hold review verdicts"):
+        make_review_cases(_cases_request(tracking_run))
+
+    assert {path.name: path.read_text(encoding="utf-8") for path in review.iterdir()} == {"review.json": "verdicts"}
+
+
+@pytest.mark.unit
+def test_make_review_cases_keeps_a_sheet_that_appears_while_it_runs(tracking_run, monkeypatch):
+    """A sheet another run wrote during the build is kept, and this run's manifest is removed."""
+    from bfs2.visualization import track_review_launch
+
+    review = tracking_run / "review"
+    build = track_review_launch.build_cases
+
+    def rows_after_the_other_run_wrote(*args, **kwargs):
+        (review / "cases.csv").write_text("verdicts", encoding="utf-8")
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(track_review_launch, "build_cases", rows_after_the_other_run_wrote)
+
+    with pytest.raises(FileExistsError):
+        make_review_cases(_cases_request(tracking_run))
+
+    assert {path.name: path.read_text(encoding="utf-8") for path in review.iterdir()} == {"cases.csv": "verdicts"}
+
+
+@pytest.mark.unit
 def test_make_review_cases_names_a_folder_without_tracking_json_and_a_run_without_cases(tracking_run):
     with pytest.raises(FileNotFoundError, match="No tracking_data.json"):
         make_review_cases(_cases_request(tracking_run, masks=tracking_run / "preprocessed/S0"))
-    _run_json(tracking_run / "tracked/S0/tracking_data.json", {1: [(100, None, [], 800.0), (101, None, [], 820.0)]})
-    with pytest.raises(ValueError, match="nothing to review"):
-        make_review_cases(_cases_request(tracking_run))
     assert not (tracking_run / "review").exists()
+    _run_json(tracking_run / "tracked/S0/tracking_data.json", {1: [(t, None, [], 800.0) for t in TIMES]})
+    with pytest.raises(ValueError, match="No lineage events"):
+        make_review_cases(_cases_request(tracking_run))
+    assert not list((tracking_run / "review").iterdir())
 
 
 @pytest.mark.unit
@@ -825,10 +823,181 @@ def test_fire_routes_make_review_cases(tracking_run, capsys):
     ]
     assert fire.Fire(BFS2Console(), command=command) == 0
     printed = capsys.readouterr().out
-    assert "2 review cases (1 recorded divisions, 1 tracks that start without a parent)" in printed
-    manifest = tracking_run / "my review/review.json"
-    assert f'bfs review-tracks "{manifest.resolve()}"' in printed  # quoted: the folder name has a space
-    assert fire.Fire(BFS2Console(), command=["review-tracks", str(manifest), "--validate"]) == 0
+    assert "2 review cases (1 division_candidate, 1 new_id_without_parent)" in printed
+    review = (tracking_run / "my review").resolve()
+    assert f'bfs review-tracks "{review / "review.json"}"' in printed  # quoted: the folder name has a space
+    assert f'open "{review / "cases.html"}"' in printed and (review / "cases.html").exists()
+
+    for folder, flag in (
+        ("no page", ["--html", "false"]),
+        ("no page 2", ["--html=False"]),
+        ("no page 3", ["--nohtml"]),
+    ):
+        assert fire.Fire(BFS2Console(), command=[*command[:3], str(tracking_run / folder), *command[4:], *flag]) == 0
+        assert "Or in a browser" not in capsys.readouterr().out
+        assert not (tracking_run / folder / "cases.html").exists()
+
+
+@pytest.mark.unit
+def test_fire_routes_review_tracks_html(package, capsys):
+    fire = pytest.importorskip("fire")
+    from bfs2.cli_entry import BFS2Console
+
+    mine = package / "mine.csv"
+    command = ["review-tracks", str(package / "review.json"), f"--annotations-file={mine}", "--html"]
+    assert fire.Fire(BFS2Console(), command=command) == 0
+
+    assert f'2 review cases: open "{package / "mine.html"}" in a browser' in capsys.readouterr().out
+    assert sorted(path.name for path in (package / "mine_img").iterdir()) == ["0001.jpg", "0002.jpg"]
+
+
+@pytest.mark.unit
+def test_fire_routes_review_tracks_html_false_to_the_reviewer(package, capsys):
+    fire = pytest.importorskip("fire")
+    from bfs2.cli_entry import BFS2Console
+
+    command = ["review-tracks", str(package / "review.json"), "--validate", "--html", "false"]
+    assert fire.Fire(BFS2Console(), command=command) == 0
+
+    assert "2 review cases over 3 frames" in capsys.readouterr().out and not (package / "cases.html").exists()
+
+
+def _page_constant(page: Path, name: str):
+    """One of the JSON constants embedded in the review page's script."""
+    text = page.read_text(encoding="utf-8")
+    start = text.index(f"{name} = ") + len(name) + 3
+    return json.JSONDecoder().raw_decode(text, start)[0]
+
+
+@pytest.mark.unit
+def test_write_review_page_draws_every_case_and_embeds_the_sheet(package):
+    from PIL import Image
+
+    sheet = pd.read_csv(package / "cases.csv", dtype=str, keep_default_na=False)
+    sheet["verdict"] = ["good", ""]
+    sheet["notes"] = ["</script><b>x", "__COLUMNS__ __STORE__"]
+    sheet.to_csv(package / "cases.csv", index=False)
+
+    result = write_review_page(load_review(load_manifest(package / "review.json")))
+
+    assert (result.page, result.images, result.cases) == (package / "cases.html", package / "cases_img", 2)
+    with Image.open(result.images / "0001.jpg") as image:
+        assert image.size == (2 * (4 * 160 + 3 * 4) + 18, 20 + 3 * (22 + 160 + 18))
+    text = result.page.read_text(encoding="utf-8")
+    assert not re.search(r"__[A-Z]+__", text.replace("__COLUMNS__ __STORE__", ""))  # every slot is filled
+    assert text.count("</script>") == 1  # the note cannot end the script
+    columns = _page_constant(result.page, "COLUMNS")
+    cases = _page_constant(result.page, "CASES")
+    assert [c for c in EDITABLE if c in columns] == list(EDITABLE)
+    assert [case["image"] for case in cases] == ["cases_img/0001.jpg", "cases_img/0002.jpg"]
+    assert [case["row"][columns.index("verdict")] for case in cases] == ["good", ""]
+    assert [case["row"][columns.index("notes")] for case in cases] == ["</script><b>x", "__COLUMNS__ __STORE__"]
+    assert [case["key"] for case in cases] == ["BFS|100|1|2|2|9#1", "HOCT|101|1|2|2|9#1"]  # the sheet has no case_id
+    assert _page_constant(result.page, "CLASSES")[0] == "" and _page_constant(result.page, "EDITABLE") == list(EDITABLE)
+    assert 'EXPORT = "cases_reviewed.csv"' in text
+
+
+@pytest.mark.unit
+def test_write_review_page_escapes_the_sheet_name_in_the_title(package):
+    mine = package / "a&b #1 50%.csv"  # legal on Windows too
+
+    result = write_review_page(load_review(load_manifest(package / "review.json"), mine))
+
+    text = result.page.read_text(encoding="utf-8")
+    assert result.page == package / "a&b #1 50%.html" and (package / "a&b #1 50%_img/0002.jpg").exists()
+    assert "<title>Tracking review: a&amp;b #1 50%.csv</title>" in text
+    assert "<h1>Tracking review: a&amp;b #1 50%.csv</h1>" in text
+    assert 'EXPORT = "a&b #1 50%_reviewed.csv"' in text and '"image": "a&b #1 50%_img/0001.jpg"' in text
+    assert 'c.image.split("/").map(encodeURIComponent)' in text  # "#" and "%" must not cut the picture's address
+
+
+@pytest.mark.unit
+def test_review_page_frames_shift_to_stay_inside_the_run(package):
+    data = load_review(load_manifest(package / "review.json"))
+    first, second = (track_review_page._case(data, index) for index in range(2))
+
+    frames = track_review_page._read_chunk(data, [first, second])
+
+    # Both cases (T100 and T101) show the run's three frames, then frames that do not exist.
+    for case in (first, second):
+        assert [t for t, _, _ in frames[case.index]] == [100, 101, 102, 103, 104, 105]
+        assert [views is not None for _, views, _ in frames[case.index]] == [True, True, True, False, False, False]
+    # Mask label -> track ID: the row's mask_label (3) at the case frame, the track's own label elsewhere.
+    assert [own for _, _, own in frames[first.index]][:3] == [{3: 9}, {9: 9}, {}]
+    assert [own for _, _, own in frames[second.index]][:3] == [{9: 9}, {40: 9}, {}]
+    assert second.context_t == 100 and second.tracker == "HOCT"
+
+
+@pytest.mark.unit
+def test_review_page_case_centre_stays_on_a_voxel_of_the_volume(package):
+    sheet = pd.read_csv(package / "cases.csv", dtype=str, keep_default_na=False)
+    sheet.loc[0, ["z", "y"]] = ["2.75", "4.6"]  # inside the 3 x 5 x 5 volume, but they round to plane 3 and row 5
+    sheet.to_csv(package / "cases.csv", index=False)
+
+    case = track_review_page._case(load_review(load_manifest(package / "review.json")), 0)
+
+    assert case.window.centre == (2, 4, 2)
+
+
+@pytest.mark.unit
+def test_write_review_page_reads_an_ome_zarr_image(package):
+    zarr = pytest.importorskip("zarr")
+    root = zarr.open_group(str(package / "image.ome.zarr"), mode="w")
+    array = root.create_array("0", shape=(3, 1, *SHAPE), dtype="uint16")
+    array[:] = xp.arange(100, 103, dtype=xp.uint16).reshape(3, 1, 1, 1, 1)
+    manifest = _edit_manifest(package, image={"path": "image.ome.zarr"})
+
+    result = write_review_page(load_review(load_manifest(manifest)))
+
+    assert sorted(path.name for path in result.images.iterdir()) == ["0001.jpg", "0002.jpg"]
+
+
+@pytest.mark.unit
+def test_review_page_case_keys_use_the_case_id_only_when_it_names_one_row():
+    frame = pd.DataFrame({"tracker": ["BFS", "HOCT", "BFS"], "case_id": ["a", "a", "b"]})
+    assert track_review_page._case_key(frame) == ["BFS|a", "HOCT|a", "BFS|b"]
+    position = pd.DataFrame({"timepoint": ["5", "5", "6"], "z": "1", "y": "2", "x": "3", "track_ids": ["7", "7", "7"]})
+    by_position = ["5|1|2|3|7#1", "5|1|2|3|7#2", "6|1|2|3|7#1"]
+    assert track_review_page._case_key(position.assign(case_id=["a", "a", "b"])) == by_position  # "a" twice
+    assert track_review_page._case_key(position.assign(case_id=["a", "", "b"])) == by_position
+    # Reordering the rows moves the keys with their cases.
+    assert track_review_page._case_key(position.iloc[[2, 0, 1]]) == [by_position[2], *by_position[:2]]
+    assert track_review_page._case_key(frame.drop(columns="tracker").assign(case_id=["a", "c", "b"])) == [
+        "|a",
+        "|c",
+        "|b",
+    ]
+
+
+@pytest.mark.unit
+def test_review_page_window_pads_outside_the_volume_and_skips_planes_of_a_thick_window():
+    volume = xp.arange(4 * 6 * 6, dtype=xp.uint16).reshape(4, 6, 6) + 1
+
+    def read(zs, ys, xs):
+        return volume[zs.start : zs.stop : zs.step, ys, xs]
+
+    window = track_review_page._Window.around((0.2, 0.6, 5.0), 1.0, 0.5, 0.5)
+    assert (window.centre, window.planes, window.step, window.half, window.mip) == ((0, 1, 5), 2, 1, 2, 6)
+    block = window.read(read, volume.shape, volume.dtype)
+    assert block.shape == (5, 4, 4)
+    assert not block[:2].any() and not block[:, 0].any() and not block[:, :, 3].any()  # z < 0, y < 0, x >= 6
+    assert (block[2:, 1:, :3] == volume[0:3, 0:3, 3:6]).all()
+    outside = track_review_page._Window.around((0, 50, 50), 1.0, 0.5, 0.5).read(read, volume.shape, volume.dtype)
+    assert outside.shape == (5, 4, 4) and not outside.any()
+
+    thick = track_review_page._Window.around((100, 0, 0), 30.0, 0.1, 0.5)
+    assert thick.step == 19 and 2 * thick.planes + 1 <= track_review_page.MAX_Z_PLANES
+
+
+@pytest.mark.unit
+def test_review_page_view_size_and_colours():
+    assert track_review_page._half_um("") == track_review_page._half_um(None) == track_review_page.MIN_HALF_UM
+    assert track_review_page._half_um("0") == track_review_page._half_um("100") == track_review_page.MIN_HALF_UM
+    assert [track_review_page._half_um(bad) for bad in ("-5", "inf", "nan")] == [track_review_page.MIN_HALF_UM] * 3
+    assert track_review_page._half_um("4188.79") == pytest.approx(30.0, abs=0.01)  # a 20 um sphere
+    colours = [track_review_page._colour(label) for label in range(1, 400)]
+    assert all(max(c) == 255 for c in colours) and len(set(colours)) > 300
+    assert not any(r == 255 and g < 80 and b < 80 for r, g, b in colours)  # none reads as the red centre cross
 
 
 def _viewer_and_keys():
@@ -1128,3 +1297,48 @@ def test_launch_review_shows_a_case_whose_z_rounds_past_the_last_plane(package, 
     track_review_launch.launch_review(TrackReviewRequest(package / "review.json", row=1))
     assert seen["step"][:2] == (1, 2)  # T101, the last plane
     assert seen["center_z_um"] == pytest.approx(2.75 * 0.5)  # the camera keeps the case's own position
+
+
+@pytest.mark.unit
+def test_case_frames_shift_inside_the_run_and_always_hold_the_context_frame():
+    times = list(range(100, 120))
+    assert track_review_page.case_frames(110, None, times) == [108, 109, 110, 111, 112, 113]
+    assert track_review_page.case_frames(110, 111, times) == [108, 109, 110, 111, 112, 113]
+    assert track_review_page.case_frames(100, 101, times) == [100, 101, 102, 103, 104, 105]
+    assert track_review_page.case_frames(119, 118, times) == [114, 115, 116, 117, 118, 119]
+    assert track_review_page.case_frames(101, None, [100, 101, 102]) == [100, 101, 102, 103, 104, 105]
+    # A child that appears five frames later, or a context frame far before, replaces the outermost frame.
+    assert track_review_page.case_frames(110, 115, times) == [108, 109, 110, 111, 112, 115]
+    assert track_review_page.case_frames(110, 104, times) == [104, 109, 110, 111, 112, 113]
+    assert track_review_page.case_frames(100, 119, times) == [100, 101, 102, 103, 104, 119]
+    assert track_review_page.case_frames(110, 300, times) == [108, 109, 110, 111, 112, 113]  # not in the run
+
+
+@pytest.mark.unit
+def test_write_review_page_revision_follows_the_sheets_answers_not_its_rows(package):
+    def revision() -> str:
+        page = write_review_page(load_review(load_manifest(package / "review.json"))).page
+        return re.search(r'REVISION = "([0-9a-f]{16})"', page.read_text(encoding="utf-8")).group(1)
+
+    first = revision()
+    sheet = pd.read_csv(package / "cases.csv", dtype=str, keep_default_na=False)
+    pd.concat([sheet, sheet.iloc[[0]]]).to_csv(package / "cases.csv", index=False)  # a row added by hand
+    assert revision() == first
+    sheet.loc[1, "verdict"] = "bad"  # reviewed in napari since
+    sheet.to_csv(package / "cases.csv", index=False)
+    assert revision() != first
+
+
+@pytest.mark.unit
+def test_write_review_page_that_fails_leaves_no_page_beside_new_pictures(package, monkeypatch):
+    data = load_review(load_manifest(package / "review.json"))
+    page = write_review_page(data).page
+    assert page.exists()
+
+    def fail(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(track_review_page, "_draw", fail)
+    with pytest.raises(OSError, match="disk full"):
+        write_review_page(data)
+    assert not page.exists()

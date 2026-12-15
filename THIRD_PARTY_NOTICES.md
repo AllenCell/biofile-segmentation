@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.47.0
+# Third-party software notices — BFS2 2.48.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-14  
+Generated: 2026-12-15  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=22b1153326764cf1105d40db2ee575a4f78517bf61fc4f10b517b15be79799a0 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=31d08bea6eceef23b7f147d03c7ebe70e38c7a94a2e09289e6c8af2f647ab470 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -71,7 +71,7 @@ release, it will be provided on request.
 - lazy-importer 0.1.0
 - monai 1.6.2 — <https://project-monai.github.io/>
 - msgpack 1.2.4 — <https://msgpack.org/>
-- multidict 7.2.1 — <https://github.com/aio-libs/multidict>
+- multidict 7.3.0 — <https://github.com/aio-libs/multidict>
 - opencv-python-headless 5.1.0.95 — declared as "Apache 2.0" — <https://github.com/opencv/opencv-python>
 - opentelemetry-api 1.46.1 — <https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api>
 - propcache 0.5.4 — <https://matrix.to/#/#aio-libs:matrix.org>
@@ -216,7 +216,7 @@ release, it will be provided on request.
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.10.0 — <https://scikit-learn.org>
 - semver 3.2.1 — <https://github.com/python-semver/python-semver>
-- sse-starlette 3.8.0 — <https://github.com/sysid/sse-starlette>
+- sse-starlette 4.0.1 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
@@ -305,7 +305,7 @@ release, it will be provided on request.
 - elementpath 5.1.4 — <https://github.com/sissaschool/elementpath>
 - executing 2.3.0 — <https://github.com/alexmojaki/executing>
 - fastapi 0.168.1 — <https://github.com/fastapi/fastapi>
-- filelock 4.6.0 — <https://github.com/tox-dev/filelock>
+- filelock 4.6.1 — <https://github.com/tox-dev/filelock>
 - fonttools 4.69.1 — <http://github.com/fonttools/fonttools>
 - geff 1.4.0.1.3 — <https://github.com/live-image-tracking-tools/geff>
 - geff-spec 1.3.1 — <https://github.com/live-image-tracking-tools/geff>
@@ -332,7 +332,7 @@ release, it will be provided on request.
 - ome-zarr-models 1.9.1 — declared as "MIT License" — <https://github.com/ome-zarr-models/ome-zarr-models-py>
 - parso 0.8.8 — <https://github.com/davidhalter/parso>
 - pip 26.3.1 — <https://pip.pypa.io/>
-- platformdirs 4.15.0 — <https://github.com/tox-dev/platformdirs>
+- platformdirs 4.15.1 — <https://github.com/tox-dev/platformdirs>
 - plotly 7.2.0 — <https://plotly.com/python/>
 - proxy_tools 0.1.0 — <http://github.com/jtushman/proxy_tools>
 - pure_eval 0.2.4 — <http://github.com/alexmojaki/pure_eval>
@@ -345,7 +345,7 @@ release, it will be provided on request.
 - pyparsing 3.3.3 — <https://github.com/pyparsing/pyparsing/>
 - pyproject_hooks 1.3.3 — <https://github.com/pypa/pyproject-hooks>
 - pythonnet 3.2.1 — <https://pythonnet.github.io/>
-- PyYAML 6.0.4 — <https://github.com/yaml/pyyaml/issues>
+- PyYAML 6.0.5 — <https://github.com/yaml/pyyaml/issues>
 - QtPy 2.4.3 — <https://github.com/spyder-ide/qtpy>
 - referencing 0.37.0 — <https://github.com/python-jsonschema/referencing>
 - rich 15.0.0 — <https://github.com/Textualize/rich>
@@ -359,7 +359,7 @@ release, it will be provided on request.
 - truststore 0.10.5 — <https://github.com/sethmlarson/truststore>
 - typer 0.29.3 — <https://github.com/fastapi/typer>
 - typing-inspection 0.4.5 — <https://github.com/pydantic/typing-inspection>
-- urllib3 2.8.0 — <https://github.com/urllib3/urllib3>
+- urllib3 2.8.1 — <https://github.com/urllib3/urllib3>
 - validators 0.36.0 — <https://python-validators.github.io/validators>
 - wcwidth 0.9.6 — declared as "MIT License" — <https://github.com/jquast/wcwidth>
 - xmlschema 4.3.2 — <https://github.com/sissaschool/xmlschema>
@@ -4304,7 +4304,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### filelock 4.6.0 — licenses/LICENSE
+### filelock 4.6.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -9964,7 +9964,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### multidict 7.2.1 — licenses/LICENSE
+### multidict 7.3.0 — licenses/LICENSE
 
 ```text
 Apache License
@@ -24527,7 +24527,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### platformdirs 4.15.0 — licenses/LICENSE
+### platformdirs 4.15.1 — licenses/LICENSE
 
 ```text
 MIT License
@@ -30556,7 +30556,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### PyYAML 6.0.4 — licenses/LICENSE
+### PyYAML 6.0.5 — licenses/LICENSE
 
 ```text
 Copyright (c) 2017-2021 Ingy döt Net
@@ -33623,7 +33623,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### sse-starlette 3.8.0 — licenses/AUTHORS
+### sse-starlette 4.0.1 — licenses/AUTHORS
 
 ```text
 sysid <sysid@gmx.de>
@@ -33638,7 +33638,7 @@ issmirnov <smirnov_i@tass.ru>
 Cyprien <courtot.c@gmail.com>
 ```
 
-### sse-starlette 3.8.0 — licenses/LICENSE
+### sse-starlette 4.0.1 — licenses/LICENSE
 
 ```text
 Copyright © 2020, [sysid](https://sysid.github.io/).
@@ -40717,7 +40717,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### urllib3 2.8.0 — licenses/LICENSE.txt
+### urllib3 2.8.1 — licenses/LICENSE.txt
 
 ```text
 MIT License

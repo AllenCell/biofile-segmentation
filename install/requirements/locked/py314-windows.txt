@@ -190,7 +190,7 @@ fastremap==1.21.0
     # via
     #   cellpose
     #   fill-voids
-filelock==4.6.0
+filelock==4.6.1
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -394,7 +394,7 @@ msgpack==1.2.4
     # via distributed
 msgspec==0.23.0
     # via zarr
-multidict==7.2.1
+multidict==7.3.0
     # via
     #   aiobotocore
     #   aiohttp
@@ -600,7 +600,7 @@ pint==0.26.2
     #   ome-types
 pip==26.3.1
     # via napari-plugin-manager
-platformdirs==4.15.0
+platformdirs==4.15.1
     # via
     #   choreographer
     #   jupyter-core
@@ -741,7 +741,7 @@ pywin32==312
     # via
     #   mcp
     #   napari
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-nd2
@@ -848,7 +848,7 @@ six==1.17.0
     # via python-dateutil
 sortedcontainers==2.4.0
     # via distributed
-sse-starlette==3.8.0
+sse-starlette==4.0.1
     # via mcp
 stack-data==0.6.3
     # via ipython
@@ -977,7 +977,7 @@ ujson==6.1.0
     # via kerchunk
 umap-learn==0.6.0
     # via bfs2 (pyproject.toml)
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   botocore
     #   requests
