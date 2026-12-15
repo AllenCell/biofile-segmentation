@@ -1528,12 +1528,14 @@ tracking cases (divisions, parentless tracks, identity breaks) in napari. Each c
 shown in its own tracker's masks and lineage, and its verdict, class and notes are saved
 to the CSV. The manifest names the case sheet, each tracker's masks and
 `tracking_data.json`, the image and the voxel size. Use `--validate` to check every case
-and layer without Qt. See [the tracking review guide](track-review.md).
+and layer without Qt, and `--build-cases` to write the case sheet from the run's lineage
+(every division, single-child link, parentless start and track end, flagged ones first).
+See [the tracking review guide](track-review.md).
 
 `bfs make-review-cases <tracked masks folder> <image folder> <output folder> --voxel-z-um Z --voxel-xy-um XY`
-writes that case sheet and manifest from one BFS tracking run: one case for each division
-the run recorded and one for each track that starts after the first frame without a
-parent. The result is checked as a review before the command returns, and an existing
+writes a manifest and a shorter case sheet from one BFS tracking run: one case for each
+division the run recorded and one for each track that starts after the first frame
+without a parent. The result is checked as a review before the command returns, and an existing
 sheet is never overwritten. The guide's
 [From a BFS project to a review](track-review.md#from-a-bfs-project-to-a-review) section
 walks through it.

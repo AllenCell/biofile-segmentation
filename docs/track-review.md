@@ -13,6 +13,7 @@ case sheet all come from a manifest, so the same review works for any BFS (or CT
 tracking run.
 
 ```bash
+bfs review-tracks review.json --build-cases                     # write the case sheet from the run
 bfs review-tracks review.json --validate                        # check everything, no Qt
 bfs review-tracks review.json                                   # edit the case sheet in place
 bfs review-tracks review.json --annotations-file mine.csv       # keep your verdicts in a copy
@@ -73,6 +74,10 @@ The sheet has one row for each of these:
 | `division_candidate` | A division the run recorded: a track with daughters. | On the mother, in her last frame before the daughters appear. Alt+O jumps to the daughters' first frame. |
 | `new_id_without_parent` | A track that starts after the first frame and has no parent. It can be a division the tracker did not link, a nucleus whose track broke and got a new ID, a nucleus that entered the field, or a fragment. | On the track's first frame. Alt+O shows the frame before. |
 
+This sheet leaves out single-child links and track ends, and it does not rank the cases.
+`bfs review-tracks review.json --build-cases` writes the full, ranked sheet for the same
+manifest; see [Building the case sheet](#building-the-case-sheet).
+
 The sheet lists only what the run recorded. An error that leaves no such record, such as
 two nuclei that swap IDs, is not in it. Add a row for it by hand (see
 [Case CSV](#case-csv)); only `timepoint` and the position are required.
@@ -131,6 +136,51 @@ The shape is checked on every frame, so a single frame of another shape is named
 its file. The frames of a layer may differ in pixel type: BFS tracked masks are 16-bit
 until a track ID passes 65535, and the layer is then shown in the wider type.
 The first tracker's masks must not skip a frame.
+
+## Building the case sheet
+
+`--build-cases` writes the CSV named by `cases` from each tracker's `tracking_data.json`.
+It validates the rows against every layer first, so a manifest error leaves no sheet
+behind. It refuses when the sheet, its `_autosave.csv`, or the `--annotations-file` (or
+its autosave) already exists, because those may hold verdicts and the review would open
+them instead of the new sheet. The run's first and last frames come from the tracker's
+masks.
+
+A manifest written by `bfs make-review-cases` already has its `cases.csv`. To build the
+full sheet for it, first set `cases` in `review.json` to a new file name, for example
+`cases_full.csv`.
+
+Every lineage event becomes one row, so a reviewed sheet covers the whole run:
+
+| `case_type` | Event | Row's frame |
+| --- | --- | --- |
+| `division_candidate` | A track with two or more children. | The mother's last frame. |
+| `continuation_relabel` | A track with exactly one child, usually one nucleus split across ids. | The parent's last frame. |
+| `new_id_without_parent` | A track that starts after the first frame with no parent. | Its first frame. |
+| `track_end` | A track that ends before the last frame with no children. | Its last frame. |
+
+Flags raise a case to `priority` 1 and are listed in `flags`; they never remove a case.
+
+- **Divisions** are flagged when the daughters' volume is outside 0.85–1.15× the
+  mother's, when there are more than two daughters, when the daughters do not appear in
+  the frame right after the mother's last one, or when a daughter lasts under 3 frames.
+- **Single-child links** are flagged when the child does not appear in the frame right
+  after the parent's last one, or when it holds under 0.7× the parent's volume, which
+  suggests a division that lost a daughter.
+- **Merges**, where a track has more than one parent, are flagged on each parent's row.
+- **Parentless starts** are flagged when a track ended within 1.5 nucleus diameters in
+  the 3 frames before, which suggests a dropout or relabel, and when the new track lasts
+  under 3 frames.
+- **Track ends** are flagged when a new track starts nearby within the next 3 frames,
+  and when a track that started after the first frame lasts under 3 frames.
+
+Unflagged divisions, links and starts are `priority` 2; unflagged ends are `priority` 3.
+Rows are sorted by priority, then frame. `compare_with` names the frame Alt+O shows:
+the daughters' or the child's first frame, or the frame after a track ends.
+
+On the Figure 5 lattice run, the sheet holds 151 cases. That covers all 76 cases of the
+published BFS review and every BFS event in its `coverage_audit.csv`, with the same case
+IDs and frames.
 
 ## Case CSV
 

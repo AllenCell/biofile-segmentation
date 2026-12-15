@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
+from bfs2.analytics.track_cases import COLUMNS, build_cases
 from bfs2.utils.xp import get_array_module
-from bfs2.visualization.track_review_data import TiffSeries, TrackReviewData, load_manifest, load_review
+from bfs2.visualization.track_review_data import (
+    TiffSeries,
+    TrackReviewData,
+    autosave_path,
+    load_manifest,
+    load_review,
+    tracked_series,
+)
 
 xp = get_array_module("numpy")
 
@@ -30,9 +44,7 @@ def _result(data: TrackReviewData) -> TrackReviewResult:
     return TrackReviewResult(data.table.path, len(data.table.frame), len(data.times))
 
 
-def validate_review(request: TrackReviewRequest) -> TrackReviewResult:
-    """Check every case, layer and lineage against the masks without Qt; creates the working CSV."""
-    data = load_review(load_manifest(request.manifest), request.annotations_file)
+def _report(data: TrackReviewData) -> None:
     for warning in data.warnings:
         print(f"WARNING: {warning}", flush=True)
     print(
@@ -40,7 +52,85 @@ def validate_review(request: TrackReviewRequest) -> TrackReviewResult:
         f"volume {data.shape}; trackers {list(data.masks)}",
         flush=True,
     )
+
+
+def validate_review(request: TrackReviewRequest) -> TrackReviewResult:
+    """Check every case, layer and lineage against the masks without Qt; creates the working CSV."""
+    data = load_review(load_manifest(request.manifest), request.annotations_file)
+    _report(data)
     return _result(data)
+
+
+def build_case_sheet(request: TrackReviewRequest) -> TrackReviewResult:
+    """Write the manifest's case sheet from every tracker's lineage, validated before it is written."""
+    manifest = load_manifest(request.manifest)
+    # The review opens an autosave or an existing annotations file in place of the sheet.
+    sheets = [manifest.cases, autosave_path(manifest.cases)]
+    if request.annotations_file:
+        sheets += [request.annotations_file, autosave_path(request.annotations_file)]
+    if existing := [path for path in sheets if path.exists()]:
+        raise FileExistsError(
+            f"{existing[0]} already exists and may hold verdicts, and the review would open it instead of a "
+            f"rebuilt sheet; point 'cases' in {manifest.path.name} (and --annotations-file) at new files, "
+            "or move it away to rebuild"
+        )
+    voxel = (manifest.voxel_z_um, manifest.voxel_xy_um, manifest.voxel_xy_um)
+    rows = []
+    for name, source in manifest.trackers.items():
+        if not source.tracking_json.exists():
+            raise FileNotFoundError(
+                f"No tracking JSON for {name}: {source.tracking_json} (set trackers.{name}.tracking_json)"
+            )
+        tracks = json.loads(source.tracking_json.read_text(encoding="utf-8"))["tracks"]
+        mask_names = {t: path.name for t, path in tracked_series(source.masks, manifest.ctc_origin).items()}
+        rows.extend(build_cases(tracks, voxel, name, mask_names))
+    if not rows:
+        raise ValueError(f"No lineage events in {[str(s.tracking_json) for s in manifest.trackers.values()]}")
+    rows.sort(key=lambda r: (int(r["priority"]), int(r["timepoint"]), r["tracker"], r["case_id"]))
+    manifest.cases.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(prefix=manifest.cases.stem, suffix=".tmp.csv", dir=manifest.cases.parent)
+    os.close(descriptor)
+    try:  # validate every row and layer before the sheet exists, so a bad manifest leaves nothing behind
+        pd.DataFrame(rows, columns=list(COLUMNS)).to_csv(name, index=False)
+        data = load_review(replace(manifest, cases=Path(name)))
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+    targets = list(dict.fromkeys(path.resolve() for path in (manifest.cases, request.annotations_file) if path))
+    published: list[Path] = []
+    try:  # all or nothing: a half-published build would block its own retry
+        for target in targets:
+            _publish(Path(name), target)
+            published.append(target)
+        if appeared := [path for path in sheets if path.resolve() not in targets and path.exists()]:
+            raise FileExistsError(
+                f"{appeared[0]} appeared during the build; the review would open it instead of the new sheet"
+            )
+    except BaseException:
+        built = Path(name).read_bytes()
+        for target in published:  # a sheet saved since it was published holds verdicts: keep it
+            if target.exists() and target.read_bytes() == built:
+                target.unlink()
+        raise
+    finally:
+        Path(name).unlink(missing_ok=True)
+    print(f"Wrote {len(rows)} cases to {manifest.cases}", flush=True)
+    _report(data)
+    return TrackReviewResult(request.annotations_file or manifest.cases, len(rows), len(data.times))
+
+
+def _publish(built: Path, target: Path) -> None:
+    """Copy ``built`` to ``target``, which must not exist: one that appeared meanwhile may hold verdicts."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    created = False
+    try:
+        with open(built, "rb") as source, open(target, "xb") as sheet:
+            created = True
+            shutil.copyfileobj(source, sheet)
+    except BaseException:
+        if created:  # never leave a truncated sheet that would block the retry
+            target.unlink(missing_ok=True)
+        raise
 
 
 def _lazy(layer: Any) -> Any:
