@@ -1,24 +1,274 @@
-# Tracking case review in napari
+# Tracking case review
 
-`bfs review-tracks` steps through a CSV of tracking cases, such as proposed divisions,
-tracks that start without a parent, or identity breaks. Each case is shown in napari at
-its own frame and position, with the tracker's mask for that case selected. You record a
-verdict, a class and notes, and they are written back to the CSV. Images, masks and
-`tracking_data.json` are read lazily and are never modified.
+After a tracking run, a person should check the events the tracker recorded: the
+divisions, the tracks that start without a parent, the single-child links and the tracks
+that end early. BFS lists those events as a **case sheet** (a CSV, one row per case), and
+gives two ways to go through it:
 
-This command generalizes the viewer used to curate the Figure 5 lattice tracking
-reference. In that curation the BFS and HOCT proposals were reviewed case by case, and
-mixed sheets held cases from both trackers. Here the dataset, voxel size, trackers and
-case sheet all come from a manifest, so the same review works for any BFS (or CTC-format)
-tracking run.
+| | napari reviewer | Browser review page |
+| --- | --- | --- |
+| Command | `bfs review-tracks review.json` | open `cases.html` (written by `bfs make-review-cases`) |
+| What you see | The full 3D volume and masks at the case's frame. You can scroll z and time, turn layers on and off, and look at the lineage. | One picture per case: six frames around the case, four views of each. Nothing to load. |
+| Speed | Each case loads its frame from disk. | Quick for many cases: one key per verdict, and nothing to load. |
+| Needs | BFS with napari on the computer that has the data. | Any browser. The folder can be copied to a computer without BFS. |
+| Verdicts go to | The case sheet, saved as you go. | The browser, as you go; **Export CSV** downloads the sheet. |
+
+Both edit the same columns, so you can do a first pass in the browser and open the
+unclear cases in napari, or the other way round. Images, masks and `tracking_data.json`
+are never modified.
 
 ```bash
-bfs review-tracks review.json --build-cases                     # write the case sheet from the run
-bfs review-tracks review.json --validate                        # check everything, no Qt
-bfs review-tracks review.json                                   # edit the case sheet in place
+bfs make-review-cases <tracked masks> <image> <output folder> --voxel-z-um Z --voxel-xy-um XY
+                                                                # case sheet, manifest and page for one run
+bfs review-tracks review.json                                   # review in napari, editing the sheet in place
 bfs review-tracks review.json --annotations-file mine.csv       # keep your verdicts in a copy
-bfs review-tracks review.json --row 12                          # start at case 13
+bfs review-tracks review.json --html                            # (re)write the browser page for the sheet
+bfs review-tracks review.json --validate                        # check everything, no Qt
+bfs review-tracks review.json --build-cases                     # write the case sheet of a hand-written manifest
+bfs review-tracks review.json --row 12                          # start napari at case 13
 ```
+
+`bfs review-tracks` generalizes the viewer used to curate the Figure 5 lattice tracking
+reference, where the BFS and HOCT proposals were reviewed case by case and mixed sheets
+held cases from both trackers. The dataset, voxel size, trackers and case sheet all come
+from a manifest, so the same review works for any BFS (or CTC-format) tracking run.
+
+## Step by step: from the first tracking run to a reviewed sheet
+
+This walks through one scene of a BFS project, from the tracking run to a sheet with a
+verdict on every case. `<project>` is the project's output folder.
+
+### Step 1. Run tracking
+
+Run tracking once, the way you normally do. Either works:
+
+- **GUI**: open the project, go to the **Track** page, set the parameters and press
+  **Save & Run Tracking**.
+- **Command line**: `bfs track --params-csv "<project>/configs/processing_parameters.csv"`,
+  or `bfs batch` with the tracking stage.
+
+When it finishes, each tracked scene has a folder under `<project>/tracked/`, for example
+`<project>/tracked/Denoised_Crop_3d_flows_tracked/P1_S0`. Check that it holds:
+
+- one `*_tracked.tif` mask per timepoint, in which a nucleus keeps its track ID as its
+  label, and
+- `tracking_data.json`, the lineage: every track, its parent and its daughters.
+
+The review reads these two things. It does not re-run or change the tracking.
+
+### Step 2. Open the BFS command line
+
+The rest is typed commands. No GPU is used.
+
+- **Windows installer**: open **BFS2 Command Line** from the Start Menu. It opens a
+  window in which `bfs` is ready to use.
+- **Linux installer**: use `./bfs2-cli.sh` in place of `bfs` in the commands below.
+- **From a checkout**: activate the environment BFS is installed in.
+
+Type `bfs make-review-cases -- --help` to confirm the command is there (BFS 2.47.0 or
+later).
+
+### Step 3. Find the three inputs
+
+| Input | Where it is |
+| --- | --- |
+| Tracked masks | The scene's folder under `<project>/tracked/` from step 1: the one that holds `tracking_data.json`. |
+| Image | The scene's folder under `<project>/preprocessed/`, with the per-timepoint TIFFs that were segmented. An OME-Zarr store also works. |
+| Voxel size | The `voxel_z_um` and `voxel_xy_um` rows of `<project>/configs/processing_parameters.csv`. |
+
+The image must have the same `Z,Y,X` shape as the masks. If the project cropped the
+volume, use the cropped image, not the original.
+
+### Step 4. Make the case list
+
+Give the masks folder, the image folder and a new output folder, in that order:
+
+```bash
+bfs make-review-cases \
+  "<project>/tracked/<run folder>/<scene>" \
+  "<project>/preprocessed/<preprocessing>/<scene>" \
+  "<project>/track_review/<scene>" \
+  --voxel-z-um 0.29 --voxel-xy-um 0.108 \
+  --image-pattern "*_C1_T*.tif"
+```
+
+On Windows, type the command on one line, without the backslashes, and keep the quotes
+around paths. `--image-pattern` picks one channel when the image folder holds several.
+Without it every `*_T*.tif*` file is taken, and a folder with two channels is refused
+with `Two files for T...`.
+
+Optional:
+
+- `--segmentation "<project>/segmented/<run folder>/<scene>"` adds the input segmentation
+  masks (`*_cp_masks.tif`) as a layer in napari. The sheet's `seg_label` column is filled
+  from the tracking run when the sheet is built; with this layer, the napari viewer
+  replaces it with the segmentation label that overlaps the case's mask most, the next
+  time the sheet is saved.
+- `--html false` skips the browser page. Write it later with
+  `bfs review-tracks review.json --html`.
+- `--tracker NAME` sets the name written in the sheet's `tracker` column (default `BFS`).
+
+The command prints the number of cases of each type and the two ways to review them. The
+output folder then holds:
+
+| File | What it is |
+| --- | --- |
+| `cases.csv` | The case sheet: one row per case, flagged cases first. Your verdicts go into this file (napari) or into a copy of it (browser). |
+| `review.json` | The manifest: where the masks and the image are, and the voxel size. `bfs review-tracks` takes this file. |
+| `cases.html`, `cases_img/` | The browser review page and its pictures, one JPEG per case. Keep them together. |
+
+Drawing the pictures is the slow part, because every case reads six frames. On the
+Figure 5 lattice run (151 cases, 702×970×1014 voxels per frame) the whole command takes about 3 minutes
+with the data on local disks; the sheet and the manifest are written in the first seconds. The
+pictures take about 0.2 MB per case (29 MB for that run).
+
+Before writing anything the command checks the result the way
+`bfs review-tracks --validate` does. If that check fails, for example because the image
+has another shape than the masks, it reports why and leaves no files behind. It never
+overwrites a `cases.csv` or `review.json` that is already there, because that sheet may
+hold verdicts. Use a new output folder instead.
+
+The sheet lists every lineage event of the run, as described in
+[Building the case sheet](#building-the-case-sheet):
+
+| `case_type` | What it is | Where the case is shown |
+| --- | --- | --- |
+| `division_candidate` | A division the run recorded: a track with two or more daughters. | On the mother, in her last frame. The context frame is the daughters' first frame. |
+| `continuation_relabel` | A track with exactly one daughter. Usually one nucleus whose track broke and continued under a new ID. | On the parent's last frame. The context frame is the child's first frame. |
+| `new_id_without_parent` | A track that starts after the first frame and has no parent. It can be a division the tracker did not link, a nucleus whose track broke and got a new ID, a nucleus that entered the field, or a fragment. | On the track's first frame. |
+| `track_end` | A track that ends before the last frame and has no daughters. | On the track's last frame. The context frame is the one after. |
+
+Cases with a `flags` entry are `priority` 1 and come first: those are the ones most
+likely to be wrong. If you do not have time for the whole sheet, review priority 1, then
+2, and say so when you report the result.
+
+The sheet lists only what the run recorded. An error that leaves no such record, such as
+two nuclei that swap IDs, is not in it. Add a row for it by hand (see
+[Case CSV](#case-csv)); only `timepoint` and the position are required. After adding rows,
+run `bfs review-tracks review.json --html` to redraw the page.
+
+### Step 5. Review
+
+Pick one of the two, or use both.
+
+#### Option A: in the browser
+
+1. Open `cases.html` from the output folder: double-click it, or drag it into a browser
+   window. No server and no internet connection are needed.
+2. Each case is one card. The picture shows six frames, t-2 to t+3; at the start or the
+   end of the run they shift so that all six are inside it. The case frame has a yellow
+   heading and the context frame is marked. A context frame outside those six, such as
+   the first frame of a child that appears five frames later, takes the place of the
+   outermost one. Each frame is drawn as four views
+   centred on the case position (red cross): XY at the case's z, XZ, YZ, and an XY
+   maximum projection over ±3 µm. Every nucleus is outlined in one colour that it keeps
+   across frames. The case's own tracks have a thicker outline, and their track IDs are
+   written on the projection.
+3. Under the picture are the question, the flags and the evidence, then the answer row.
+   Give a verdict with a key: **G** good (the tracker is right), **X** bad, **U** unsure.
+   The page then moves to the next case. **C** clears the verdict. **N** / **P** (or
+   **J** / **K**, or the arrow keys) move without answering.
+4. For a case that is wrong, record what is right: pick a **class**, and fill in the
+   parent ID, daughter IDs, previous ID or division frame where they apply, and a note.
+   Tab reaches these boxes; Esc leaves a box so that the keys work again.
+5. The header shows how many cases have a verdict. Use the case-type list and
+   **only cases without a verdict** to see what is left; with that box ticked, a case
+   leaves the list when it gets a verdict.
+6. Press **Export CSV**. The browser downloads `cases_reviewed.csv`: the whole sheet,
+   every column, with your answers filled in. Move it into the output folder.
+
+Answers are kept in the browser on that computer as you enter them, so you can close the
+page and continue later in the same browser. They are not in any file until you export.
+Clearing the browser's site data, a private window, or another browser or computer
+starts without them, so export when you stop for the day.
+
+#### Option B: in napari
+
+```bash
+bfs review-tracks "<project>/track_review/<scene>/review.json"
+```
+
+1. A napari window opens on the first case, at its frame and position, with the case's
+   mask selected. The dock on the right shows the question and the evidence, and holds
+   the same fields as the browser page.
+2. Look at the case: scroll z with the slider or the mouse wheel, press **Alt+O** to
+   jump to the context frame and back, and **Shift+S** to show only the case's mask.
+3. Give a verdict: **G** good, **X** bad, **Alt+U** unsure, **C** clear. Fill in the
+   class, IDs and notes in the dock when the tracker is wrong.
+4. **N** (or Alt+Right) goes to the next case, Alt+Left to the previous one.
+5. The sheet is saved when you move to another case, set a verdict, press Ctrl+S or
+   close the window. To stop, close the window. To continue, run the same command; add
+   `--row 40` to start at case 41.
+
+To keep the generated sheet unchanged, for example when several people review the same
+cases, give each reviewer their own file with `--annotations-file`:
+
+```bash
+bfs review-tracks review.json --annotations-file reviewer_a.csv
+```
+
+All shortcuts are listed under [Shortcuts](#shortcuts), and how saving works under
+[Saving](#saving).
+
+#### Using both
+
+A sheet exported from the browser opens in napari, with its answers, as an annotations
+file:
+
+```bash
+bfs review-tracks review.json --annotations-file cases_reviewed.csv
+```
+
+Napari then saves into `cases_reviewed.csv`. For example, filter the sheet to
+`verdict = unsure` in a spreadsheet to find the row numbers, and open them with `--row`.
+
+A sheet reviewed in napari can be shown in the browser with its answers by redrawing the
+page:
+
+```bash
+bfs review-tracks review.json --html                                 # page for cases.csv
+bfs review-tracks review.json --annotations-file reviewer_a.csv --html   # reviewer_a.html
+```
+
+The page starts from the answers in the sheet, and an answer you enter in the page
+replaces the sheet's answer for that case. If the sheet's answers changed after you
+entered answers in the browser (it was reviewed in napari in between), the redrawn page
+shows the sheet's answers and a notice with two buttons: **Use this browser's answers**
+puts the browser's earlier answers over the sheet's, and **Keep the sheet's answers**
+discards them. Adding rows to the sheet does not trigger the notice, and neither does
+replacing the sheet with the CSV exported from this browser, because the two then agree.
+
+Redrawing removes the old page first, then draws the pictures, then writes the new page.
+If it stops part-way, run it again.
+
+### Step 6. Use the result
+
+The reviewed sheet is a CSV with one row per case. `verdict` is `good`, `bad`, `unsure`
+or empty; `annotation_class` says what a wrong case really is; the ID columns record the
+correct parent, daughters or previous identity. Count verdicts per `case_type` for an
+error rate of the run, or read the `bad` rows to see which tracking parameter to change.
+After changing parameters and tracking again, make a new case list in a new output folder:
+the track IDs of a new run differ, so a sheet belongs to the run it was made from.
+
+### If the data moves
+
+`review.json` holds the full paths of the masks and the image. After moving them, or to
+review in napari on another computer, edit those two paths (see the note on Windows paths
+in the [example](#example-the-figure-5-lattice-review)). `cases.csv` can stay as it is.
+The browser page needs neither: copy `cases.html` and `cases_img/` together.
+
+### If something goes wrong
+
+| Message or symptom | What to do |
+| --- | --- |
+| `No tracking_data.json in ...` | The first argument is not a tracked scene folder. Use the folder under `<project>/tracked/` that holds `tracking_data.json`. |
+| `Two files for T...` | The image folder holds more than one channel. Add `--image-pattern`, e.g. `"*_C1_T*.tif"`. |
+| `... image is (Z, Y, X) ...` with another shape than the masks | The image is not the one the masks were made from, usually an uncropped one. Point at the cropped image. |
+| `... already exists and may hold review verdicts` | The output folder already has a sheet. Use a new output folder. |
+| `No lineage events in ...` | The run recorded no division, link, late start or early end, so there is nothing to review. |
+| The page shows broken pictures | `cases_img/` is not beside `cases.html`. Copy both, or redraw with `--html`. |
+| Answers are missing in the browser page | They are stored per browser and computer. Open the page in the browser you reviewed in, or load the exported sheet with `--annotations-file ... --html`. |
+| napari is very slow under WSL | See the note below. |
 
 `--validate` loads every layer's file list, reads the header of every frame's file,
 checks that each case lies inside the run's frames and volume, reads each tracker's
@@ -28,72 +278,6 @@ The viewer runs from a native Windows install, so WSL is not needed. Under WSL, 
 Mesa to render with the GPU (`GALLIUM_DRIVER=d3d12`); without it napari falls back to
 software OpenGL and a full-size volume is very slow. Set `GALLIUM_DRIVER` yourself to
 override.
-
-## From a BFS project to a review
-
-`bfs make-review-cases` writes the case sheet and the manifest for one tracked scene, so
-you can start a review without writing either file by hand.
-
-**1. Find the three inputs in the project folder.**
-
-| Input | Where it is |
-| --- | --- |
-| Tracked masks | The scene's folder under `<project>/tracked/`. It holds the `*_tracked.tif` masks and `tracking_data.json`. |
-| Image | The scene's folder under `<project>/preprocessed/`, with the per-timepoint TIFFs that were segmented. An OME-Zarr store also works. |
-| Voxel size | The `voxel_z_um` and `voxel_xy_um` rows of `<project>/configs/processing_parameters.csv`. |
-
-The image must have the same `Z,Y,X` shape as the masks. If the project cropped the
-volume, use the cropped image, not the original.
-
-**2. Write the case sheet and the manifest.** Give the masks folder, the image folder and
-an output folder, in that order:
-
-```bash
-bfs make-review-cases \
-  "<project>/tracked/<preprocessing>/<scene>" \
-  "<project>/preprocessed/<preprocessing>/<scene>" \
-  "<project>/track_review/<scene>" \
-  --voxel-z-um 0.29 --voxel-xy-um 0.108 \
-  --image-pattern "*_C1_T*.tif"
-```
-
-On Windows, type the command on one line, without the backslashes. `--image-pattern`
-picks one channel when the image folder holds several. Without it every `*_T*.tif*` file
-is taken, and a folder with two channels is refused with `Two files for T...`.
-
-The command writes `cases.csv` and `review.json` to the output folder and prints the
-number of cases. It then checks them the way `bfs review-tracks --validate` does. If that
-check fails, for example because the image has another shape than the masks, it reports
-why and leaves no files behind. It never overwrites a `cases.csv` or `review.json` that is
-already there, because that sheet may hold verdicts. Use a new output folder instead.
-
-The sheet has one row for each of these:
-
-| `case_type` | What it is | Where the case is shown |
-| --- | --- | --- |
-| `division_candidate` | A division the run recorded: a track with daughters. | On the mother, in her last frame before the daughters appear. Alt+O jumps to the daughters' first frame. |
-| `new_id_without_parent` | A track that starts after the first frame and has no parent. It can be a division the tracker did not link, a nucleus whose track broke and got a new ID, a nucleus that entered the field, or a fragment. | On the track's first frame. Alt+O shows the frame before. |
-
-This sheet leaves out single-child links and track ends, and it does not rank the cases.
-`bfs review-tracks review.json --build-cases` writes the full, ranked sheet for the same
-manifest; see [Building the case sheet](#building-the-case-sheet).
-
-The sheet lists only what the run recorded. An error that leaves no such record, such as
-two nuclei that swap IDs, is not in it. Add a row for it by hand (see
-[Case CSV](#case-csv)); only `timepoint` and the position are required.
-
-**3. Review.**
-
-```bash
-bfs review-tracks "<project>/track_review/<scene>/review.json"
-```
-
-To keep the generated sheet unchanged, for example when several people review the same
-cases, give each reviewer their own file with `--annotations-file`.
-
-**4. If the data moves.** `review.json` holds the full paths of the masks and the image.
-After moving them, or to review on another computer, edit those two paths (see the note on
-Windows paths in the [example](#example-the-figure-5-lattice-review)). `cases.csv` can stay as it is.
 
 ## Manifest
 
@@ -146,9 +330,9 @@ its autosave) already exists, because those may hold verdicts and the review wou
 them instead of the new sheet. The run's first and last frames come from the tracker's
 masks.
 
-A manifest written by `bfs make-review-cases` already has its `cases.csv`. To build the
-full sheet for it, first set `cases` in `review.json` to a new file name, for example
-`cases_full.csv`.
+`bfs make-review-cases` writes its `cases.csv` this way, so a manifest it wrote needs no
+`--build-cases`. Use the flag for a manifest you wrote by hand, for example one with two
+trackers.
 
 Every lineage event becomes one row, so a reviewed sheet covers the whole run:
 
@@ -203,6 +387,8 @@ These columns are editable. Any that are missing are added: `verdict`, `notes`,
 as they are.
 
 ## Shortcuts
+
+These are the napari reviewer's keys. The browser page lists its own in its header.
 
 | Shortcut | Action |
 | --- | --- |
@@ -274,9 +460,9 @@ because a single backslash starts a JSON escape. Forward slashes also work
 }
 ```
 
-`bfs make-review-cases` on this run writes 130 cases: 112 recorded divisions and 18 tracks
-that start without a parent. They include all 76 cases of `review/bfs/annotations.csv`, at
-the same frames and positions.
+`bfs make-review-cases` on this run writes 151 cases: 106 divisions, 6 single-child
+links, 18 tracks that start without a parent and 21 tracks that end early. They include
+all 76 cases of `review/bfs/annotations.csv`, at the same frames and positions.
 
 The Figure 5 OME-Zarr deposit (`Lattice_20260626_AICS61_H2B_stitched_TP100-299.ome.zarr`)
 is the full stitched volume, not the crop the masks were made from. Validation therefore

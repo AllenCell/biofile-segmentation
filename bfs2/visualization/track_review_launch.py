@@ -22,6 +22,7 @@ from bfs2.visualization.track_review_data import (
     load_review,
     tracked_series,
 )
+from bfs2.visualization.track_review_page import ReviewPageResult, write_review_page
 
 xp = get_array_module("numpy")
 
@@ -59,6 +60,13 @@ def validate_review(request: TrackReviewRequest) -> TrackReviewResult:
     data = load_review(load_manifest(request.manifest), request.annotations_file)
     _report(data)
     return _result(data)
+
+
+def build_review_page(request: TrackReviewRequest) -> ReviewPageResult:
+    """Write the browser review page of the review's working sheet (``<sheet>.html`` and ``<sheet>_img/``)."""
+    data = load_review(load_manifest(request.manifest), request.annotations_file)
+    _report(data)
+    return write_review_page(data)
 
 
 def build_case_sheet(request: TrackReviewRequest) -> TrackReviewResult:

@@ -18,7 +18,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 |---|---|
 | Pipeline stages | `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`, `pipeline` (several stages on one input), `batch` (a params CSV plus a file list), `run` (build the file list from a file, then run `batch`), `profile` (Cell Painting plate profiles; the `profiling` stage of `batch`) |
 | Parameters and recipes | `params` (alias `parameters`), `presets`, `recipes list/check/prepare/draft/export`, `memory where/export/merge` (the Claude assistant's memory), `tune grid/analyze` |
-| Post-segmentation and QC | `merge_fragments`, `review_sheets`, `make_review_cases` and `review_tracks` ([tracking case review](track-review.md) in napari), `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
+| Post-segmentation and QC | `merge_fragments`, `review_sheets`, `make_review_cases` and `review_tracks` ([tracking case review](track-review.md) in napari or a browser), `align` (bead camera/channel alignment), `classify_multi` (one classifier pooled across projects), `classifier-benchmark` (feature sets head to head on annotations) |
 | Training | `train`, `train_sweep` (Cellpose), `make_train_crops`, `review_train_crops`, `stage_train_crops` (curate fine-tuning crops), `make_labelfree_project`, `train_labelfree`, `train_labelfree_select` (label-free), `examples prepare/dry_run` |
 | Acquisition and intensity checks | `profile_timing`, `denoise_profile` |
 | Batch effects across projects | `qc_report` (graded batch-QC report), `batch_correct` (a corrected copy of the features for the viewer), `data_viewer` (the interactive Data Viewer on one project or several compared; see [Data Viewer](data-viewer.md#comparing-projects)) |
@@ -1523,19 +1523,25 @@ format, tutorial example, keyboard navigation and atomic CSV saving.
 
 ### Tracking case review
 
-`bfs review-tracks review.json --annotations-file mine.csv` steps through a CSV of
-tracking cases (divisions, parentless tracks, identity breaks) in napari. Each case is
-shown in its own tracker's masks and lineage, and its verdict, class and notes are saved
-to the CSV. The manifest names the case sheet, each tracker's masks and
-`tracking_data.json`, the image and the voxel size. Use `--validate` to check every case
-and layer without Qt, and `--build-cases` to write the case sheet from the run's lineage
-(every division, single-child link, parentless start and track end, flagged ones first).
-See [the tracking review guide](track-review.md).
-
 `bfs make-review-cases <tracked masks folder> <image folder> <output folder> --voxel-z-um Z --voxel-xy-um XY`
-writes a manifest and a shorter case sheet from one BFS tracking run: one case for each
-division the run recorded and one for each track that starts after the first frame
-without a parent. The result is checked as a review before the command returns, and an existing
-sheet is never overwritten. The guide's
-[From a BFS project to a review](track-review.md#from-a-bfs-project-to-a-review) section
-walks through it.
+sets up the review of one BFS tracking run. It writes the case sheet (`cases.csv`: every
+division, single-child link, parentless start and track end, flagged ones first), the
+manifest (`review.json`) and a browser review page (`cases.html` with `cases_img/`). The
+result is checked as a review before anything is written, and an existing sheet is never
+overwritten. `--segmentation <folder>` adds the input segmentation masks; `--html false`
+skips the page.
+
+The cases can then be reviewed in either of two ways, which edit the same columns:
+
+- `bfs review-tracks review.json --annotations-file mine.csv` steps through the cases in
+  napari. Each case is shown in its own tracker's masks and lineage, and its verdict,
+  class and notes are saved to the CSV.
+- `cases.html` opens in any browser, without BFS. Each case is a picture of the frames
+  around it with one-key verdicts, and **Export CSV** downloads the reviewed sheet.
+  `bfs review-tracks review.json --html` writes the page for any manifest.
+
+For a hand-written manifest, which names the case sheet, each tracker's masks and
+`tracking_data.json`, the image and the voxel size, use `--validate` to check every case
+and layer without Qt, and `--build-cases` to write the case sheet from the run's lineage.
+[The tracking review guide](track-review.md#step-by-step-from-the-first-tracking-run-to-a-reviewed-sheet)
+goes through all of it step by step, starting from the tracking run.

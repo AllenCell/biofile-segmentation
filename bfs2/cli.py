@@ -3457,7 +3457,13 @@ class BFS2CLI:
         return 0
 
     def review_tracks(
-        self, manifest: str, annotations_file: str = "", validate: bool = False, row: int = 0, build_cases: bool = False
+        self,
+        manifest: str,
+        annotations_file: str = "",
+        validate: bool = False,
+        row: int = 0,
+        build_cases: bool = False,
+        html: bool = False,
     ) -> int:
         """Step through tracking review cases (divisions, new tracks, identity breaks) in napari.
 
@@ -3473,12 +3479,17 @@ class BFS2CLI:
         Use --build-cases to write the manifest's case CSV from each tracker's
         tracking_data.json (every division, single-child link, parentless start and
         track end, flagged ones first); it refuses to overwrite an existing sheet.
+        Use --html to write a review page for a browser instead of opening napari:
+        <sheet>.html and <sheet>_img/ beside the sheet, one card per case with the
+        frames around it and the same verdict fields; its Export CSV button downloads
+        the reviewed sheet.
         """
         from pathlib import Path
 
         from bfs2.visualization.track_review_launch import (
             TrackReviewRequest,
             build_case_sheet,
+            build_review_page,
             launch_review,
             validate_review,
         )
@@ -3486,10 +3497,15 @@ class BFS2CLI:
         request = TrackReviewRequest(
             Path(manifest).expanduser(), Path(annotations_file).expanduser() if annotations_file else None, int(row)
         )
+        page_wanted = str(html).strip().lower() not in {"false", "no", "off", "0"}  # Fire passes "--html false" as text
         if build_cases:
             result = build_case_sheet(request)
-        else:
+        elif not page_wanted:
             result = validate_review(request) if validate else launch_review(request)
+        if page_wanted:
+            page = build_review_page(request)
+            print(f'{page.cases} review cases: open "{page.page}" in a browser')
+            return 0
         print(f"{result.cases} review cases over {result.frames} frames: {result.annotations_file}")
         return 0
 
@@ -3502,19 +3518,24 @@ class BFS2CLI:
         voxel_xy_um: float,
         image_pattern: str = "*_T*.tif*",
         tracker: str = "BFS",
+        segmentation: str = "",
+        html: bool = True,
     ) -> int:
-        """Write a first case sheet and manifest for bfs review-tracks from one tracking run.
+        """Set up a tracking review from one tracking run: the case sheet, the manifest and a review page.
 
         masks is the folder a BFS tracking run wrote (its *_tracked.tif masks and
         tracking_data.json); image is the folder of per-timepoint TIFFs, or the
-        OME-Zarr store, those masks were made from. The sheet holds one case per
-        recorded division and one per track that starts after the first frame without
-        a parent. cases.csv and review.json are written to output_dir, checked as a
-        review, and never overwritten (docs/track-review.md).
+        OME-Zarr store, those masks were made from. The sheet holds every division,
+        single-child link, parentless start and track end the run recorded, flagged
+        ones first. review.json, cases.csv, cases.html and cases_img/ are written to
+        output_dir and checked as a review; a sheet or manifest that is already there
+        is never overwritten (docs/track-review.md).
 
         Example: bfs make-review-cases tracked/Denoised_Crop/P1_S0 preprocessed/Denoised_Crop/P1_S0 review
             --voxel-z-um 0.29 --voxel-xy-um 0.108 --image-pattern "*_C1_T*.tif"
-        Then: bfs review-tracks review/review.json
+        Then review in napari (bfs review-tracks review/review.json) or open
+        review/cases.html in a browser. Use --html false to skip the page, and
+        --segmentation <folder> to add the input segmentation masks as a layer.
         """
         from pathlib import Path
 
@@ -3529,13 +3550,15 @@ class BFS2CLI:
                 float(voxel_xy_um),
                 str(image_pattern),
                 str(tracker),
+                Path(segmentation) if segmentation else None,
+                str(html).strip().lower() not in {"false", "no", "off", "0"},  # Fire passes "--html false" as text
             )
         )
-        print(
-            f"{result.cases} review cases ({result.divisions} recorded divisions, "
-            f"{result.parentless} tracks that start without a parent): {result.cases_file}"
-        )
-        print(f'Review them with: bfs review-tracks "{result.manifest}"')
+        kinds = ", ".join(f"{count} {kind}" for kind, count in sorted(result.case_types.items()))
+        print(f"{result.cases} review cases ({kinds}): {result.cases_file}")
+        print(f'Review them in napari: bfs review-tracks "{result.manifest}"')
+        if result.page:
+            print(f'Or in a browser: open "{result.page}"')
         return 0
 
     def review_sheets(
