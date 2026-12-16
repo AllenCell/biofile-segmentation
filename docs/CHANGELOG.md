@@ -5,6 +5,20 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.49.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.48.0...v2.49.0) (2026-12-16)
+
+
+### Added
+
+* **cli:** choose the napari layout of review-tracks with --layout ([#1002](https://github.com/AllenCell/biofile-segmentation/issues/1002)) ([7736f43](https://github.com/AllenCell/biofile-segmentation/commit/7736f4394f956bbf683361c17130b9eaa3d766df))
+* **cli:** review tracking cases in a browser page written by make-review-cases ([#999](https://github.com/AllenCell/biofile-segmentation/issues/999)) ([dca75b6](https://github.com/AllenCell/biofile-segmentation/commit/dca75b68b04712f5a16fdbac1f035285c712216e))
+* **installer:** fetch the default public models folder when none is given ([#1000](https://github.com/AllenCell/biofile-segmentation/issues/1000)) ([9a245ef](https://github.com/AllenCell/biofile-segmentation/commit/9a245ef41ecc4a6e737fc7591db0a2e42907a2ca))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([c262575](https://github.com/AllenCell/biofile-segmentation/commit/c2625755e1b65b054934abb304a9154bd4089a40))
+
 ## [2.48.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.47.0...v2.48.0) (2026-12-15)
 
 
