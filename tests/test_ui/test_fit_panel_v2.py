@@ -16,6 +16,7 @@ import importlib.util
 import inspect
 import json
 import math
+import os
 import time
 import zipfile
 from io import BytesIO
@@ -35,6 +36,10 @@ from bfs2.ui.dashboard.filter_spec_builder import build_filter_spec
 _DASH_DEPS = ("dash", "dash_mantine_components", "dash_ag_grid", "dash_iconify", "dash_dynamic_grid_layout")
 _HAS_DASH = all(importlib.util.find_spec(m) is not None for m in _DASH_DEPS)
 needs_dash = pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+
+# GitHub-hosted runners (the public mirror) are shared 2-4 core VMs where these fits take up to
+# 1.5x their CPU budget, so the budgets are tripled there: about twice the slowest hosted run seen.
+_CPU_BUDGET_SCALE = 3.0 if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" else 1.0
 
 COLORS = {"G1": "#111111", "S": "#222222", "M": "#333333"}
 
@@ -524,7 +529,7 @@ def test_96_groups_of_4pl_fit_within_the_cpu_budget_server_side():
         entries = _fit(_settings(models=["hill4"], group="color"), retained)
         cpu, wall = min(cpu, time.process_time() - cpu0), time.perf_counter() - wall0
     assert len(entries) == 96 and all(e["ok"] for e in entries)
-    assert cpu < 2.5, f"96 groups of 4PL took {cpu:.2f} s of CPU"
+    assert cpu < 2.5 * _CPU_BUDGET_SCALE, f"96 groups of 4PL took {cpu:.2f} s of CPU"
     # The reported duration is the fit's own wall time in seconds: inside the call's.
     assert 0 <= entries[0]["context"]["seconds"] <= wall + 0.001
     assert len(entries[0]["x_curve"]) == fp.CURVE_POINTS_MANY  # many fits draw coarser curves
