@@ -4272,10 +4272,10 @@
 </tr>
 <tr>
 <td>Models bundle</td>
-<td><code>-ModelsPath &lt;dir\|zip\|url&gt;</code></td>
+<td><code>-ModelsPath &lt;dir\|zip\|url&gt;</code> (<code>-NoModels</code> skips)</td>
 <td><code>--models &lt;dir\|zip\|url&gt;</code></td>
 <td><code>--models-path &lt;dir\|zip\|url&gt;</code></td>
-<td>Copy a bundled models folder in; an <code>https://</code> or <code>s3://</code> URL is downloaded first (an <code>s3://</code> bucket must be public). Give the URL of a <code>.zip</code> (with <code>models/</code> at its top level), or of a folder ending in <code>/</code> that holds a <code>SHA256SUMS</code> file: each listed file is downloaded and checked against it</td>
+<td>Copy a bundled models folder in; an <code>https://</code> or <code>s3://</code> URL is downloaded first (an <code>s3://</code> bucket must be public). With none given, the installers fetch the default public models folder (<code>DEFAULT_MODELS_URL</code>; skipped with a warning if unreachable; <code>--no-models</code> / <code>-NoModels</code> skips it; type <code>none</code> at the prompt). Give the URL of a <code>.zip</code> (with <code>models/</code> at its top level), or of a folder ending in <code>/</code> that holds a <code>SHA256SUMS</code> file: each listed file is downloaded and checked against it</td>
 </tr>
 <tr>
 <td>System Python</td>
