@@ -7,7 +7,10 @@ GetSingleChannelScalingTileAccessorData, enabling ThreadPoolExecutor-based
 parallel reads that saturate network and disk I/O.
 """
 
+import ctypes
+import functools
 import logging
+import signal
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -144,6 +147,33 @@ def _close_quietly(reader: _pylibCZIrw.czi_reader) -> None:
         pass
 
 
+@functools.cache
+def _libc() -> ctypes.PyDLL:
+    # PyDLL keeps the GIL across the call. signal() returns at once, and releasing the GIL after
+    # every frame would reshuffle the reader threads between reads for nothing.
+    libc = ctypes.PyDLL(None)
+    libc.signal.restype = ctypes.c_void_p
+    libc.signal.argtypes = [ctypes.c_int, ctypes.c_void_p]
+    return libc
+
+
+def _ignore_sigpipe_again() -> None:
+    """Put SIGPIPE back to "ignored" after a call into libCZI's curl stream.
+
+    Every open and read through that stream (pylibCZIrw 6.1.0 on Linux) leaves SIGPIPE at its
+    default action, which ends the process. Python ignores SIGPIPE from startup, so a write to a
+    connection the other side has closed raises BrokenPipeError; under the default action the
+    same write kills BFS2 with no traceback (a page whose browser tab went away, a server thread
+    whose client hung up). ``signal.signal`` works only on the main thread and reads run on
+    worker threads, so this goes through libc, and only while Python itself still expects SIGPIPE
+    to be ignored.
+    """
+    sigpipe = getattr(signal, "SIGPIPE", None)  # absent on Windows
+    if sigpipe is None or signal.getsignal(sigpipe) != signal.SIG_IGN:
+        return
+    _libc().signal(sigpipe, int(signal.SIG_IGN))
+
+
 def _is_remote_path(path: str) -> bool:
     """True for URLs libCZI streams via curl: http(s), and s3:// presigned to https."""
     return str(path).startswith(("http://", "https://", "s3://"))
@@ -270,7 +300,11 @@ class CZIReader:
             self._reader = self._acquire_pooled_reader()
 
         # Parse metadata (cached at module level)
-        self._load_metadata()
+        try:
+            self._load_metadata()
+        finally:
+            if self._is_remote:
+                _ignore_sigpipe_again()
 
     def _open_reader(self) -> _pylibCZIrw.czi_reader:
         stream_url = self._stream_url
@@ -293,8 +327,12 @@ class CZIReader:
         # again, which extraction — the wall-time case — never does.
         cache_opts.cacheOnlyCompressed = True
         stream_class = _CURL_STREAM if self._is_remote else _STANDARD_STREAM
-        with self._redacted_errors(stream_url):
-            reader = _pylibCZIrw.czi_reader(stream_class, stream_url, cache_opts)
+        try:
+            with self._redacted_errors(stream_url):
+                reader = _pylibCZIrw.czi_reader(stream_class, stream_url, cache_opts)
+        finally:
+            if self._is_remote:
+                _ignore_sigpipe_again()
         with self._pool_lock:
             self._reader_urls[id(reader)] = stream_url
         return reader
@@ -551,7 +589,7 @@ class CZIReader:
         self.pixel_size_y = None
         self.pixel_size_z = None
         try:
-            xml_str = r.GetXmlMetadata()
+            xml_str = self.get_xml_metadata()  # restores SIGPIPE before the parsing and logging below
             self.pixel_size_xy, self.pixel_size_y, self.pixel_size_z = _parse_czi_pixel_sizes(xml_str)
         except Exception as e:
             logger.debug(f"Could not parse CZI XML metadata for pixel sizes: {e}")
@@ -707,15 +745,19 @@ class CZIReader:
         plane_spec = self._plane_spec(t, c, z)
         scene_spec = str(self._czi_scene(s)) if self.num_scenes > 1 else ""
 
-        with self._redacted_errors(self._reader_urls.get(id(reader))):
-            pimage = reader.GetSingleChannelScalingTileAccessorData(
-                self.pixel_type,
-                roi,
-                _NO_TINT,
-                1.0,
-                plane_spec,
-                scene_spec,
-            )
+        try:
+            with self._redacted_errors(self._reader_urls.get(id(reader))):
+                pimage = reader.GetSingleChannelScalingTileAccessorData(
+                    self.pixel_type,
+                    roi,
+                    _NO_TINT,
+                    1.0,
+                    plane_spec,
+                    scene_spec,
+                )
+        finally:
+            if self._is_remote:
+                _ignore_sigpipe_again()
         # pylibczirw PImage exposes a non-C-contiguous memoryview that
         # np.frombuffer rejects.  np.array() handles any array/buffer protocol
         # object and always produces an owned, contiguous copy.
@@ -733,7 +775,11 @@ class CZIReader:
 
     def get_xml_metadata(self) -> str:
         """Return the raw CZI XML metadata document."""
-        return self._reader.GetXmlMetadata()
+        try:
+            return self._reader.GetXmlMetadata()
+        finally:
+            if self._is_remote:
+                _ignore_sigpipe_again()
 
     def read_zstack(
         self,

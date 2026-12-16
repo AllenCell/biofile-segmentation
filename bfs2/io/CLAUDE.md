@@ -83,3 +83,19 @@ The interval in file metadata (ND2 `TimeLoop.dPeriod`, CZI `Interval/Increment`)
 - **CZI** carries two records: the `TimeStamps` (`CZTIMS`) attachment (one read at any file size) and `METADATA/Tags/AcquisitionTime` in each subblock. **Read the attachment first** — a stamp per subblock costs a range request each (398,898 for a 929 GB lattice file, which never finished a single file in 11 min over S3) and is only the fallback for a stamp count that maps onto nothing. **The fallback samples the first subblock of each timepoint**, not all of them: intervals need each stack's start, not every plane's time, which took that file to 7.7 s at the cost of stack durations (reported zero). **`pylibczirw` cannot reach either** — it exposes subblock *coordinates* (`EnumerateSubBlocks`) but no subblock metadata and no attachments, and `aicspylibczi` (which can) is the GPL opt-in extra. `bfs2/io/czi_timing.py` therefore walks the ZISRAW segments directly.
 - The CZTIMS attachment is a bare array of seconds with **no coordinates**, so only two counts map unambiguously: one stamp per subblock (file order = acquisition order) or one per timepoint in a single-scene file. Refuse any other count — a wrong mapping produces plausible intervals attributed to the wrong timepoints, which nothing downstream can detect.
 - A wrong offset in that walk does **not** raise, it returns neighbouring bytes. Test against a file libCZI itself wrote (`pylibCZIrw.czi.create_czi`) and assert the computed metadata offset + `metadata_size` lands exactly on the pixel data — `tests/test_io_czi_timing.py`.
+
+## libCZI's curl stream resets SIGPIPE to "terminate" on every open and read (Linux)
+pylibCZIrw 6.1.0's curl stream leaves SIGPIPE at its default action after each open and each read.
+Python ignores SIGPIPE from startup, so nothing notices until some thread writes to a socket or pipe
+whose reader has gone: the process then dies with no traceback. In the test suite it showed as an
+xdist worker that "crashed" at the end of `test_model_urls.py` (a local server writing to a client
+that hung up), on any run where that worker had read a remote CZI earlier; in the app it is a page
+or server that vanishes after a remote CZI was opened.
+- **`czi_reader._ignore_sigpipe_again()` runs after every call into the curl stream** (open, metadata,
+  frame read, XML). A new call site that reaches libCZI on a remote reader needs it too.
+- **It goes through libc, not `signal.signal`**: reads run on worker threads, and `signal.signal`
+  raises off the main thread. `signal.getsignal` reports Python's own record, not the kernel's, so
+  it still says "ignored" after libCZI changed it: read `SigIgn` in `/proc/self/status` (bit 12).
+- **A silent worker death is blamed on the last test that reported**, not on the cause. Find the
+  cause with a `-p` plugin that reads `SigIgn` in `pytest_runtest_logfinish` and logs the first
+  test after which the bit is clear.
