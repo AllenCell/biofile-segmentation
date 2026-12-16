@@ -11,9 +11,11 @@ import base64
 import gzip
 import http.server
 import os
+import signal
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -747,6 +749,56 @@ def test_czireader_reads_a_served_czi_through_the_relay_in_parallel(
 
     np.testing.assert_array_equal(stacks[0], expected[0])
     np.testing.assert_array_equal(stacks[1], expected[1])
+
+
+def _sigpipe_ignored_by_the_os() -> bool:
+    """The kernel's view, which is what decides whether a write to a closed socket kills the process."""
+    for line in Path("/proc/self/status").read_text().splitlines():
+        if line.startswith("SigIgn:"):
+            return bool(int(line.split()[1], 16) & (1 << (signal.SIGPIPE - 1)))
+    raise AssertionError("no SigIgn line in /proc/self/status")
+
+
+_reads_proc = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads the signal mask from /proc")
+
+
+@pytest.mark.integration
+@_reads_proc
+def test_reading_a_remote_czi_leaves_sigpipe_ignored(
+    monkeypatch, fresh_relay, real_czi_reader, tmp_path, upstream_process
+):
+    """libCZI's curl stream sets SIGPIPE to "terminate" on every open and read; BFS2 must put it back.
+
+    Left alone, the next write to a socket whose reader has gone kills the process with no traceback.
+    """
+    czi_reader, url, _ = _served_czi(monkeypatch, tmp_path, upstream_process, real_czi_reader)
+    assert _sigpipe_ignored_by_the_os()
+
+    with czi_reader.CZIReader(url) as reader:
+        assert _sigpipe_ignored_by_the_os(), "after the open and the metadata read"
+        reader.read_zstack_multichannel(t=0, channels=[0, 1], max_workers=4)
+        assert _sigpipe_ignored_by_the_os(), "after a parallel read"
+        reader.get_xml_metadata()
+        assert _sigpipe_ignored_by_the_os(), "after the metadata document"
+
+
+@pytest.mark.unit
+@_reads_proc
+def test_ignore_sigpipe_again_restores_only_what_python_expects(monkeypatch, real_czi_reader):
+    libc = real_czi_reader._libc()
+    try:
+        libc.signal(signal.SIGPIPE, int(signal.SIG_DFL))
+        assert not _sigpipe_ignored_by_the_os()
+
+        with monkeypatch.context() as chose_default:  # a program that asked for the default action keeps it
+            chose_default.setattr(signal, "getsignal", lambda _signum: signal.SIG_DFL)
+            real_czi_reader._ignore_sigpipe_again()
+        assert not _sigpipe_ignored_by_the_os()
+
+        real_czi_reader._ignore_sigpipe_again()
+        assert _sigpipe_ignored_by_the_os()
+    finally:
+        libc.signal(signal.SIGPIPE, int(signal.SIG_IGN))
 
 
 @pytest.mark.integration

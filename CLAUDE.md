@@ -228,7 +228,8 @@ concatenated zstd frames are not portable; Windows unbuffered writes; one proces
 
 **`bfs2/io/CLAUDE.md`** — unmatched TIFF filenames collapse to one timepoint; a measured quantity defaults to
 `None`, never a plausible value; CZI exposure is ns and the objective is the detection one; timing lives in
-raw CZIs; `TiffTag.overwrite` appends; curate `formats.py` (`.ome.tif` suffix trap, transitive GPL).
+raw CZIs; `TiffTag.overwrite` appends; curate `formats.py` (`.ome.tif` suffix trap, transitive GPL);
+libCZI's curl stream resets SIGPIPE on every remote read (silent process death).
 
 **`bfs2/visualization/CLAUDE.md`** — napari layers load lazily (Dask, `cache=True`); annotator build marker;
 never `setModel()` on a magicgui `Table`; napari's reader ignores OME `PhysicalSize`; napari under WSL
