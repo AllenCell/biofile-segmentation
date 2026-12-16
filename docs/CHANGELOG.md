@@ -5,6 +5,23 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.49.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.49.1...v2.49.2) (2026-12-16)
+
+
+### Fixed
+
+* **io:** keep SIGPIPE ignored after reading a remote CZI on Linux ([#1007](https://github.com/AllenCell/biofile-segmentation/issues/1007)) ([797bc0f](https://github.com/AllenCell/biofile-segmentation/commit/797bc0ff5496678020cd29cc1ab1cecc5ee7d2d9))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([ef16bd9](https://github.com/AllenCell/biofile-segmentation/commit/ef16bd98b8f70848b05c183c8248fea49b37ab12))
+
+
+### Testing
+
+* **ci:** stop the mirror-only test failures and fix five mypy 2.5 errors ([#1005](https://github.com/AllenCell/biofile-segmentation/issues/1005)) ([817e433](https://github.com/AllenCell/biofile-segmentation/commit/817e4338ceec645211c1de08040bd1dfae66bcc4))
+
 ## [2.49.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.49.0...v2.49.1) (2026-12-16)
 
 
