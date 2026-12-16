@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -95,19 +96,55 @@ def _half_um(volume: Any) -> float:
     return max(MIN_HALF_UM, 1.5 * (6.0 * value / math.pi) ** (1.0 / 3.0))
 
 
+# A TIFF that is not one page per plane is decoded whole for every read, so the threads that
+# read windows take turns: one volume in memory, not one per thread.
+_WHOLE_VOLUME = threading.Lock()
+
+
+def _plane_rows(page: Any, ys: slice, xs: slice) -> Any:
+    """Rows ``ys`` and columns ``xs`` of one plane, decoding only the strips that hold those rows."""
+    rows = page.rowsperstrip
+    plain = not page.is_tiled and page.samplesperpixel == 1 and page.ndim == 2 and rows
+    if not plain or len(page.dataoffsets) != math.ceil(page.shape[0] / rows):
+        return page.asarray()[ys, xs]
+    first = ys.start // rows
+    file = page.parent.filehandle
+    strips = []
+    for index in range(first, (ys.stop - 1) // rows + 1):
+        offset, count = page.dataoffsets[index], page.databytecounts[index]
+        encoded = None  # a strip that was never written has no bytes: it decodes to None
+        if offset and count:
+            file.seek(offset)
+            encoded = file.read(count)
+        strip, _, shape = page.decode(encoded, index, jpegtables=page.jpegtables)
+        # tifffile reads a missing strip as the page's nodata value (0 unless the file sets one).
+        strips.append(xp.full(shape[1:3], page.nodata, page.dtype) if strip is None else strip.reshape(shape[1:3]))
+    return xp.concatenate(strips)[ys.start - first * rows : ys.stop - first * rows, xs]
+
+
 @contextmanager
-def _planes(layer: Any, frame: int) -> Iterator[_Read]:
+def plane_reader(layer: Any, frame: int) -> Iterator[_Read]:
     """A reader of z planes of one timepoint of ``layer`` that opens its file once."""
+
+    def block(zs: range, ys: slice, xs: slice) -> Any:
+        return xp.asarray(layer[frame : frame + 1, zs.start : zs.stop : zs.step, ys, xs])[0]
+
+    def one_volume_at_a_time(zs: range, ys: slice, xs: slice) -> Any:
+        with _WHOLE_VOLUME:
+            return block(zs, ys, xs)
+
     if isinstance(layer, TiffSeries):
         with tifffile.TiffFile(layer.files[frame]) as image:
             if len(image.pages) == layer.shape[1]:  # one page per plane: no scan of the file on every read
-                yield lambda zs, ys, xs: xp.stack([image.pages[z].asarray()[ys, xs] for z in zs])
+                yield lambda zs, ys, xs: xp.stack([_plane_rows(image.pages[z], ys, xs) for z in zs])
                 return
-    yield lambda zs, ys, xs: xp.asarray(layer[frame : frame + 1, zs.start : zs.stop : zs.step, ys, xs])[0]
+        yield one_volume_at_a_time
+    else:
+        yield block
 
 
 @dataclass(frozen=True)
-class _Window:
+class CaseWindow:
     """The block read around one case: every ``step``-th plane, and a square in y and x."""
 
     centre: tuple[int, int, int]  # z, y, x in voxels
@@ -117,7 +154,7 @@ class _Window:
     mip: int  # planes on each side in the max projection
 
     @classmethod
-    def around(cls, centre: Any, half_um: float, voxel_z_um: float, voxel_xy_um: float) -> _Window:
+    def around(cls, centre: Any, half_um: float, voxel_z_um: float, voxel_xy_um: float) -> CaseWindow:
         half_z = half_um / voxel_z_um
         step = max(1, math.ceil(2 * half_z / (MAX_Z_PLANES - 1)))
         return cls(
@@ -145,7 +182,7 @@ class _Window:
 
 
 @dataclass(frozen=True)
-class _Case:
+class CaseView:
     index: int
     tracker: str
     t: int
@@ -153,10 +190,10 @@ class _Case:
     ids: tuple[int, ...]
     label: int | None  # the row's mask_label: the first track's mask label at the case frame
     half_um: float
-    window: _Window
+    window: CaseWindow
 
 
-def _case(data: TrackReviewData, index: int) -> _Case:
+def case_view(data: TrackReviewData, index: int) -> CaseView:
     row = data.table.frame.iloc[index]
     t, centre = data.table.position(index)
     # z = 2.75 of 3 planes is inside the volume and rounds to plane 3: keep the centre on a voxel.
@@ -164,7 +201,7 @@ def _case(data: TrackReviewData, index: int) -> _Case:
     half_um = _half_um(row.get("volume_um3", ""))
     context = str(row.get("compare_with", "")).strip()
     tokens = re.split(r"[,\s]+", str(row.get("track_ids", "")))
-    return _Case(
+    return CaseView(
         index,
         case_tracker(row, data.masks),
         t,
@@ -172,7 +209,7 @@ def _case(data: TrackReviewData, index: int) -> _Case:
         tuple(tid for token in tokens if (tid := first_int(token)) is not None),
         first_int(row.get("mask_label", "")),
         half_um,
-        _Window.around(centre, half_um, data.manifest.voxel_z_um, data.manifest.voxel_xy_um),
+        CaseWindow.around(centre, half_um, data.manifest.voxel_z_um, data.manifest.voxel_xy_um),
     )
 
 
@@ -196,7 +233,7 @@ def _outline(labels: Any) -> Any:
     return xp.where(edge, labels, 0)
 
 
-def _views(image: Any, labels: Any, window: _Window) -> list[tuple[Any, Any]]:
+def _views(image: Any, labels: Any, window: CaseWindow) -> list[tuple[Any, Any]]:
     """(image, outline ids) for the four views of one frame, each ``PANEL`` pixels square."""
     centre, half = window.planes, window.half
     rows = (xp.arange(PANEL) * image.shape[0] // PANEL).astype(int)  # stretch the z planes down the view
@@ -217,9 +254,9 @@ def _views(image: Any, labels: Any, window: _Window) -> list[tuple[Any, Any]]:
     ]
 
 
-def _read_chunk(data: TrackReviewData, cases: list[_Case]) -> dict[int, list[_Frame]]:
+def _read_chunk(data: TrackReviewData, cases: list[CaseView]) -> dict[int, list[_Frame]]:
     """The views of every frame of every case in ``cases``, reading each frame's files once."""
-    wanted: dict[int, list[tuple[_Case, int]]] = {}
+    wanted: dict[int, list[tuple[CaseView, int]]] = {}
     frames: dict[int, list[_Frame]] = {}
     for case in cases:
         shown = case_frames(case.t, case.context_t, data.times)
@@ -230,8 +267,10 @@ def _read_chunk(data: TrackReviewData, cases: list[_Case]) -> dict[int, list[_Fr
     for frame, users in sorted(wanted.items()):
         i = data.times.index(frame)
         with ExitStack() as stack:
-            image = stack.enter_context(_planes(data.image, i))
-            masks = {name: stack.enter_context(_planes(data.masks[name], i)) for name in {c.tracker for c, _ in users}}
+            image = stack.enter_context(plane_reader(data.image, i))
+            masks = {
+                name: stack.enter_context(plane_reader(data.masks[name], i)) for name in {c.tracker for c, _ in users}
+            }
             for case, k in users:
                 labels = case.window.read(masks[case.tracker], data.shape, data.masks[case.tracker].dtype)
                 records = data.tracks[case.tracker][2]
@@ -243,7 +282,7 @@ def _read_chunk(data: TrackReviewData, cases: list[_Case]) -> dict[int, list[_Fr
     return frames
 
 
-def _draw(case: _Case, frames: list[_Frame], times: list[int], target: Path) -> None:
+def _draw(case: CaseView, frames: list[_Frame], times: list[int], target: Path) -> None:
     """One case: the four views of each frame around it, with every object outlined in its own colour."""
     values = xp.concatenate([view[0].ravel() for _, views, _ in frames if views for view in views])
     low, high = (float(v) for v in xp.percentile(values, (1, 99.8)))
@@ -330,10 +369,10 @@ def write_review_page(data: TrackReviewData) -> ReviewPageResult:
     images.mkdir(parents=True, exist_ok=True)
     names = [f"{index + 1:04d}.jpg" for index in range(len(frame))]
     # Cases close in time share frames, so they are read together.
-    ordered = sorted((_case(data, index) for index in range(len(frame))), key=lambda case: (case.t, case.index))
+    ordered = sorted((case_view(data, index) for index in range(len(frame))), key=lambda case: (case.t, case.index))
     chunks = [ordered[i : i + CHUNK] for i in range(0, len(ordered), CHUNK)]
 
-    def draw_chunk(cases: list[_Case]) -> int:
+    def draw_chunk(cases: list[CaseView]) -> int:
         frames = _read_chunk(data, cases)
         for case in cases:
             _draw(case, frames.pop(case.index), data.times, images / names[case.index])

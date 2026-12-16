@@ -26,6 +26,7 @@ bfs review-tracks review.json --html                            # (re)write the 
 bfs review-tracks review.json --validate                        # check everything, no Qt
 bfs review-tracks review.json --build-cases                     # write the case sheet of a hand-written manifest
 bfs review-tracks review.json --row 12                          # start napari at case 13
+bfs review-tracks review.json --layout crops                    # napari layout: dock, keys or crops
 ```
 
 `bfs review-tracks` generalizes the viewer used to curate the Figure 5 lattice tracking
@@ -118,8 +119,8 @@ output folder then holds:
 | `cases.html`, `cases_img/` | The browser review page and its pictures, one JPEG per case. Keep them together. |
 
 Drawing the pictures is the slow part, because every case reads six frames. On the
-Figure 5 lattice run (151 cases, 702×970×1014 voxels per frame) the whole command takes about 3 minutes
-with the data on local disks; the sheet and the manifest are written in the first seconds. The
+Figure 5 lattice run (151 cases, 702×970×1014 voxels per frame) the whole command takes about a minute and
+a half with the data on local disks; the sheet and the manifest are written in the first seconds. The
 pictures take about 0.2 MB per case (29 MB for that run).
 
 Before writing anything the command checks the result the way
@@ -209,6 +210,35 @@ bfs review-tracks review.json --annotations-file reviewer_a.csv
 
 All shortcuts are listed under [Shortcuts](#shortcuts), and how saving works under
 [Saving](#saving).
+
+**Three napari layouts.** The steps above describe the default. `--layout` picks another
+way of showing the same cases, and all three write the same sheet:
+
+| `--layout` | What you get | What it edits |
+| --- | --- | --- |
+| `dock` (default) | The whole volume, read from disk as you scroll, and a dock with the question, the evidence and every field. | Verdict, class, IDs, notes |
+| `keys` | The whole volume and no dock. The question and the verdict are written on the canvas, the tracker's lineage is shown, and each case marker carries its track IDs. **N** next, **B** back, **G** / **X** / **C** verdict. | Verdict |
+| `crops` | Each case as a short movie of a small box around it: the same six frames as the browser page, held in memory, so the time and z sliders respond at once. A white ring marks the case in its frame. A verdict key saves and opens the next case, and the review starts at the first case without a verdict. | Verdict, notes |
+
+```bash
+bfs review-tracks review.json --layout keys
+bfs review-tracks review.json --layout crops
+```
+
+`crops` reads each case when it opens (about 1.5 s per case on the Figure 5 lattice run)
+and keeps its six boxes in memory until the next case opens. How much of the data it
+reads depends on how the data is stored:
+
+- OME-Zarr, and TIFFs with one page per z plane stored in strips (how BFS writes them):
+  only the chunks or strips that hold the box. It never loads a whole frame, so it is the
+  layout to use when the data is on a slow or network disk.
+- TIFFs with one tiled page per z plane: the whole plane, for each plane of the box.
+- TIFFs that hold a whole volume in one page: the whole frame for every box, one frame at
+  a time, which is slow and needs memory for one frame.
+
+A box deeper than 97 planes skips planes in z. If the frames of a case cannot
+be read, the viewer says so and stays on the case it shows. To look outside the box, or
+to edit the class and ID fields, open the case in the `dock` layout with `--row`.
 
 #### Using both
 
@@ -388,7 +418,8 @@ as they are.
 
 ## Shortcuts
 
-These are the napari reviewer's keys. The browser page lists its own in its header.
+These are the keys of the napari reviewer's default `dock` layout. The browser page lists
+its own in its header.
 
 | Shortcut | Action |
 | --- | --- |
@@ -400,6 +431,20 @@ These are the napari reviewer's keys. The browser page lists its own in its head
 | Ctrl+S | Save |
 
 Letters typed into a text field stay text, capitals included. A held key runs its action once.
+
+`--layout keys` uses the same keys and adds **B** for the previous case.
+
+`--layout crops`:
+
+| Shortcut | Action |
+| --- | --- |
+| G or Shift+Y | Verdict good, then the next case |
+| X or Shift+N | Verdict bad, then the next case |
+| U | Verdict unsure, then the next case |
+| C | Clear the verdict |
+| N or Shift+J | Next case |
+| B or Shift+K | Previous case |
+| Ctrl+S | Save |
 
 ## Saving
 

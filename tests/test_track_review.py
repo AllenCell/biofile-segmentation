@@ -2,6 +2,8 @@
 
 import json
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -914,7 +916,7 @@ def test_write_review_page_escapes_the_sheet_name_in_the_title(package):
 @pytest.mark.unit
 def test_review_page_frames_shift_to_stay_inside_the_run(package):
     data = load_review(load_manifest(package / "review.json"))
-    first, second = (track_review_page._case(data, index) for index in range(2))
+    first, second = (track_review_page.case_view(data, index) for index in range(2))
 
     frames = track_review_page._read_chunk(data, [first, second])
 
@@ -934,7 +936,7 @@ def test_review_page_case_centre_stays_on_a_voxel_of_the_volume(package):
     sheet.loc[0, ["z", "y"]] = ["2.75", "4.6"]  # inside the 3 x 5 x 5 volume, but they round to plane 3 and row 5
     sheet.to_csv(package / "cases.csv", index=False)
 
-    case = track_review_page._case(load_review(load_manifest(package / "review.json")), 0)
+    case = track_review_page.case_view(load_review(load_manifest(package / "review.json")), 0)
 
     assert case.window.centre == (2, 4, 2)
 
@@ -976,16 +978,16 @@ def test_review_page_window_pads_outside_the_volume_and_skips_planes_of_a_thick_
     def read(zs, ys, xs):
         return volume[zs.start : zs.stop : zs.step, ys, xs]
 
-    window = track_review_page._Window.around((0.2, 0.6, 5.0), 1.0, 0.5, 0.5)
+    window = track_review_page.CaseWindow.around((0.2, 0.6, 5.0), 1.0, 0.5, 0.5)
     assert (window.centre, window.planes, window.step, window.half, window.mip) == ((0, 1, 5), 2, 1, 2, 6)
     block = window.read(read, volume.shape, volume.dtype)
     assert block.shape == (5, 4, 4)
     assert not block[:2].any() and not block[:, 0].any() and not block[:, :, 3].any()  # z < 0, y < 0, x >= 6
     assert (block[2:, 1:, :3] == volume[0:3, 0:3, 3:6]).all()
-    outside = track_review_page._Window.around((0, 50, 50), 1.0, 0.5, 0.5).read(read, volume.shape, volume.dtype)
+    outside = track_review_page.CaseWindow.around((0, 50, 50), 1.0, 0.5, 0.5).read(read, volume.shape, volume.dtype)
     assert outside.shape == (5, 4, 4) and not outside.any()
 
-    thick = track_review_page._Window.around((100, 0, 0), 30.0, 0.1, 0.5)
+    thick = track_review_page.CaseWindow.around((100, 0, 0), 30.0, 0.1, 0.5)
     assert thick.step == 19 and 2 * thick.planes + 1 <= track_review_page.MAX_Z_PLANES
 
 
@@ -1342,3 +1344,292 @@ def test_write_review_page_that_fails_leaves_no_page_beside_new_pictures(package
     with pytest.raises(OSError, match="disk full"):
         write_review_page(data)
     assert not page.exists()
+
+
+@pytest.mark.gui
+def test_reviewer_keys_layout_has_no_dock_and_writes_the_question_on_the_canvas(package, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    viewer, canvas, QTest, Qt = _viewer_and_keys()
+    from qtpy.QtWidgets import QApplication
+
+    from bfs2.visualization.track_review import KEYS_SHORTCUTS, TrackReviewer
+
+    data = load_review(load_manifest(package / "review.json"))
+    scale = data.manifest.scale
+    layers = {name: viewer.add_labels(files.lazy(), scale=scale, name=name) for name, files in data.masks.items()}
+    lineages = {
+        name: viewer.add_tracks(tracks, graph=graph, scale=scale, name=f"{name} lineage", visible=False)
+        for name, (tracks, graph, _) in data.tracks.items()
+    }
+    docks = len(viewer.window._dock_widgets)
+    try:
+        c = TrackReviewer(
+            viewer,
+            data.table,
+            data.times,
+            layers,
+            {name: records for name, (_, _, records) in data.tracks.items()},
+            scale=scale,
+            lineage_layers=lineages,
+            ctc_origin=100,
+            keys_only=True,
+        )
+        assert len(viewer.window._dock_widgets) == docks  # no review dock
+        assert c.overlay.text.splitlines()[1:] == ["  division?", f"verdict: -      ({KEYS_SHORTCUTS})"]
+        assert lineages["BFS"].visible and not lineages["HOCT"].visible
+        assert c.points.text.string.format == "{track_ids}"
+        QTest.keyClick(canvas, Qt.Key.Key_G)
+        lines = c.overlay.text.splitlines()
+        assert c.index == 0 and "verdict: good" in lines[2]  # a verdict stays on the case
+        assert "verdict" not in lines[0] and len(lines) == 3  # and is written once
+        QTest.keyClick(canvas, Qt.Key.Key_N)
+        assert c.index == 1 and lineages["HOCT"].visible and not lineages["BFS"].visible
+        QTest.keyClick(canvas, Qt.Key.Key_X)
+        QTest.keyClick(canvas, Qt.Key.Key_B)
+        assert c.index == 0
+        saved = pd.read_csv(package / "cases.csv", keep_default_na=False)
+        assert saved["verdict"].tolist() == ["good", "bad"]
+    finally:
+        viewer.close()
+        QApplication.processEvents()
+
+
+@pytest.mark.gui
+def test_dock_layout_ignores_the_keys_layout_back_key(package, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    viewer, canvas, QTest, Qt = _viewer_and_keys()
+    from qtpy.QtWidgets import QApplication
+
+    from bfs2.visualization.track_review import TrackReviewer
+
+    data = load_review(load_manifest(package / "review.json"))
+    layers = {name: viewer.add_labels(files.lazy(), scale=data.manifest.scale) for name, files in data.masks.items()}
+    try:
+        records = {name: records for name, (_, _, records) in data.tracks.items()}
+        c = TrackReviewer(viewer, data.table, data.times, layers, records, scale=data.manifest.scale, ctc_origin=100)
+        QTest.keyClick(canvas, Qt.Key.Key_N)
+        QTest.keyClick(canvas, Qt.Key.Key_B)
+        assert c.index == 1 and len(c.overlay.text.splitlines()) == 1
+    finally:
+        viewer.close()
+        QApplication.processEvents()
+
+
+@pytest.mark.gui
+def test_crop_reviewer_shows_each_case_as_a_box_and_a_verdict_opens_the_next(package, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    viewer, canvas, QTest, Qt = _viewer_and_keys()
+    from qtpy.QtWidgets import QApplication
+
+    from bfs2.visualization.track_review_crops import CropReviewer
+
+    data = load_review(load_manifest(package / "review.json"))
+    try:
+        c = CropReviewer(viewer, data)
+        assert c.index == 0 and c.frames == [100, 101, 102]
+        assert [layer.name for layer in viewer.layers] == ["H2B", "BFS tracked masks", "Case position"]
+        image, masks, ring = viewer.layers
+        # MIN_HALF_UM 10 um: 20 planes and 40 pixels on each side of the case, zero outside the 3 x 5 x 5 volume.
+        assert image.data.shape == masks.data.shape == (3, 41, 80, 80)
+        assert int(masks.data[0, 20, 40, 40]) == 3 and masks.selected_label == 3 and not masks.editable
+        assert int(image.data[1].max()) == 101 and int(xp.count_nonzero(image.data[1])) == 3 * 5 * 5
+        assert image.contrast_limits == [0, 100]  # the box is nearly all padding: the range of the case frame
+        assert ring.data.tolist() == [[0.0, 20.0, 40.0, 40.0]] and viewer.dims.current_step[:2] == (0, 20)
+        assert "Case 1/2 (0 with a verdict) | BFS  | T100 (case frame)" in c.overlay.text
+        viewer.dims.set_current_step(0, 1)
+        assert "| T101\n" in c.overlay.text
+        QTest.keyClicks(c.notes, "gxn")  # typed letters stay text
+        assert c.index == 0 and c.notes.text() == "gxn"
+        QTest.keyClick(canvas, Qt.Key.Key_Y, Qt.KeyboardModifier.ShiftModifier)  # good: saves, opens case 2
+        assert c.index == 1 and viewer.layers[1].name == "HOCT tracked masks" and viewer.layers[1].selected_label == 40
+        assert "T101 (case frame)" in c.overlay.text and viewer.dims.current_step[0] == 1
+        viewer.dims.set_current_step(0, 0)
+        assert "T100 (context frame)" in c.overlay.text  # compare_with mask000 = T100
+        saved = pd.read_csv(package / "cases.csv", keep_default_na=False)
+        assert saved.loc[0, ["verdict", "notes"]].tolist() == ["good", "gxn"] and saved.loc[1, "verdict"] == ""
+        QTest.keyClick(canvas, Qt.Key.Key_U)  # unsure on the last case wraps to the first
+        assert c.index == 0 and c.notes.text() == "gxn"
+        QTest.keyClick(canvas, Qt.Key.Key_C)  # clear stays on the case
+        QTest.keyClick(canvas, Qt.Key.Key_K, Qt.KeyboardModifier.ShiftModifier)
+        assert c.index == 1
+        saved = pd.read_csv(package / "cases.csv", keep_default_na=False)
+        assert saved["verdict"].tolist() == ["", "unsure"] and "(1 with a verdict)" in c.overlay.text
+    finally:
+        viewer.close()
+        QApplication.processEvents()
+
+
+@pytest.mark.gui
+def test_crop_reviewer_stays_on_its_case_when_the_next_one_cannot_be_read(package, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    viewer, canvas, QTest, Qt = _viewer_and_keys()
+    from qtpy.QtWidgets import QApplication
+
+    from bfs2.visualization.track_review_crops import CropReviewer
+
+    data = load_review(load_manifest(package / "review.json"))
+    try:
+        c = CropReviewer(viewer, data)
+        c.notes.setText("first case")
+        read_box = c._box
+        c._box = lambda *args: (_ for _ in ()).throw(OSError("frame is gone"))
+        QTest.keyClick(canvas, Qt.Key.Key_N)  # reported, not raised out of the key handler
+        assert c.overlay.text == "Case 2 could not be read: frame is gone"
+        assert c.index == 0 and c.case_time == 100  # still the case on screen
+        c._box = read_box
+        c.show(1)  # saves the note to the case it was typed for
+        assert pd.read_csv(package / "cases.csv", keep_default_na=False)["notes"].tolist() == ["first case", ""]
+    finally:
+        viewer.close()
+        QApplication.processEvents()
+
+
+@pytest.mark.gui
+def test_crop_reviewer_resumes_at_the_first_case_without_a_verdict_and_keeps_a_failed_save(package, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    viewer, canvas, QTest, Qt = _viewer_and_keys()
+    from qtpy.QtWidgets import QApplication
+
+    from bfs2.visualization.track_review_crops import CropReviewer
+
+    sheet = pd.read_csv(package / "cases.csv", dtype=str, keep_default_na=False)
+    sheet["verdict"] = ["good", ""]
+    sheet.to_csv(package / "cases.csv", index=False)
+    data = load_review(load_manifest(package / "review.json"))
+    try:
+        c = CropReviewer(viewer, data)
+        assert c.index == 1
+
+        def locked():
+            raise PermissionError("locked")
+
+        monkeypatch.setattr(data.table, "save", locked)
+        QTest.keyClick(canvas, Qt.Key.Key_X)
+        assert c.index == 1 and c.dirty and "could not be saved: locked" in c.overlay.text
+        monkeypatch.undo()
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+        QTest.keyClick(canvas, Qt.Key.Key_N)
+        assert c.index == 0 and pd.read_csv(package / "cases.csv", keep_default_na=False).loc[1, "verdict"] == "bad"
+    finally:
+        viewer.close()
+        QApplication.processEvents()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("layout", ["keys", "crops"])
+def test_launch_review_opens_the_chosen_layout(package, monkeypatch, layout):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    napari = pytest.importorskip("napari")
+    from qtpy.QtWidgets import QApplication
+
+    from bfs2.visualization import track_review_launch
+
+    opened = {}
+    hidden = napari.Viewer
+    monkeypatch.setattr(napari, "Viewer", lambda **kwargs: hidden(show=False, **kwargs))  # no GL context offscreen
+
+    def fake_run():
+        viewer = napari.current_viewer()
+        opened.update({layer.name: layer for layer in viewer.layers})
+        opened["docks"] = list(viewer.window._dock_widgets)
+        viewer.close()
+        QApplication.processEvents()
+
+    monkeypatch.setattr(napari, "run", fake_run)
+    result = track_review_launch.launch_review(TrackReviewRequest(package / "review.json", layout=layout))
+    assert result.cases == 2
+    if layout == "crops":
+        assert set(opened) == {"H2B", "BFS tracked masks", "Case position", "docks"}
+        assert opened["docks"] == ["Track review (crops)"] and opened["H2B"].data.shape == (3, 41, 80, 80)
+    else:
+        assert opened["BFS lineage"].visible and "Track review" not in opened["docks"]
+
+
+@pytest.mark.unit
+def test_launch_review_rejects_an_unknown_layout_before_loading_anything(tmp_path):
+    from bfs2.visualization.track_review_launch import launch_review
+
+    with pytest.raises(ValueError, match="Unknown layout 'grid'. Choose one of: dock, keys, crops"):
+        launch_review(TrackReviewRequest(tmp_path / "missing.json", layout="grid"))
+
+
+@pytest.mark.unit
+def test_fire_routes_review_tracks_layout(package):
+    fire = pytest.importorskip("fire")
+    from bfs2.cli_entry import BFS2Console
+
+    with pytest.raises(ValueError, match="Unknown layout 'grid'"):
+        fire.Fire(BFS2Console(), command=["review-tracks", str(package / "review.json"), "--layout=grid"])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "options", [{"rowsperstrip": 3}, {"rowsperstrip": 3, "compression": "zstd"}, {"tile": (16, 16)}, {}]
+)
+def test_plane_reader_reads_a_window_from_strips_tiles_and_whole_pages(tmp_path, options):
+    volume = xp.arange(4 * 20 * 17, dtype=xp.uint16).reshape(4, 20, 17)
+    tifffile.imwrite(tmp_path / "img_T0005.tif", volume, **options)
+    layer = TiffSeries([tmp_path / "img_T0005.tif"])
+
+    with track_review_page.plane_reader(layer, 0) as read:
+        for ys in (slice(0, 20), slice(2, 3), slice(5, 13), slice(17, 20)):
+            block = read(range(1, 4, 2), ys, slice(4, 9))
+            assert block.dtype == volume.dtype and xp.array_equal(block, volume[1:4:2, ys, 4:9])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("tags", "fill"), [([], 0), ([(42113, "s", 0, "7", False)], 7)])  # GDAL_NODATA = 7
+def test_plane_reader_reads_a_strip_that_was_never_written_as_the_nodata_value(tmp_path, tags, fill):
+    volume = xp.arange(1, 1 + 20 * 6, dtype=xp.uint16).reshape(1, 20, 6)
+    tifffile.imwrite(tmp_path / "img_T0005.tif", volume, rowsperstrip=4, extratags=tags)
+    with tifffile.TiffFile(tmp_path / "img_T0005.tif", mode="r+") as image:
+        for name in ("StripOffsets", "StripByteCounts"):  # strip 2 (rows 8-11) gets offset 0 and 0 bytes
+            tag = image.pages[0].tags[name]
+            tag.overwrite((*tag.value[:2], 0, *tag.value[3:]))
+    expected = volume.copy()
+    expected[:, 8:12] = fill
+    with tifffile.TiffFile(tmp_path / "img_T0005.tif") as image:
+        assert xp.array_equal(image.pages[0].asarray(), expected[0])  # what a whole-page read gives
+
+    with track_review_page.plane_reader(TiffSeries([tmp_path / "img_T0005.tif"]), 0) as read:
+        assert xp.array_equal(read(range(0, 1), slice(6, 14), slice(0, 6)), expected[:, 6:14])
+
+
+@pytest.mark.unit
+def test_plane_reader_reads_one_volume_at_a_time_from_a_tiff_that_is_not_one_page_per_plane(tmp_path, monkeypatch):
+    volume = xp.arange(4 * 16 * 16, dtype=xp.uint16).reshape(4, 16, 16)
+    tifffile.imwrite(tmp_path / "img_T0005.tif", volume, volumetric=True, photometric="minisblack")
+    layer = TiffSeries([tmp_path / "img_T0005.tif"])
+    busy, most = [], []
+    decode = TiffSeries.__getitem__
+
+    def counted(series, key):
+        busy.append(1)
+        most.append(len(busy))
+        time.sleep(0.05)
+        try:
+            return decode(series, key)
+        finally:
+            busy.pop()
+
+    monkeypatch.setattr(TiffSeries, "__getitem__", counted)
+
+    def window(_):
+        with track_review_page.plane_reader(layer, 0) as read:
+            return read(range(1, 3), slice(2, 9), slice(0, 5))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        blocks = list(pool.map(window, range(4)))
+
+    assert all(xp.array_equal(block, volume[1:3, 2:9, 0:5]) for block in blocks) and max(most) == 1
+
+
+@pytest.mark.unit
+def test_plane_reader_decodes_only_the_strips_of_the_window(tmp_path, monkeypatch):
+    volume = xp.arange(2 * 20 * 6, dtype=xp.uint16).reshape(2, 20, 6)
+    tifffile.imwrite(tmp_path / "img_T0005.tif", volume, rowsperstrip=4)
+    layer = TiffSeries([tmp_path / "img_T0005.tif"])
+    monkeypatch.setattr(tifffile.TiffPage, "asarray", lambda *args, **kwargs: pytest.fail("decoded a whole plane"))
+
+    with track_review_page.plane_reader(layer, 0) as read:
+        assert xp.array_equal(read(range(0, 2), slice(9, 14), slice(0, 6)), volume[:, 9:14])

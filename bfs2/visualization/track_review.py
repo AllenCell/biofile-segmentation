@@ -8,6 +8,7 @@ images are display-only.
 
 from __future__ import annotations
 
+import textwrap
 from typing import Any
 
 from qtpy.QtCore import QEvent, QObject, Qt
@@ -42,8 +43,14 @@ SHORTCUTS = (
     "G good | X bad | C clear | Alt+U unsure\n"
     "Shift+S selected only | Alt+O context frame | Ctrl+S save"
 )
+OVERLAY_WIDTH = 90  # characters per line of a question written on the canvas
+KEYS_SHORTCUTS = "N next  B back  G good  X bad  C clear  Alt+U unsure  Alt+O context frame"
 _KEYS = {
     Qt.Key.Key_N: "N",
+    Qt.Key.Key_B: "B",
+    Qt.Key.Key_J: "J",
+    Qt.Key.Key_K: "K",
+    Qt.Key.Key_Y: "Y",
     Qt.Key.Key_G: "G",
     Qt.Key.Key_X: "X",
     Qt.Key.Key_C: "C",
@@ -67,7 +74,7 @@ def _plane(array: Any) -> Any:
 class _Shortcuts(QObject):
     """App-wide filter so review keys win over napari's bindings, except while typing in a field."""
 
-    def __init__(self, reviewer: TrackReviewer):
+    def __init__(self, reviewer: Any):
         super().__init__(reviewer.window)
         self.reviewer = reviewer
 
@@ -107,7 +114,9 @@ class TrackReviewer:
     """Review dock over already-added layers.
 
     ``tracker_layers`` and ``records`` are keyed by tracker name; ``records`` maps
-    (timepoint, track_id) to that tracker's tracking_data.json record.
+    (timepoint, track_id) to that tracker's tracking_data.json record. With
+    ``keys_only`` there is no dock: the question is written on the canvas, B goes
+    back, the case's lineage is shown, and only the verdict is edited.
     """
 
     def __init__(
@@ -123,8 +132,10 @@ class TrackReviewer:
         segmentation: Any = None,
         lineage_layers: dict[str, Any] | None = None,
         ctc_origin: int = 0,
+        keys_only: bool = False,
     ):
         self.viewer = viewer
+        self.keys_only = keys_only
         self.window = viewer.window._qt_window
         self.table = table
         self.times = times
@@ -191,6 +202,8 @@ class TrackReviewer:
             "Alt+O": self.toggle_context,
             "Ctrl+S": self.save,
         }
+        if self.keys_only:
+            self.callbacks["B"] = self.callbacks["Alt+Left"]
         for label, chord in (
             ("Previous", "Alt+Left"),
             ("Next", "N"),
@@ -204,6 +217,12 @@ class TrackReviewer:
         layout.addLayout(buttons)
 
         points = xp.asarray([[t - self.origin, *p] for t, p in (table.position(i) for i in range(len(table.frame)))])
+        labels = {}
+        if self.keys_only and "track_ids" in table.frame:
+            labels = {
+                "features": {"track_ids": table.frame["track_ids"].to_numpy()},
+                "text": {"string": "{track_ids}", "color": "magenta", "size": 9},
+            }
         self.points = viewer.add_points(
             points,
             name="Review cases",
@@ -212,6 +231,7 @@ class TrackReviewer:
             face_color="transparent",
             border_color="magenta",
             projection_mode="rescale_spherical",
+            **labels,
         )
         self.points.editable = False
         self.overlay = viewer.canvas.overlays.text
@@ -219,7 +239,8 @@ class TrackReviewer:
         self.shortcuts = _Shortcuts(self)  # parented to the window, so it lives as long as the viewer
         QApplication.instance().installEventFilter(self.shortcuts)
         self.row_selector.valueChanged.connect(lambda value: None if self.loading else self.show(value - 1))
-        viewer.window.add_dock_widget(self.widget, name="Track review", area="right")
+        if not self.keys_only:
+            viewer.window.add_dock_widget(self.widget, name="Track review", area="right")
         self.show(0)
 
     def _text(self, name: str) -> str:
@@ -235,6 +256,18 @@ class TrackReviewer:
         return (
             f"Case {self.index + 1}/{len(self.table.frame)} | {case_tracker(row, self.tracker_layers)} | T{self.time}"
         )
+
+    def _write_overlay(self, detail: str) -> None:
+        text = f"{self._caption()} | {detail}"
+        if self.keys_only:  # the same three lines whatever happened last
+            row = self.table.frame.iloc[self.index]
+            question = textwrap.fill(f"{row.get('case_type', '')}  {row.get('question', '')}", OVERLAY_WIDTH)
+            text = (
+                f"{self._caption()} | tracks {row.get('track_ids', '')}"
+                f"\n{question}"
+                f"\nverdict: {self._text('verdict') or '-'}      ({KEYS_SHORTCUTS})"
+            )
+        self.overlay.text = text
 
     def save(self) -> bool:
         """Write pending edits. False when the sheet could not be written: the edits stay pending."""
@@ -254,7 +287,7 @@ class TrackReviewer:
                 return False
             self.dirty = False
             self.viewer.status = f"Saved annotations to {path}"
-        self.overlay.text = f"{self._caption()} | verdict: {self._text('verdict') or '-'}"
+        self._write_overlay(f"verdict: {self._text('verdict') or '-'}")
         return True
 
     def move_frame(self, t: int) -> None:
@@ -271,6 +304,8 @@ class TrackReviewer:
         for name, layer in self.lineage_layers.items():
             if name != tag:
                 layer.visible = False
+            elif self.keys_only:
+                layer.visible = True
         _, coords = self.table.position(self.index)
         # z = 2.75 of 3 planes is inside the volume and rounds to 3: show the last plane.
         z = min(round(coords[0]), self.tracked.data.shape[1] - 1)
@@ -293,9 +328,7 @@ class TrackReviewer:
                 self.table.frame.at[self.index, "seg_label"] = str(self.segmentation.selected_label)
         self.time = t
         self.viewer.layers.selection.active = self.tracked
-        self.overlay.text = (
-            f"{self._caption()} | tracks {row.get('track_ids', '')} | mask label {self.tracked.selected_label}"
-        )
+        self._write_overlay(f"tracks {row.get('track_ids', '')} | mask label {self.tracked.selected_label}")
 
     def show(self, index: int) -> None:
         if not self.save():  # stay on the case whose edits could not be written

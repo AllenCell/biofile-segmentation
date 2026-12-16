@@ -27,11 +27,15 @@ from bfs2.visualization.track_review_page import ReviewPageResult, write_review_
 xp = get_array_module("numpy")
 
 
+LAYOUTS = ("dock", "keys", "crops")  # napari layouts of the review (docs/track-review.md)
+
+
 @dataclass(frozen=True)
 class TrackReviewRequest:
     manifest: Path
     annotations_file: Path | None = None
     row: int = 0
+    layout: str = "dock"
 
 
 @dataclass(frozen=True)
@@ -146,7 +150,14 @@ def _lazy(layer: Any) -> Any:
 
 
 def launch_review(request: TrackReviewRequest) -> TrackReviewResult:
-    """Open napari on a validated review; images and masks are read lazily and never written."""
+    """Open napari on a validated review; images and masks are never written.
+
+    ``layout`` is ``dock`` (fields in a dock, the whole volume read lazily), ``keys`` (no dock:
+    the question on the canvas and one key per verdict) or ``crops`` (each case as a small box
+    held in memory).
+    """
+    if request.layout not in LAYOUTS:
+        raise ValueError(f"Unknown layout {request.layout!r}. Choose one of: {', '.join(LAYOUTS)}")
     data = load_review(load_manifest(request.manifest), request.annotations_file)
     for warning in data.warnings:
         print(f"WARNING: {warning}", flush=True)
@@ -157,6 +168,13 @@ def launch_review(request: TrackReviewRequest) -> TrackReviewResult:
     manifest, table = data.manifest, data.table
     row = max(0, min(request.row, len(table.frame) - 1))
     viewer = napari.Viewer(title=f"BFS track review: {table.path.name}")
+    if request.layout == "crops":
+        from bfs2.visualization.track_review_crops import CropReviewer
+
+        crops = CropReviewer(viewer, data, row)  # retained while Qt owns its signal connections
+        napari.run()
+        del crops
+        return _result(data)
     image = _lazy(data.image)
     t, coords = table.position(row)
     z = min(round(coords[0]), data.shape[0] - 1)  # z = 2.75 of 3 planes is inside the volume and rounds to 3
@@ -196,6 +214,7 @@ def launch_review(request: TrackReviewRequest) -> TrackReviewResult:
         segmentation=extra.get("segmentation"),
         lineage_layers=lineage_layers,
         ctc_origin=manifest.ctc_origin,
+        keys_only=request.layout == "keys",
     )
     controller.show(row)
     napari.run()
