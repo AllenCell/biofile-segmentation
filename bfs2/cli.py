@@ -3464,6 +3464,7 @@ class BFS2CLI:
         row: int = 0,
         build_cases: bool = False,
         html: bool = False,
+        layout: str = "dock",
     ) -> int:
         """Step through tracking review cases (divisions, new tracks, identity breaks) in napari.
 
@@ -3479,6 +3480,10 @@ class BFS2CLI:
         Use --build-cases to write the manifest's case CSV from each tracker's
         tracking_data.json (every division, single-child link, parentless start and
         track end, flagged ones first); it refuses to overwrite an existing sheet.
+        Use --layout to choose how napari shows the cases: dock (the default, described
+        above), keys (no dock: the question on the canvas, N / B to move, G / X / C for
+        the verdict) or crops (each case as a small box held in memory, so the time and
+        z sliders respond at once; a verdict key opens the next case).
         Use --html to write a review page for a browser instead of opening napari:
         <sheet>.html and <sheet>_img/ beside the sheet, one card per case with the
         frames around it and the same verdict fields; its Export CSV button downloads
@@ -3495,7 +3500,10 @@ class BFS2CLI:
         )
 
         request = TrackReviewRequest(
-            Path(manifest).expanduser(), Path(annotations_file).expanduser() if annotations_file else None, int(row)
+            Path(manifest).expanduser(),
+            Path(annotations_file).expanduser() if annotations_file else None,
+            int(row),
+            str(layout),
         )
         page_wanted = str(html).strip().lower() not in {"false", "no", "off", "0"}  # Fire passes "--html false" as text
         if build_cases:

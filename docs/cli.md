@@ -1535,7 +1535,8 @@ The cases can then be reviewed in either of two ways, which edit the same column
 
 - `bfs review-tracks review.json --annotations-file mine.csv` steps through the cases in
   napari. Each case is shown in its own tracker's masks and lineage, and its verdict,
-  class and notes are saved to the CSV.
+  class and notes are saved to the CSV. `--layout keys` shows the question on the canvas
+  with no dock, and `--layout crops` shows each case as a small box held in memory.
 - `cases.html` opens in any browser, without BFS. Each case is a picture of the frames
   around it with one-key verdicts, and **Export CSV** downloads the reviewed sheet.
   `bfs review-tracks review.json --html` writes the page for any manifest.
