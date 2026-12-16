@@ -30,7 +30,10 @@
     Path to a models folder (or .zip archive) to copy into <repo>/models/, or an https:// or
     s3:// URL of a .zip archive, or of a folder ending in / that holds a SHA256SUMS file (downloaded
     first and verified against it; an s3:// bucket must be public).
-    Optional; skipped if not provided.
+    Optional; when not provided the default public models folder is fetched (skipped with a
+    warning if unreachable). Use -NoModels to skip.
+.PARAMETER NoModels
+    Do not fetch the default public models folder.
 .EXAMPLE
     .\install.ps1
     .\install.ps1 -NoGpu
@@ -51,8 +54,13 @@ param(
     [switch]$NoCp3,
     [switch]$SystemPython,
     [string]$PythonPath = "",
-    [string]$ModelsPath = ""
+    [string]$ModelsPath = "",
+    [switch]$NoModels
 )
+
+# Public models folder fetched when none is given (blank at the prompt, or -NoPrompt).
+# Soft default: if it cannot be read, the install carries on without models.
+$DefaultModelsUrl = "s3://allencell/aics/bfs2_segmentation_tracking_datasets/installer_models/models/"
 
 $ErrorActionPreference = "Stop"
 
@@ -184,11 +192,11 @@ function Show-ModelsDialog {
     Write-Host "  |  will be copied into:                                        |" -ForegroundColor Cyan
     Write-Host "  |    <repo>\models\segmentation_models\{nuclei,cell}\...       |" -ForegroundColor Cyan
     Write-Host "  |    <repo>\models\labelfree\...                               |" -ForegroundColor Cyan
-    Write-Host "  |  Leave blank to skip (falls back to built-in Cellpose).      |" -ForegroundColor Cyan
+    Write-Host "  |  Blank = the default public models; "none" = skip.         |" -ForegroundColor Cyan
     Write-Host "  |                                                              |" -ForegroundColor Cyan
     Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
     Write-Host ""
-    $selection = Read-Host "  Path or URL to models folder or .zip (blank to skip)"
+    $selection = Read-Host "  Path or URL to models folder or .zip (blank = default, none = skip)"
     if ([string]::IsNullOrWhiteSpace($selection)) {
         Write-Host "  No models folder provided; skipping models copy" -ForegroundColor Cyan
         return ""
@@ -306,13 +314,28 @@ if (-not $NoPrompt -and -not $NoCp3) {
 # -----------------------------------------------------------------------------
 Write-Host "[4b] Models folder (optional)..." -ForegroundColor Yellow
 
-if ([string]::IsNullOrWhiteSpace($ModelsPath) -and -not $NoPrompt) {
+if ([string]::IsNullOrWhiteSpace($ModelsPath) -and -not $NoPrompt -and -not $NoModels) {
     $ModelsPath = Show-ModelsDialog
+    if ($ModelsPath -match '^\s*none\s*$') { $ModelsPath = ""; $NoModels = $true }
+}
+if ([string]::IsNullOrWhiteSpace($ModelsPath) -and -not $NoModels -and $DefaultModelsUrl) {
+    # Soft default: probe the manifest first so an unreachable bucket skips models instead of failing.
+    $s3Rest = $DefaultModelsUrl.Substring(5)
+    $s3Slash = $s3Rest.IndexOf('/')
+    $defaultHttps = "https://$($s3Rest.Substring(0, $s3Slash)).s3.amazonaws.com/$($s3Rest.Substring($s3Slash + 1))"
+    try {
+        Invoke-WebRequest -Uri "${defaultHttps}SHA256SUMS" -Method Head -UseBasicParsing -TimeoutSec 20 | Out-Null
+        $ModelsPath = $DefaultModelsUrl
+        Write-Host "  Using the default public models: $ModelsPath" -ForegroundColor Cyan
+    } catch {
+        Write-Host "  WARNING: Default models not reachable (${defaultHttps}SHA256SUMS); continuing without them. Use -ModelsPath to add them later." -ForegroundColor Yellow
+    }
 } elseif (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
     Write-Host "  Using specified models path: $ModelsPath" -ForegroundColor Cyan
 } else {
     Write-Host "  No models path provided; skipping" -ForegroundColor Cyan
 }
+
 
 # -----------------------------------------------------------------------------
 # Step 5: Get repo root directory
