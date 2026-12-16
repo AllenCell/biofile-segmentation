@@ -60,7 +60,7 @@ param(
 
 # Public models folder fetched when none is given (blank at the prompt, or -NoPrompt).
 # Soft default: if it cannot be read, the install carries on without models.
-$DefaultModelsUrl = "s3://allencell/aics/bfs2_segmentation_tracking_datasets/installer_models/models/"
+$DefaultModelsUrl = "s3://allencell/aics/bfs2_segmentation_tracking_datasets/models/"
 
 $ErrorActionPreference = "Stop"
 
