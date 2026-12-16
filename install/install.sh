@@ -31,6 +31,10 @@ INSTALL_CP3=true
 PYTHON_VERSION=""
 NO_PROMPT=false
 MODELS_PATH=""
+NO_MODELS=false
+# Public models folder fetched when none is given (blank at the prompt, or --no-prompt).
+# Soft default: if it cannot be read, the install carries on without models.
+DEFAULT_MODELS_URL="s3://allencell/aics/bfs2_segmentation_tracking_datasets/installer_models/models/"
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -78,6 +82,10 @@ while [[ $# -gt 0 ]]; do
             fi
             MODELS_PATH="$2"
             shift 2
+            ;;
+        --no-models)
+            NO_MODELS=true
+            shift
             ;;
         --help)
             head -20 "$0" | tail -15
@@ -228,11 +236,12 @@ show_models_dialog() {
     echo -e "${CYAN}║${NC}  will be copied into:                                        ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}    <repo>/models/segmentation_models/{nuclei,cell}/...       ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}    <repo>/models/labelfree/...                               ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  Leave blank to skip (falls back to built-in Cellpose).      ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  Blank = the default public models; "none" = skip.         ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
     echo -e "${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
     echo ""
-    read -rp "Path or URL to models folder or .zip (blank to skip): " MODELS_PATH
+    read -rp "Path or URL to models folder or .zip (blank = default, none = skip): " MODELS_PATH
+    if [ "${MODELS_PATH,,}" = "none" ]; then MODELS_PATH=""; NO_MODELS=true; fi
     if [ -n "$MODELS_PATH" ]; then
         echo -e "${GREEN}Selected: ${MODELS_PATH}${NC}"
     else
@@ -335,8 +344,18 @@ fi
 # -----------------------------------------------------------------------------
 echo -e "${YELLOW}[4b] Models folder (optional)...${NC}"
 
-if [ -z "$MODELS_PATH" ] && [ "$NO_PROMPT" = false ]; then
+if [ -z "$MODELS_PATH" ] && [ "$NO_PROMPT" = false ] && [ "$NO_MODELS" = false ]; then
     show_models_dialog
+fi
+if [ -z "$MODELS_PATH" ] && [ "$NO_MODELS" = false ] && [ -n "$DEFAULT_MODELS_URL" ]; then
+    # Soft default: probe the manifest first so an unreachable bucket skips models instead of failing.
+    default_https="https://$(echo "${DEFAULT_MODELS_URL:5}" | sed 's#^\([^/]*\)/#\1.s3.amazonaws.com/#')"
+    if curl -fsI --max-time 20 "${default_https}SHA256SUMS" >/dev/null 2>&1; then
+        MODELS_PATH="$DEFAULT_MODELS_URL"
+        echo -e "${BLUE}  Using the default public models: ${MODELS_PATH}${NC}"
+    else
+        echo -e "${YELLOW}  WARNING: Default models not reachable (${default_https}SHA256SUMS); continuing without them. Use --models-path to add them later.${NC}"
+    fi
 elif [ -n "$MODELS_PATH" ]; then
     echo -e "${BLUE}  Using specified models path: ${MODELS_PATH}${NC}"
 else

@@ -182,3 +182,54 @@ def test_copy_models_folder_missing_file(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, "_download_file", dl)
     with pytest.raises(RuntimeError, match=r"Could not download .*gone\.pt"):
         installer._step_copy_models()
+
+
+# --- default models URL ---------------------------------------------------
+
+
+def test_default_models_url_is_a_public_folder_url():
+    assert inst_mod.DEFAULT_MODELS_URL.startswith("s3://") and inst_mod.DEFAULT_MODELS_URL.endswith("/")
+    assert inst_mod.models_url_is_folder(inst_mod.models_download_url(inst_mod.DEFAULT_MODELS_URL))
+
+
+def test_default_models_only_when_none_given(tmp_path):
+    (tmp_path / "BFS").mkdir(exist_ok=True)
+
+    def make(**kw):
+        return inst_mod.BFS2Installer(install_dir=tmp_path, install_cp3=False, log_fn=lambda _m: None, **kw)
+
+    on = make(default_models=True)
+    assert on.models_url_is_default and on.models_url == inst_mod.models_download_url(inst_mod.DEFAULT_MODELS_URL)
+    assert not make().models_url and not make().models_url_is_default
+    explicit = make(models_path="https://h/m.zip", default_models=True)
+    assert not explicit.models_url_is_default and explicit.models_url == "https://h/m.zip"
+
+
+def test_default_models_failure_only_warns(tmp_path, monkeypatch):
+    logs = []
+    (tmp_path / "BFS").mkdir(exist_ok=True)
+    installer = inst_mod.BFS2Installer(
+        install_dir=tmp_path, install_cp3=False, default_models=True, log_fn=logs.append
+    )
+
+    def boom(url, dest, *, timeout=120):
+        raise OSError("HTTP Error 404: Not Found")
+
+    monkeypatch.setattr(installer, "_download_file", boom)
+    installer._step_copy_models()  # must not raise
+    assert any("WARNING" in m and "default models" in m for m in logs)
+
+
+def test_default_models_success_installs(tmp_path, monkeypatch):
+    files = {"labelfree/x/m.ckpt": b"y"}
+    (tmp_path / "BFS").mkdir(exist_ok=True)
+    installer = inst_mod.BFS2Installer(
+        install_dir=tmp_path, install_cp3=False, default_models=True, log_fn=lambda _m: None
+    )
+    monkeypatch.setattr(
+        installer,
+        "_download_file",
+        _folder_downloader(files, base=inst_mod.models_download_url(inst_mod.DEFAULT_MODELS_URL)),
+    )
+    installer._step_copy_models()
+    assert (tmp_path / "BFS/models/labelfree/x/m.ckpt").read_bytes() == b"y"

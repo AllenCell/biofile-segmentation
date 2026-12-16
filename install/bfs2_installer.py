@@ -850,6 +850,12 @@ def _packaged_streamlit_entrypoint(bfs_dir: Path) -> Path | None:
     return next((c for c in candidates if c.is_file()), None)
 
 
+# Public folder of models the installer fetches when the user gives none (GUI box prefilled,
+# CLI and --no-prompt use it). Soft default: if it can't be read, the install carries on
+# without models. Pass --no-models to skip it, or --models-path to use another source.
+DEFAULT_MODELS_URL = "s3://allencell/aics/bfs2_segmentation_tracking_datasets/installer_models/models/"
+
+
 def models_download_url(value) -> str | None:
     """Return the https URL to download for a ``--models-path`` value, or None for a local path.
 
@@ -921,6 +927,7 @@ class BFS2Installer:
         install_cp3: bool = True,
         dev: bool = False,
         models_path: str | Path | None = None,
+        default_models: bool = False,
         log_fn=None,
         shortcuts: bool = True,
     ):
@@ -931,6 +938,11 @@ class BFS2Installer:
         self.dev = dev
         # An http(s):// or s3:// value is a URL of a models .zip to download, not a local path
         # (Path() would also collapse the "//" of a URL).
+        # With no models given, default_models fetches DEFAULT_MODELS_URL; that fetch is soft
+        # (a failure is logged and skipped), unlike a URL the user supplied.
+        self.models_url_is_default = bool(default_models and not models_path and DEFAULT_MODELS_URL)
+        if self.models_url_is_default:
+            models_path = DEFAULT_MODELS_URL
         self.models_url = models_download_url(models_path) if models_path else None
         self.models_path = Path(models_path).expanduser() if models_path and not self.models_url else None
         self.shortcuts = shortcuts
@@ -1411,6 +1423,18 @@ class BFS2Installer:
                 )
 
     def _step_copy_models(self):
+        """Install models; a failure of the default URL only warns, a user-supplied source stops."""
+        if not getattr(self, "models_url_is_default", False):
+            return self._copy_models()
+        try:
+            self._copy_models()
+        except Exception as exc:  # noqa: BLE001 - a soft default must never fail the install
+            self.log(
+                f"  WARNING: Could not fetch the default models from {DEFAULT_MODELS_URL} ({exc}). "
+                "Continuing without them; re-run with --models-path to add them later."
+            )
+
+    def _copy_models(self):
         """Copy the user-supplied models folder (or zip) into <install>/BFS/models/.
 
         Accepts a directory, a ``.zip`` archive, or an ``https://`` / ``s3://`` URL of a ``.zip``
@@ -4401,7 +4425,7 @@ class InstallerGUI:
 
         # Models folder / zip (optional)
         ttk.Label(opts, text="Models (optional)", style="Card.TLabel").grid(row=1, column=0, sticky="w", **row_pad)
-        self.models_var = tk.StringVar(value="")
+        self.models_var = tk.StringVar(value=DEFAULT_MODELS_URL)
         self.models_entry = ttk.Entry(opts, textvariable=self.models_var)
         self.models_entry.grid(row=1, column=1, sticky="ew", padx=self._px(8), **row_pad)
         self._bind_path_entry(self.models_entry)
@@ -4535,6 +4559,13 @@ class InstallerGUI:
     def _log_threadsafe(self, msg: str):
         self.root.after(0, self._log, msg)
 
+    def _models_choice(self):
+        """(models_path, default_models): the untouched default box value keeps the soft default."""
+        value = self.models_var.get().strip()
+        if value == DEFAULT_MODELS_URL:
+            return None, True
+        return (value or None), False
+
     def _start_install(self):
         if self._install_running:
             return
@@ -4554,7 +4585,8 @@ class InstallerGUI:
             gpu=self.gpu_var.get(),
             install_cp3=self.cp3_var.get(),
             dev=self.dev_var.get(),
-            models_path=self.models_var.get().strip() or None,
+            models_path=self._models_choice()[0],
+            default_models=self._models_choice()[1],
             log_fn=self._log_threadsafe,
             shortcuts=self.shortcuts_var.get(),
         )
@@ -4613,7 +4645,12 @@ def cli_main():
         default=None,
         help="Path to a models folder or .zip archive, or an https:// or s3:// URL of a .zip "
         "archive (downloaded first; an s3:// bucket must be public), to copy into "
-        "<install_dir>/BFS/models/ (optional; skipped if not provided)",
+        "<install_dir>/BFS/models/ (default: the public models folder, see --no-models)",
+    )
+    parser.add_argument(
+        "--no-models",
+        action="store_true",
+        help="Do not fetch the default public models folder when --models-path is not given",
     )
     parser.add_argument("--no-gui", action="store_true", help="Run in CLI mode (no GUI)")
     parser.add_argument(
@@ -4631,6 +4668,7 @@ def cli_main():
         install_cp3=not args.no_cp3,
         dev=args.dev,
         models_path=args.models_path,
+        default_models=not args.no_models,
         shortcuts=not args.no_shortcuts,
     )
     success = installer.run_all()
