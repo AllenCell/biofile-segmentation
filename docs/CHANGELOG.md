@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.49.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.49.0...v2.49.1) (2026-12-16)
+
+
+### Fixed
+
+* **installer:** point the default models folder at the public models path ([#1003](https://github.com/AllenCell/biofile-segmentation/issues/1003)) ([6979702](https://github.com/AllenCell/biofile-segmentation/commit/69797025d4c23a02c0afce6b96b4bc37eae537d0))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([a6612c8](https://github.com/AllenCell/biofile-segmentation/commit/a6612c8fe9b10f9e58aff1457f1eeb34c7ff045c))
+
 ## [2.49.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.48.0...v2.49.0) (2026-12-16)
 
 
