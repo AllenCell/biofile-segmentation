@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.48.0
+# Third-party software notices — BFS2 2.49.0
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
-Generated: 2026-12-15  
+Generated: 2026-12-16  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=31d08bea6eceef23b7f147d03c7ebe70e38c7a94a2e09289e6c8af2f647ab470 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=433c1bb8c74cbfc6b6db9f0625a2cbf6e84046ebbb58a90336f759d843caee65 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -390,7 +390,7 @@ release, it will be provided on request.
 
 ### MPL-2.0 AND MIT  (1)
 
-- tqdm 4.70.1 — <https://tqdm.github.io>
+- tqdm 4.70.2 — <https://tqdm.github.io>
 
 ### Python-2.0 (PSF)  (4)
 
@@ -39886,7 +39886,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### tqdm 4.70.1 — licenses/LICENCE
+### tqdm 4.70.2 — licenses/LICENCE
 
 ```text
 `tqdm` is a product of collaborative work.

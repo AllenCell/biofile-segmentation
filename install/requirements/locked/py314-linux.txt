@@ -957,7 +957,7 @@ tornado==6.6.2
     #   distributed
     #   ipykernel
     #   jupyter-client
-tqdm==4.70.1
+tqdm==4.70.2
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose

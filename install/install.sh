@@ -34,7 +34,7 @@ MODELS_PATH=""
 NO_MODELS=false
 # Public models folder fetched when none is given (blank at the prompt, or --no-prompt).
 # Soft default: if it cannot be read, the install carries on without models.
-DEFAULT_MODELS_URL="s3://allencell/aics/bfs2_segmentation_tracking_datasets/installer_models/models/"
+DEFAULT_MODELS_URL="s3://allencell/aics/bfs2_segmentation_tracking_datasets/models/"
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do

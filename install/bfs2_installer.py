@@ -853,7 +853,7 @@ def _packaged_streamlit_entrypoint(bfs_dir: Path) -> Path | None:
 # Public folder of models the installer fetches when the user gives none (GUI box prefilled,
 # CLI and --no-prompt use it). Soft default: if it can't be read, the install carries on
 # without models. Pass --no-models to skip it, or --models-path to use another source.
-DEFAULT_MODELS_URL = "s3://allencell/aics/bfs2_segmentation_tracking_datasets/installer_models/models/"
+DEFAULT_MODELS_URL = "s3://allencell/aics/bfs2_segmentation_tracking_datasets/models/"
 
 
 def models_download_url(value) -> str | None:
