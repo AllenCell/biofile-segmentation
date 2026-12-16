@@ -14,6 +14,7 @@ import importlib.util
 import inspect
 import json
 import math
+import os
 import time
 import zipfile
 from dataclasses import replace
@@ -34,6 +35,10 @@ from bfs2.ui.dashboard.context import make_color_map_fn
 _DASH_DEPS = ("dash", "dash_mantine_components", "dash_ag_grid", "dash_iconify", "dash_dynamic_grid_layout")
 _HAS_DASH = all(importlib.util.find_spec(m) is not None for m in _DASH_DEPS)
 needs_dash = pytest.mark.skipif(not _HAS_DASH, reason="dash/dmc/ag-grid not installed (analytics extra)")
+
+# GitHub-hosted runners (the public mirror) are shared 2-4 core VMs where these fits take up to
+# 1.5x their CPU budget, so the budgets are tripled there: about twice the slowest hosted run seen.
+_CPU_BUDGET_SCALE = 3.0 if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" else 1.0
 
 VOLUME = "gpu_volume_um3_C0"
 TRUTH = {"cmpdA": 0.5, "cmpdB": 5.0}
@@ -550,7 +555,7 @@ def test_dose_response_96_compounds_fit_within_the_cpu_budget(tmp_path):
         entries = fp.fit_request(store, None, _dose_settings(models=["hill4"]), None, ctx, project_root=str(tmp_path))
         cpu = min(cpu, time.process_time() - t0)
     assert len(entries) == 96 and all(e["ok"] for e in entries)
-    assert cpu < 2.5, f"96 dose-response groups took {cpu:.2f} s of CPU"
+    assert cpu < 2.5 * _CPU_BUDGET_SCALE, f"96 dose-response groups took {cpu:.2f} s of CPU"
 
 
 @pytest.mark.unit
@@ -633,7 +638,7 @@ def test_per_track_fits_keep_tracks_with_enough_points(tmp_path):
     settings = _tc_settings(["linear", "exponential"], tc_unit="track", tc_min_points=6)
     t0 = time.process_time()  # CPU, not wall: 0.1 s alone, and xdist load cannot inflate it 7x
     entries = fp.fit_request(store, None, settings, None, ctx, x_units="hours", interval_min=30.0)
-    assert time.process_time() - t0 < 0.75
+    assert time.process_time() - t0 < 0.75 * _CPU_BUDGET_SCALE
     (entry,) = entries
     summary = entry["track_fits"]
     # Track k exists from the frame its slot first appears; tracks need 6 of 12 frames.

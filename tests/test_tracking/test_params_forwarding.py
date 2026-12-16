@@ -630,6 +630,8 @@ def test_track_combo_refuses_a_sibling_checkout_that_shares_the_root_prefix(tmp_
     import bfs2
 
     script = _REPO / ".claude/skills/tune-tracking/scripts/track_combo.py"
+    if not script.is_file():
+        pytest.skip("the tune-tracking skill lives only in the personal repo")
     spec = importlib.util.spec_from_file_location("track_combo_under_test", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

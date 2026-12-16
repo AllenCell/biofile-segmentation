@@ -1,11 +1,11 @@
-# Third-party software notices — BFS2 2.49.0
+# Third-party software notices — BFS2 2.49.1
 
 Channel: **locked install set, Windows x86_64, Python 3.13; extras: gpu, label-free, features, analytics, logging, fastapi, pydantic**  
 Generated: 2026-12-16  
 Third-party packages: **265**
 
 Generated from `install/requirements/locked/py313-windows.txt`, which pins every package listed here.
-<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=433c1bb8c74cbfc6b6db9f0625a2cbf6e84046ebbb58a90336f759d843caee65 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
+<!-- source-lock: install/requirements/locked/py313-windows.txt pins=265 sha256=938ffa7ffbfbed925107554d880bf299e118c82138acc173ad1c3ef4a21c7107 options=b12faedd71f839aaee9ed9df30e69c4e647e7f0cbd272edcaad57147443c2383 -->
 
 BFS2 itself is licensed under BSD-3-Clause; see `LICENSE`. This file covers
 the third-party packages this channel installs. Each remains under its own
@@ -215,14 +215,14 @@ release, it will be provided on request.
 - resource-backed-dask-array 0.1.0 — <https://github.com/tlambert03/resource-backed-dask-array>
 - roifile 2026.11.6 — <https://github.com/cgohlke/roifile/issues>
 - scikit-learn 1.10.0 — <https://scikit-learn.org>
-- semver 3.2.1 — <https://github.com/python-semver/python-semver>
+- semver 3.2.2 — <https://github.com/python-semver/python-semver>
 - sse-starlette 4.0.1 — <https://github.com/sysid/sse-starlette>
 - starlette 1.10.0 — <https://github.com/Kludex/starlette>
 - superqt 0.9.2 — declared as "BSD 3-Clause License" — <https://github.com/pyapp-kit/superqt>
 - threadpoolctl 3.8.0 — <https://github.com/joblib/threadpoolctl>
 - tifffile 2026.12.12 — <https://github.com/cgohlke/tifffile/issues>
 - toolz 1.2.0 — <https://github.com/pytoolz/toolz>
-- uvicorn 0.57.0 — <https://uvicorn.dev/>
+- uvicorn 0.58.0 — <https://uvicorn.dev/>
 - vispy 0.17.0 — <http://vispy.org>
 - websockets 17.4 — <https://github.com/python-websockets/websockets>
 - Werkzeug 3.1.9 — <https://github.com/pallets/werkzeug/>
@@ -320,7 +320,7 @@ release, it will be provided on request.
 - logistro 2.0.1 — not declared by the package; read from <https://github.com/geopozo/logistro/blob/v2.0.1/LICENSE> — <https://github.com/geopozo/logistro>
 - magicgui 0.10.2 — <https://github.com/pyapp-kit/magicgui>
 - mahotas 1.4.19 — <https://luispedro.org/software/mahotas>
-- markdown-it-py 4.3.0 — declared as "MIT License" — <https://github.com/executablebooks/markdown-it-py>
+- markdown-it-py 4.4.0 — declared as "MIT License" — <https://github.com/executablebooks/markdown-it-py>
 - mcp 2.3.0 — <https://modelcontextprotocol.io>
 - mcp-types 2.3.0 — <https://modelcontextprotocol.io>
 - mdurl 0.1.2 — declared as "MIT License" — <https://github.com/executablebooks/mdurl>
@@ -342,7 +342,7 @@ release, it will be provided on request.
 - pydantic-zarr 0.10.0 — <https://github.com/zarr-developers/pydantic-zarr>
 - pydantic_core 2.50.5 — <https://github.com/pydantic>
 - PyJWT 2.15.1 — <https://github.com/jpadilla/pyjwt>
-- pyparsing 3.3.3 — <https://github.com/pyparsing/pyparsing/>
+- pyparsing 3.3.4 — <https://github.com/pyparsing/pyparsing/>
 - pyproject_hooks 1.3.3 — <https://github.com/pypa/pyproject-hooks>
 - pythonnet 3.2.1 — <https://pythonnet.github.io/>
 - PyYAML 6.0.5 — <https://github.com/yaml/pyyaml/issues>
@@ -8160,7 +8160,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### markdown-it-py 4.3.0 — licenses/LICENSE
+### markdown-it-py 4.4.0 — licenses/LICENSE
 
 ```text
 MIT License
@@ -8186,7 +8186,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### markdown-it-py 4.3.0 — licenses/LICENSE.markdown-it
+### markdown-it-py 4.4.0 — licenses/LICENSE.markdown-it
 
 ```text
 Copyright (c) 2014 Vitaly Puzrin, Alex Kocharin.
@@ -29056,7 +29056,7 @@ constant:array-size mappings.  Regal is:
     OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### pyparsing 3.3.3 — licenses/LICENSE
+### pyparsing 3.3.4 — licenses/LICENSE
 
 ```text
 Copyright (c) 2003-2025  Paul McGuire
@@ -33413,7 +33413,7 @@ Public License instead of this License.  But first, please read
    limitations under the License.
 ```
 
-### semver 3.2.1 — licenses/LICENSE.txt
+### semver 3.2.2 — licenses/LICENSE.txt
 
 ```text
 Copyright (c) 2013, Konstantine Rybnikov
@@ -40743,7 +40743,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### uvicorn 0.57.0 — licenses/LICENSE.md
+### uvicorn 0.58.0 — licenses/LICENSE.md
 
 ```text
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).

@@ -282,7 +282,7 @@ def calculate_merge_score_gpu(volume_stats: dict[str, Any], z_stats: dict[str, A
     volume_component = max(0, (normalized_volume - 1.0) * 0.4)
 
     # Component 2: Z-peak analysis
-    peak_component = 0
+    peak_component = 0.0
     peak_count = z_stats["peak_count"]
 
     if peak_count > 1:
@@ -303,7 +303,7 @@ def calculate_merge_score_gpu(volume_stats: dict[str, Any], z_stats: dict[str, A
         peak_component = min(1.0, peak_component)
 
     # Component 3: Shape analysis
-    shape_component = 0
+    shape_component = 0.0
     elongation_ratio = volume_stats.get("z_elongation_ratio", 1.0)
     if elongation_ratio > 1.2:
         shape_component = min(0.5, (elongation_ratio - 1.2) * 0.5)

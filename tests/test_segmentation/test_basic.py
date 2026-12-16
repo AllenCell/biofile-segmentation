@@ -148,6 +148,26 @@ class TestMergeDetection:
         for param in expected_params:
             assert param in param_names, f"Missing parameter: {param}"
 
+    def test_calculate_merge_score_gpu_sums_the_three_components_as_a_float(self):
+        """The score is volume + z-peak + shape, and a float even when every component is zero."""
+        from bfs2.segmentation.merge_detection import calculate_merge_score_gpu
+
+        merged = calculate_merge_score_gpu(
+            {"z_elongation_ratio": 1.5, "xy_diameter": 20},
+            {"peak_count": 3, "max_valley_depth": 0.4, "mean_peak_distance": 8},
+            2.5,
+        )
+        # volume (2.5 - 1) * 0.4 = 0.6; peaks capped at 1.0; shape (1.5 - 1.2) * 0.5 = 0.15
+        assert merged == pytest.approx(1.75)
+
+        single = calculate_merge_score_gpu(
+            {"z_elongation_ratio": 1.0, "xy_diameter": 20},
+            {"peak_count": 1, "max_valley_depth": 0.0, "mean_peak_distance": 0.0},
+            1.0,
+        )
+        assert single == 0.0 and isinstance(single, float)
+        assert calculate_merge_score_gpu({}, None, 2.5) == 0.0
+
 
 @pytest.mark.unit
 class TestPercentileStretch:

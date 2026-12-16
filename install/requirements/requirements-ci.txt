@@ -76,7 +76,7 @@ fire==0.7.1
 # Service + analytics runtime deps for critical endpoint tests
 fastapi==0.168.1
 opentelemetry-api==1.46.1
-uvicorn==0.57.0
+uvicorn==0.58.0
 duckdb==2.0.1
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not

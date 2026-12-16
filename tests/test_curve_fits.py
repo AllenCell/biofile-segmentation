@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import time
 import warnings
@@ -32,6 +33,10 @@ from bfs2.analytics.curve_fits import (
 )
 
 pytestmark = pytest.mark.unit
+
+# GitHub-hosted runners (the public mirror) are shared 2-4 core VMs where these fits take up to
+# 1.5x their CPU budget, so the budgets are tripled there: about twice the slowest hosted run seen.
+_CPU_BUDGET_SCALE = 3.0 if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" else 1.0
 
 # Vehicle + 9 three-fold doses (1 nM .. 6.6 uM, in uM), 3 replicate wells each.
 DOSES = np.array([0.0] + [1e-3 * 3**i for i in range(9)])
@@ -1106,7 +1111,7 @@ def test_ninety_six_groups_of_hill4_fit_within_the_cpu_budget():
     def run():
         result[:] = fit_groups(frame, "dose", "resp", "well_group", ["hill4"])
 
-    assert _cpu_best_of_two(run) < 2.5
+    assert _cpu_best_of_two(run) < 2.5 * _CPU_BUDGET_SCALE
     assert len(result) == 96 and all(f.ok for f in result)
 
 
